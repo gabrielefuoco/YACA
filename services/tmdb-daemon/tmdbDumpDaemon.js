@@ -453,11 +453,29 @@ function stopDaemon() {
     } catch (_) {}
 }
 
+/**
+ * Può partire un altro giro?
+ *
+ * Due chiamanti: quello esterno (`cli.js`, che deve essere ignorato se un giro è già in corso) e
+ * il **rientro** dal `finally` (che invece deve partire proprio perché il giro precedente è
+ * finito, e `daemonRunning` in quel momento è ancora `true`). Senza questa distinzione il rientro
+ * veniva rifiutato dalla guardia, il processo restava senza timer e Node usciva con 0: Docker lo
+ * riavviava, e ogni ora ripartiva un **sync completo** con parquet, Tier 2 e people.db — invece di
+ * un giro all'ora in un processo solo. Misurato sui log del 28/11: quattro avvii in quattro ore.
+ *
+ * @param {boolean} rientro true se la chiamata arriva dal `finally` del giro precedente
+ * @param {boolean} inCorso il flag del daemon
+ */
+function puoPartire(rientro, inCorso) {
+    return rientro ? Boolean(inCorso) : !inCorso;
+}
+
 async function runTmdbDumpDaemon(options = {}, client = null) {
     const once = Boolean(options.once);
     const intervalMs = options.intervalMs || (60 * 60 * 1000); // 1 ora di default
+    const rientro = options.__rientro === true;
 
-    if (daemonRunning) return;
+    if (!puoPartire(rientro, daemonRunning)) return;
     
     const store = options.store || new TmdbDumpStore();
     const tmdbClient = client || options.client || (apiKey ? new TmdbDumpClient(apiKey) : null);
@@ -569,7 +587,14 @@ async function runTmdbDumpDaemon(options = {}, client = null) {
         await sleep(5 * 60 * 1000);
     } finally {
         if (!once && daemonRunning) {
-            setTimeout(() => runTmdbDumpDaemon(options), 5000);
+            // `__rientro`: questa chiamata deve passare la guardia anche se `daemonRunning` è true
+            // (è il giro precedente che l'ha lasciato così). Il `.catch` non è decorazione: una
+            // promessa rifiutata e non gestita fa uscire Node, e Docker riavvierebbe il container.
+            setTimeout(() => {
+                runTmdbDumpDaemon({ ...options, __rientro: true }, client).catch(e => {
+                    console.error('[TmdbDump] Giro successivo fallito:', e && e.message ? e.message : e);
+                });
+            }, 5000);
         } else {
             daemonRunning = false;
             updateStatus(store, { isRunning: false }, true);
@@ -622,5 +647,6 @@ module.exports = {
     runTmdbDumpDaemon,
     stopDaemon,
     getDumpStatus: () => (new TmdbDumpStore()).loadStatus(),
-    dailySync
+    dailySync,
+    puoPartire
 };

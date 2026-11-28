@@ -249,3 +249,14 @@ test('Tier 1 Spool - Caso 4: convert_to_parquet leggendo master+spool mantiene l
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+// Il rientro del daemon: senza questa distinzione il processo usciva a ogni ora e Docker lo
+// riavviava, rifacendo sync completo + parquet + Tier 2 + people.db invece di un giro in un
+// processo solo (misurato il 28/11/2026: quattro avvii in quattro ore).
+test('puoPartire: il rientro passa anche se il daemon risulta in corso, la chiamata esterna no', () => {
+    const { puoPartire } = require('../tmdbDumpDaemon');
+    assert.equal(puoPartire(false, false), true, 'prima chiamata: parte');
+    assert.equal(puoPartire(false, true), false, 'chiamata esterna con giro in corso: ignorata');
+    assert.equal(puoPartire(true, true), true, 'rientro dal finally: parte');
+    assert.equal(puoPartire(true, false), false, 'rientro dopo SIGTERM: non riparte');
+});
