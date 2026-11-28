@@ -24,7 +24,6 @@ module.exports = {
 
     // ─── Metadata Cache (single items) ───
     // Movies (completed)
-    MOVIE_META_CACHE_TTL_MS: 14 * 24 * 60 * 60 * 1000,     // 14 days L2
     // Series (ongoing / anime)
     SERIES_META_CACHE_TTL_MS: 6 * 60 * 60 * 1000,           // 6 hours L2
     SERIES_META_SWR_MS: 30 * 60 * 1000,                     // dichiarato in tmdbBudget, non applicato

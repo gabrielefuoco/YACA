@@ -364,3 +364,14 @@ describe('Modulo Cache (Ticket 24)', () => {
     });
 
 });
+
+        test('recommendations: la chiave cambia col catalogo e non con il media mancante', () => {
+            // La prova di `buildRecommendationCacheKey` è caduta con l'helper (blocco B): il
+            // comportamento che difendeva — due cataloghi diversi non condividono la cache — resta
+            // e va asserito qui, sulla forma che lo sostituisce.
+            const a = cache.deriva({ nome: 'recommendations', dipendenze: { varia: { utente: 'u', profilo: 'p', catalogo: 'mondi' } } });
+            const b = cache.deriva({ nome: 'recommendations', dipendenze: { varia: { utente: 'u', profilo: 'p', catalogo: 'passo_fuori' } } });
+            const c = cache.deriva({ nome: 'recommendations', dipendenze: { varia: { utente: 'u', profilo: 'p', catalogo: 'mondi' } } });
+            expect(a.chiave).not.toBe(b.chiave);
+            expect(a.chiave).toBe(c.chiave);
+        });

@@ -197,7 +197,7 @@ cambierebbe ogni giorno lo stesso.
  * Al posto del vecchio `configVersion` c'è `catalogDef`: l'impronta canonica della
  * definizione di QUESTO catalogo (`where`, `orderBy`, `queries`, `isAnime`, provider…).
  */
-function buildCatalogCacheKey({ ... }) {
+function chiaveCache(catalogMeta) {   // equivalente attuale: cache.deriva(buildCatalogDesc(...)).chiave
     return generateRequestHash(id, {
         ...,
         catalogDef: canonicalCatalogDefinition(catalogMeta),

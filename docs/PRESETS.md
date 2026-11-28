@@ -68,7 +68,7 @@ Per mantenere le interfacce utente parlanti e poter mappare un ID al suo nome te
 3. Generava il file statico `src/data/entities.json` contenente una mappatura istantanea `ID -> Nome`.
 
 > [!CAUTION]
-> **`scripts/sync_entities.js` non esiste più**: è stato rimosso il **2026-08-15** nel commit `45bd78f` («purge dead code, scratch and regenerable data»). Sopravvive il **risultato**, non il generatore: `src/data/entities.json` c'è ancora e `filters.js` lo carica all'avvio (`companies`, `people.directors/actors`, `networks`, `keywords`).
+> **Né il generatore né il risultato esistono più**: `scripts/sync_entities.js` è stato rimosso il **2026-08-15** (commit `45bd78f`) e `src/data/entities.json` il **28/11/2026**, quando la pulizia ha tolto la lettura all'avvio di `filters.js`. Le mappature `ID -> Nome` non servivano più: id e nomi arrivano dal dump.
 >
 > Quindi: il file va **rigenerato fuori dal repo** se serve, e nessuno in questo repository può farlo con un comando documentato. Se un ID non ha nome, il sintomo è un'etichetta vuota in dashboard — non un errore.
 

@@ -8,7 +8,7 @@
  * Possiede:
  * 1. Il TIPO (una sola natura dichiarativa: nome, emoji, mediaSet, anime, filtri, ordinamento, proprietà di sistema)
  * 2. I DUE DATASET nella stessa forma (sistema: le 12 righe hero; utente: i preset)
- * 3. Le DERIVAZIONI (manifest, impronte, kind, pool spec, gruppi UI, registry hash)
+ * 3. Le DERIVAZIONI (kind, pool spec, gruppi UI)
  * 4. La VALIDAZIONE (intersezione lingua × capacità dichiarate delle fonti)
  * 5. Il CONTRATTO DELL'ANTEPRIMA (card con cap a 20 e forma della diagnosi)
  *

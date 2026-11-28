@@ -64,7 +64,7 @@ Un profilo può restringere i **cataloghi di suggerimento** sulla dimensione ani
 > [!NOTE]
 > I selettori `Solo Film` / `Solo Serie` **non esistono più** (ticket 16). Erano ridondanti — i 161 preset sono già mono-tipo e ogni hero ha i suoi switch indipendenti — e nessun profilo li usava. I campi `film`/`serie` restano tollerati in un profilo salvato, ma non vengono più letti.
 
-L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 'agnostic' }`) è calcolata da un solo helper, [catalogKind.js](../src/catalog/catalogKind.js), con registry esplicito per gli 8 hero e i cataloghi fissi, `type` + `isAnime` per i preset e `type` per i custom. Lo stesso helper risponde alla domanda «perché questo catalogo è nascosto?» (`getIncompatibilityReason`), così manifest, backend e dashboard non possono divergere.
+L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 'agnostic' }`) è calcolata da un solo helper, [catalogKind.js](../src/catalog/catalogKind.js), con registry esplicito per gli 8 hero e i cataloghi fissi, `type` + `isAnime` per i preset e `type` per i custom. La stessa identità decide se un catalogo è servito; la domanda «perché questo catalogo è nascosto?» la risponde `isCatalogConformant` sul `kind` del profilo, così manifest, backend e dashboard non possono divergere.
 
 **Gli 8 hero sono `agnostic`** (ticket 15): il kind non decide più sulla dimensione anime, quindi non li esclude mai. È la `animePolicy` a valle a governare il contenuto, con la stessa macchina che vale per i preset — prima quella macchina esisteva ma non girava mai sotto `Solo Anime`, perché il gate li spegneva prima.
 

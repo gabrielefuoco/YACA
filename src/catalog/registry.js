@@ -4,7 +4,7 @@
  * UNICO REGISTRO DI VERITÀ PER I CATALOGHI HERO DI YACA (Ticket 23 & Ticket 37).
  *
  * Tutte le righe hero sono ora DEFINIZIONI DICHIARATIVE DI SISTEMA (System Presets),
- * e tutte le 10 proiezioni del prodotto discendono da queste definizioni:
+ * e tutte le proiezioni del prodotto che restano discendono da queste definizioni:
  * - Mappe kind per selettori (getHeroCatalogKindMap)
  * - Specifiche del pool (getHeroPoolSpec)
  * - Gruppi UI della dashboard (getHeroUiGroups)
