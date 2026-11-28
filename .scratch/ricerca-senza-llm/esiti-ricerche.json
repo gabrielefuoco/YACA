@@ -1,0 +1,3021 @@
+{
+ "base": "https://mate.hyena-alphard.ts.net",
+ "quando": "2026-11-27T17:04:10.293Z",
+ "esiti": [
+  {
+   "q": "batman",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 1601,
+   "n": 70,
+   "primi": [
+    "Batman",
+    "Batman",
+    "Batman - Il Film",
+    "Batman Beyond"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "interstellar",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 296,
+   "n": 6,
+   "primi": [
+    "Interstellar",
+    "The Science of Interstellar",
+    "Interstellar Wars",
+    "Inside 'Interstellar'"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "il padrino",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo con articolo",
+   "stato": 200,
+   "ms": 399,
+   "n": 8,
+   "primi": [
+    "Il padrino",
+    "Il padrino di Chinatown",
+    "Gotti - Il primo Padrino",
+    "Il padrino della mafia"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "matrix",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 292,
+   "n": 21,
+   "primi": [
+    "Matrix",
+    "Matrix",
+    "Matrix",
+    "Matrix Reloaded"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "alien",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo corto",
+   "stato": 200,
+   "ms": 261,
+   "n": 100,
+   "primi": [
+    "Alien",
+    "Alienator",
+    "Alien: Alone",
+    "Alien Factor 2: The Alien Rampage"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "titanic",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 244,
+   "n": 27,
+   "primi": [
+    "Titanic",
+    "Titanic",
+    "La tragedia del Titanic",
+    "Titanic 2000"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "joker",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 246,
+   "n": 15,
+   "primi": [
+    "Joker",
+    "Joker",
+    "Joker",
+    "Joker"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "dune",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 241,
+   "n": 11,
+   "primi": [
+    "Dune",
+    "Dune",
+    "The Dunes",
+    "The Dunes"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "oppenheimer",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 237,
+   "n": 3,
+   "primi": [
+    "Oppenheimer",
+    "Inside Christopher Nolan's Oppenheimer",
+    "To End All War: Oppenheimer & the Atomic"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "barbie",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 257,
+   "n": 56,
+   "primi": [
+    "Barbie",
+    "Barbie Fairytopia",
+    "Barbie Raperonzolo",
+    "The Shrimp on the Barbie"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "avatar",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 258,
+   "n": 15,
+   "primi": [
+    "Avatar",
+    "Avatar",
+    "The Last Avatar",
+    "Aliens vs Avatars"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "inception",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 238,
+   "n": 2,
+   "primi": [
+    "Inception",
+    "Inception: The Cobol Job"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "gladiator",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 248,
+   "n": 12,
+   "primi": [
+    "Il gladiatore",
+    "I gladiatori della strada",
+    "The Last Gladiators",
+    "The Gladiator"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "rocky",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 255,
+   "n": 34,
+   "primi": [
+    "Rocky",
+    "Rocky V",
+    "Rocky Balboa",
+    "Rocky II"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "rambo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 243,
+   "n": 7,
+   "primi": [
+    "John Rambo",
+    "Rambo",
+    "Rambo III",
+    "Rambo - Last Blood"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "terminator",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 246,
+   "n": 21,
+   "primi": [
+    "Terminator",
+    "The Terminators",
+    "Terminator Salvation",
+    "Ninja Terminator"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "alieni",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "sequel, titolo italiano",
+   "stato": 200,
+   "ms": 251,
+   "n": 17,
+   "primi": [
+    "Tito e gli alieni",
+    "Alieni in soffitta",
+    "Ninja contro Alieni",
+    "Mostri contro alieni"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "predator",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 247,
+   "n": 22,
+   "primi": [
+    "Predator",
+    "Predator 2",
+    "Predators",
+    "The Predator"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "jurassic park",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due parole",
+   "stato": 200,
+   "ms": 255,
+   "n": 8,
+   "primi": [
+    "Jurassic Park",
+    "Beyond Jurassic Park",
+    "Jurassic Park III",
+    "The Making of 'Jurassic Park'"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "star wars",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo originale",
+   "stato": 200,
+   "ms": 305,
+   "n": 52,
+   "primi": [
+    "Guerre stellari",
+    "Star Wars: The Clone Wars",
+    "The Making of Star Wars",
+    "Star Wars Tech"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "guerre stellari",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo italiano",
+   "stato": 200,
+   "ms": 248,
+   "n": 4,
+   "primi": [
+    "Guerre stellari",
+    "Elstree 1976 - Dietro le maschere di Gue",
+    "Star Wars - Da Guerre stellari a Guerre ",
+    "Doraemon: Il film - Nobita e le piccole "
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "ritorno al futuro",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo italiano",
+   "stato": 200,
+   "ms": 260,
+   "n": 4,
+   "primi": [
+    "Ritorno al futuro",
+    "Ritorno al futuro - 30 anni dopo",
+    "Ritorno al futuro - Parte II",
+    "Ritorno al futuro - Parte III"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "blade runner",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due parole",
+   "stato": 200,
+   "ms": 281,
+   "n": 9,
+   "primi": [
+    "Blade Runner",
+    "Blade Runner 2049",
+    "On the Edge of 'Blade Runner'",
+    "Das Phänomen Blade Runner"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "shining",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 295,
+   "n": 6,
+   "primi": [
+    "Shining",
+    "Making 'The Shining'",
+    "Vite sospese",
+    "Stephen King: Shining in the Dark"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "pulp fiction",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due parole",
+   "stato": 200,
+   "ms": 244,
+   "n": 1,
+   "primi": [
+    "Pulp Fiction"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "fight club",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due parole",
+   "stato": 200,
+   "ms": 276,
+   "n": 6,
+   "primi": [
+    "Fight Club",
+    "Fight Club",
+    "Fight Club: Members Only",
+    "GCW Fight Club"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "forrest gump",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "nome proprio",
+   "stato": 200,
+   "ms": 311,
+   "n": 2,
+   "primi": [
+    "Forrest Gump",
+    "Through the Eyes of Forrest Gump"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "il silenzio degli innocenti",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "quattro parole",
+   "stato": 200,
+   "ms": 249,
+   "n": 1,
+   "primi": [
+    "Il silenzio degli innocenti"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "schindlers list",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "senza apostrofo",
+   "stato": 200,
+   "ms": 958,
+   "n": 1,
+   "primi": [
+    "Schindler's List"
+   ],
+   "motivi": [
+    "testo_riparato: schindlers list → schindler s list"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "parasite",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo originale",
+   "stato": 200,
+   "ms": 250,
+   "n": 11,
+   "primi": [
+    "Parasite",
+    "Mutanti",
+    "Parasite",
+    "Parasites"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "oldboy",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 246,
+   "n": 2,
+   "primi": [
+    "Oldboy",
+    "Oldboys"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "spirited away",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo originale",
+   "stato": 200,
+   "ms": 1159,
+   "n": 2,
+   "primi": [
+    "Spirited Away: Live on Stage",
+    "Crazy Kwai Boo: Sanxingdui Spirited Away"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "la citta incantata",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo italiano senza accenti",
+   "stato": 200,
+   "ms": 860,
+   "n": 1,
+   "primi": [
+    "La città incantata"
+   ],
+   "motivi": [
+    "testo_riparato: la citta incantata → la citta incantata"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "princess mononoke",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo originale",
+   "stato": 200,
+   "ms": 314,
+   "n": 1,
+   "primi": [
+    "Princess Mononoke"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "your name",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due parole",
+   "stato": 200,
+   "ms": 274,
+   "n": 1,
+   "primi": [
+    "Your Name."
+   ],
+   "motivi": [
+    "testo_riparato: your name → your name"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "akira",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "titolo nudo",
+   "stato": 200,
+   "ms": 246,
+   "n": 2,
+   "primi": [
+    "Akira",
+    "Naam Hai Akira"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "ghost in the shell",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "quattro parole",
+   "stato": 200,
+   "ms": 258,
+   "n": 15,
+   "primi": [
+    "Ghost in the Shell",
+    "Ghost in the Shell",
+    "Ghost in the Shell 2.0",
+    "Ghost in the Shell: The Rising"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cowboy bebop",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 88,
+   "n": 2,
+   "primi": [
+    "Cowboy Bebop",
+    "Cowboy Bebop"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "evangelion",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie anime",
+   "stato": 200,
+   "ms": 105,
+   "n": 2,
+   "primi": [
+    "Neon Genesis Evangelion",
+    "Petit Eva: Evangelion@School"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "one piece",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie anime",
+   "stato": 200,
+   "ms": 130,
+   "n": 4,
+   "primi": [
+    "ONE PIECE",
+    "One Piece",
+    "LEGO ONE PIECE",
+    "ONE PIECE BONUS CONTENT"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cavaliere oscuro",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "articolo omesso",
+   "stato": 200,
+   "ms": 252,
+   "n": 2,
+   "primi": [
+    "Il cavaliere oscuro",
+    "Il cavaliere oscuro - Il ritorno"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "padrino parte ii",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "articolo omesso + numero",
+   "stato": 200,
+   "ms": 252,
+   "n": 2,
+   "primi": [
+    "Il padrino - Parte II",
+    "Il padrino - Parte III"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "signore degli anelli",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "articolo omesso",
+   "stato": 200,
+   "ms": 245,
+   "n": 5,
+   "primi": [
+    "Il Signore degli Anelli",
+    "Il Signore degli Anelli - Le due torri",
+    "Il Signore degli Anelli - Il ritorno del",
+    "Il Signore degli Anelli - La Compagnia d"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "odissea",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "parola interna al titolo",
+   "stato": 200,
+   "ms": 248,
+   "n": 14,
+   "primi": [
+    "Odissea",
+    "Odissea",
+    "L'odissea",
+    "Odissea tragica"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "spiderman",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "parole attaccate",
+   "stato": 200,
+   "ms": 304,
+   "n": 1,
+   "primi": [
+    "Spider-Man"
+   ],
+   "motivi": [
+    "testo_riparato: spiderman → spider man"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "spiderman no way home",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "parole attaccate + sottotitolo",
+   "stato": 200,
+   "ms": 296,
+   "n": 1,
+   "primi": [
+    "Spider-Man: No Way Home"
+   ],
+   "motivi": [
+    "testo_riparato: spiderman no way home → spider man no way home"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "amelie",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "accento mancante",
+   "stato": 200,
+   "ms": 243,
+   "n": 2,
+   "primi": [
+    "Il viaggio di Amelie",
+    "La piccola Amelie"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "pokemon",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "accento mancante",
+   "stato": 200,
+   "ms": 264,
+   "n": 1,
+   "primi": [
+    "Pokémon Detective Pikachu"
+   ],
+   "motivi": [
+    "testo_riparato: pokemon → pokemon detective pikachu"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "batmn",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un titolo",
+   "stato": 200,
+   "ms": 468,
+   "n": 1,
+   "primi": [
+    "Batman"
+   ],
+   "motivi": [
+    "testo_riparato: batmn → batman"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "interstelar",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un titolo",
+   "stato": 200,
+   "ms": 341,
+   "n": 1,
+   "primi": [
+    "Interstellar"
+   ],
+   "motivi": [
+    "testo_riparato: interstelar → interstellar"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "padrimo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un titolo",
+   "stato": 200,
+   "ms": 386,
+   "n": 1,
+   "primi": [
+    "Il padrino"
+   ],
+   "motivi": [
+    "testo_riparato: padrimo → il padrino"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "guere stellari",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un titolo",
+   "stato": 200,
+   "ms": 338,
+   "n": 1,
+   "primi": [
+    "Guerre stellari"
+   ],
+   "motivi": [
+    "testo_riparato: guere stellari → guerre stellari"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "trono di spade",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "articolo omesso (serie)",
+   "stato": 200,
+   "ms": 77,
+   "n": 1,
+   "primi": [
+    "Il Trono di Spade"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "casa di carta",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "articolo omesso (serie)",
+   "stato": 200,
+   "ms": 76,
+   "n": 3,
+   "primi": [
+    "La casa di carta",
+    "La casa di carta: Corea",
+    "La casa di carta: Da Tokyo a Berlino"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "breaking bad",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 98,
+   "n": 1,
+   "primi": [
+    "Breaking Bad"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "stranger things",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 94,
+   "n": 3,
+   "primi": [
+    "Stranger Things",
+    "Oltre Stranger Things",
+    "Stranger Things: Storie dal 1985"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "peaky blinders",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 86,
+   "n": 2,
+   "primi": [
+    "Peaky Blinders",
+    "Peaky Blinders: The Immortal Man - Il Po"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "the office",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 82,
+   "n": 7,
+   "primi": [
+    "The Office (US)",
+    "The Office",
+    "The Office",
+    "The Office (UK)"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "friends",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 80,
+   "n": 53,
+   "primi": [
+    "Friends",
+    "Best Friends Whenever",
+    "Fox & Friends",
+    "Barney & Friends"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "lost",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie, titolo cortissimo",
+   "stato": 200,
+   "ms": 90,
+   "n": 50,
+   "primi": [
+    "Lost",
+    "Lost",
+    "The Lost World",
+    "Lost in Space"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "dark",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 93,
+   "n": 69,
+   "primi": [
+    "Dark",
+    "From Darkness",
+    "In the Dark",
+    "In the Dark"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "squid game",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie",
+   "stato": 200,
+   "ms": 103,
+   "n": 2,
+   "primi": [
+    "Squid Game",
+    "Squid Game: La sfida"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "la casa di carta",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie, titolo intero",
+   "stato": 200,
+   "ms": 86,
+   "n": 3,
+   "primi": [
+    "La casa di carta",
+    "La casa di carta: Corea",
+    "La casa di carta: Da Tokyo a Berlino"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "il trono di spade",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "serie, titolo intero",
+   "stato": 200,
+   "ms": 79,
+   "n": 1,
+   "primi": [
+    "Il Trono di Spade"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "strangers things",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "refuso di un titolo",
+   "stato": 200,
+   "ms": 302,
+   "n": 1,
+   "primi": [
+    "Stranger Things"
+   ],
+   "motivi": [
+    "testo_riparato: strangers things → stranger things"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "game of thrones",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "titolo originale",
+   "stato": 200,
+   "ms": 78,
+   "n": 2,
+   "primi": [
+    "Il Trono di Spade",
+    "The Game of Thrones Reunion Hosted by Co"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema horror",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema semplice",
+   "stato": 200,
+   "ms": 180,
+   "n": 100,
+   "primi": [
+    "Resident Evil",
+    "A Story of Derry",
+    "Mammina",
+    "Apocalipsis Z: Il nuovo mondo"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema natale",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema italiano",
+   "stato": 200,
+   "ms": 537,
+   "n": 100,
+   "primi": [
+    "Guarding Stars",
+    "Mamma, ho perso l'aereo",
+    "Scontrarsi a Natale",
+    "Scrooge e gli spiriti del Natale"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema navi",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema con espansione",
+   "stato": 200,
+   "ms": 380,
+   "n": 100,
+   "primi": [
+    "Odissea",
+    "Titanic",
+    "Povere creature!",
+    "La maledizione della prima luna"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema viaggi nel tempo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema in due parole",
+   "stato": 200,
+   "ms": 448,
+   "n": 100,
+   "primi": [
+    "Cavegirl",
+    "Avengers: Endgame",
+    "La fine di Oak Street",
+    "Interstellar"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema supereroi",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 537,
+   "n": 100,
+   "primi": [
+    "Iron Man",
+    "Spider-Man: Brand New Day",
+    "Avengers: Endgame",
+    "Avengers: Infinity War"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema mafia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 1133,
+   "n": 100,
+   "primi": [
+    "Never Surrender",
+    "The Vanished",
+    "Best Pancakes in the County",
+    "The Beekeeper"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema rapina",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 415,
+   "n": 100,
+   "primi": [
+    "Inception",
+    "Collision Course",
+    "Come rapinare una banca",
+    "Masterplan"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema scuola",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 373,
+   "n": 100,
+   "primi": [
+    "Harry Potter e la pietra filosofale",
+    "La forza della volontà",
+    "Harry Potter e il prigioniero di Azkaban",
+    "Your Name."
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema vendetta",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 511,
+   "n": 100,
+   "primi": [
+    "Mutiny - Inverti la rotta",
+    "The Beekeeper",
+    "Dune - Parte due",
+    "Il padrino"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema distopia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 213,
+   "n": 100,
+   "primi": [
+    "Kalki 2898-AD",
+    "Hunger Games - L'alba sulla mietitura",
+    "Hunger Games: La ragazza di fuoco",
+    "Hunger Games"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema cyberpunk",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 324,
+   "n": 100,
+   "primi": [
+    "Blade Runner 2049",
+    "Matrix",
+    "Matrix Reloaded",
+    "Il quinto elemento"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema spie",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 549,
+   "n": 100,
+   "primi": [
+    "Inception",
+    "Jumpers - Un salto tra gli animali",
+    "Casino Royale",
+    "No Time to Die"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema detective",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 723,
+   "n": 100,
+   "primi": [
+    "Cattivissimo me 2",
+    "Seven",
+    "Frequency - Il futuro è in ascolto",
+    "L.A. Confidential"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema squali",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 616,
+   "n": 100,
+   "primi": [
+    "Great White Waters",
+    "Alla ricerca di Nemo",
+    "Above & Below",
+    "La bocca del diavolo"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema dinosauri",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 657,
+   "n": 100,
+   "primi": [
+    "La fine di Oak Street",
+    "PAW Patrol - Missione Dinosauri",
+    "Godzilla e Kong - Il nuovo impero",
+    "Jurassic World - La rinascita"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema pirati",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 504,
+   "n": 100,
+   "primi": [
+    "Il pianeta del tesoro",
+    "La maledizione della prima luna",
+    "Pirati dei Caraibi - La maledizione del ",
+    "Pirati dei Caraibi - Ai confini del mond"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema western",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 287,
+   "n": 100,
+   "primi": [
+    "Angel and the Badman",
+    "Django Unchained",
+    "Il buono, il brutto, il cattivo",
+    "Non è un paese per vecchi"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema samurai",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 764,
+   "n": 100,
+   "primi": [
+    "I sette samurai",
+    "L'ultimo samurai",
+    "Kill Bill: Volume 1",
+    "Detective Conan: The Million-Dollar Pent"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema fantasmi",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 589,
+   "n": 100,
+   "primi": [
+    "Scrooge e gli spiriti del Natale",
+    "Harry Potter e la pietra filosofale",
+    "La città incantata",
+    "Harry Potter e la camera dei segreti"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema streghe",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 676,
+   "n": 100,
+   "primi": [
+    "Hexe - Il regno delle streghe",
+    "Avatar: Fuoco e cenere",
+    "Harry Potter e la pietra filosofale",
+    "La città incantata"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema draghi",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 257,
+   "n": 100,
+   "primi": [
+    "Harry Potter e il calice di fuoco",
+    "Shrek",
+    "Lo Hobbit: La battaglia delle cinque arm",
+    "Dragon Trainer"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema principesse",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema con espansione corretta",
+   "stato": 200,
+   "ms": 574,
+   "n": 100,
+   "primi": [
+    "Steps",
+    "Biancaneve",
+    "Shrek",
+    "Frozen - Il regno di ghiaccio"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema isekai",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "tema anime (serie)",
+   "stato": 200,
+   "ms": 93,
+   "n": 100,
+   "primi": [
+    "Re:ZERO -Starting Life in Another World-",
+    "Mushoku Tensei: Jobless Reincarnation",
+    "Welcome to Demon School! Iruma-kun",
+    "InuYasha"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema mecha",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "tema anime (serie)",
+   "stato": 200,
+   "ms": 228,
+   "n": 100,
+   "primi": [
+    "Sfondamento dei cieli Gurren Lagann",
+    "Super Wings",
+    "Code Geass: Lelouch of the Rebellion",
+    "Mobile Suit Gundam SEED"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema zombie",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 419,
+   "n": 100,
+   "primi": [
+    "Resident Evil",
+    "Apocalipsis Z: Il nuovo mondo",
+    "The Dog Stars - Le stelle dopo la fine",
+    "Colony"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema vampiri",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 467,
+   "n": 100,
+   "primi": [
+    "Feed",
+    "Twilight",
+    "I peccatori",
+    "Van Helsing"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema arti marziali",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema in due parole",
+   "stato": 200,
+   "ms": 1556,
+   "n": 100,
+   "primi": [
+    "Street Fighter",
+    "Avatar Aang: L’ultimo dominatore dell’ar",
+    "Kung Fu Panda",
+    "Matrix"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema post apocalittico",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema con trattino nella keyword",
+   "stato": 200,
+   "ms": 172,
+   "n": 20,
+   "primi": [
+    "The Dog Stars - Le stelle dopo la fine",
+    "28 anni dopo",
+    "28 giorni dopo",
+    "28 anni dopo - Il tempio delle ossa"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema found footage",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema inglese",
+   "stato": 200,
+   "ms": 494,
+   "n": 100,
+   "primi": [
+    "Backrooms",
+    "Missing Child Videotape",
+    "Sinister",
+    "Exit 8"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema slasher",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema inglese",
+   "stato": 200,
+   "ms": 370,
+   "n": 100,
+   "primi": [
+    "Buddy",
+    "Pinocchio: Unstrung",
+    "Scary Movie",
+    "Onslaught - Assalto finale"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema body horror",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema inglese",
+   "stato": 200,
+   "ms": 195,
+   "n": 100,
+   "primi": [
+    "Resident Evil",
+    "Breeder",
+    "Backrooms",
+    "Clayface"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema spaghetti western",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema inglese",
+   "stato": 200,
+   "ms": 177,
+   "n": 100,
+   "primi": [
+    "Angel and the Badman",
+    "Django Unchained",
+    "Il buono, il brutto, il cattivo",
+    "Non è un paese per vecchi"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema sequestro",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 532,
+   "n": 100,
+   "primi": [
+    "Iron Man",
+    "Inception",
+    "Marfil - gli opposti",
+    "Lee Cronin - La Mummia"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema tortura",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 390,
+   "n": 100,
+   "primi": [
+    "Il miglio verde",
+    "Casino Royale",
+    "Giustizia privata",
+    "A Serbian Film"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema magia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 184,
+   "n": 100,
+   "primi": [
+    "Never Surrender",
+    "The Vanished",
+    "Best Pancakes in the County",
+    "The Beekeeper"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema guerra",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 190,
+   "n": 100,
+   "primi": [
+    "The Mosquito Bowl",
+    "La bola negra",
+    "Oppenheimer",
+    "El despertar"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema famiglia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 184,
+   "n": 100,
+   "primi": [
+    "Steps",
+    "Hexe - Il regno delle streghe",
+    "Mamma, ho perso l'aereo",
+    "Toy Story 5"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema amicizia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 529,
+   "n": 100,
+   "primi": [
+    "Toy Story 5",
+    "L'ultima missione: Project Hail Mary",
+    "Matchbox - Il film",
+    "L'isola dei ricordi"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema omofobia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema (aggiunto al lessico)",
+   "stato": 200,
+   "ms": 248,
+   "n": 100,
+   "primi": [
+    "The Imitation Game",
+    "I segreti di Brokeback Mountain",
+    "Dallas Buyers Club",
+    "Moonlight"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema immigrazione",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 281,
+   "n": 100,
+   "primi": [
+    "Spanglish - Quando in famiglia sono in t",
+    "Encanto",
+    "Men in Black",
+    "Citizen Vigilante"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema olocausto",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 101,
+   "n": 1,
+   "primi": [
+    "Shem"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema anoressia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 132,
+   "n": 12,
+   "primi": [
+    "Je vais bien, ne t'en fais pas",
+    "La ragazza di porcellana",
+    "Trauma",
+    "Fino all'osso"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema bullismo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 484,
+   "n": 100,
+   "primi": [
+    "Scuola per guerrieri coraggiosi",
+    "Harry Potter e la pietra filosofale",
+    "Toy Story - Il mondo dei giocattoli",
+    "Ritorno al futuro"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema alcolismo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 423,
+   "n": 100,
+   "primi": [
+    "Backrooms",
+    "Shining",
+    "I peccatori",
+    "Possible Love"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema droga",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema",
+   "stato": 200,
+   "ms": 539,
+   "n": 100,
+   "primi": [
+    "Forrest Gump",
+    "The Wolf of Wall Street",
+    "The Brutalist",
+    "Club Kid"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema horor",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un tema",
+   "stato": 200,
+   "ms": 187,
+   "n": 100,
+   "primi": [
+    "Resident Evil",
+    "A Story of Derry",
+    "Mammina",
+    "Apocalipsis Z: Il nuovo mondo"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema vampir",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un tema",
+   "stato": 200,
+   "ms": 454,
+   "n": 100,
+   "primi": [
+    "Feed",
+    "Twilight",
+    "I peccatori",
+    "Van Helsing"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema zombi",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "refuso di un tema",
+   "stato": 200,
+   "ms": 381,
+   "n": 100,
+   "primi": [
+    "Resident Evil",
+    "Apocalipsis Z: Il nuovo mondo",
+    "The Dog Stars - Le stelle dopo la fine",
+    "Colony"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema horror anno 1980-1989",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema + anno",
+   "stato": 200,
+   "ms": 147,
+   "n": 100,
+   "primi": [
+    "Cimitero vivente",
+    "Shining",
+    "La cosa",
+    "Nightmare - Dal profondo della notte"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema horror, navi anno 1980-1989",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due temi OR + anno",
+   "stato": 200,
+   "ms": 48,
+   "n": 2,
+   "primi": [
+    "Fog",
+    "La nave fantasma"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "genere commedia anno 2000-2010",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "genere + anno",
+   "stato": 200,
+   "ms": 150,
+   "n": 100,
+   "primi": [
+    "Kung Fu Panda",
+    "Cattivissimo me",
+    "Il Grinch",
+    "I Simpson - Il film"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "regista nolan",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "regista",
+   "stato": 200,
+   "ms": 220,
+   "n": 16,
+   "primi": [
+    "Odissea",
+    "Interstellar",
+    "Inception",
+    "Il cavaliere oscuro"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "regista nolan voto 7+",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "regista + voto",
+   "stato": 200,
+   "ms": 153,
+   "n": 13,
+   "primi": [
+    "Odissea",
+    "Interstellar",
+    "Inception",
+    "Il cavaliere oscuro"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "regista nolan voto 7+ durata 100-150 ordina voto",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "quattro operatori",
+   "stato": 200,
+   "ms": 135,
+   "n": 8,
+   "primi": [
+    "Il cavaliere oscuro",
+    "Inception",
+    "The Prestige",
+    "Memento"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cast leonardo dicaprio",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "cast",
+   "stato": 200,
+   "ms": 580,
+   "n": 51,
+   "primi": [
+    "Inception",
+    "Titanic",
+    "Una battaglia dopo l’altra",
+    "Django Unchained"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cast tom hanks",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "cast",
+   "stato": 200,
+   "ms": 617,
+   "n": 100,
+   "primi": [
+    "Toy Story 5",
+    "Toy Story - Il mondo dei giocattoli",
+    "Forrest Gump",
+    "Il miglio verde"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cast meryl streep",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "cast",
+   "stato": 200,
+   "ms": 1639,
+   "n": 79,
+   "primi": [
+    "Jumpers - Un salto tra gli animali",
+    "Il diavolo veste Prada",
+    "Piccole donne",
+    "Il diavolo veste Prada 2"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "regista tarantino voto 8+",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "regista + voto",
+   "stato": 200,
+   "ms": 178,
+   "n": 5,
+   "primi": [
+    "Pulp Fiction",
+    "Django Unchained",
+    "Bastardi senza gloria",
+    "Le iene"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "su netflix tema natale",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "provider + tema",
+   "stato": 200,
+   "ms": 562,
+   "n": 100,
+   "primi": [
+    "Guarding Stars",
+    "Un cucciolo per Natale",
+    "Il Grinch",
+    "Il Grinch"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "su prime tema guerra",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "provider + tema",
+   "stato": 200,
+   "ms": 197,
+   "n": 100,
+   "primi": [
+    "La battaglia di Hacksaw Ridge",
+    "The Imitation Game",
+    "Apocalypse Now",
+    "Il labirinto del fauno"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "paese giappone genere horror",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "paese + genere",
+   "stato": 200,
+   "ms": 143,
+   "n": 100,
+   "primi": [
+    "Godzilla Minus Zero",
+    "Godzilla Minus One",
+    "Ring 0 - The Birthday",
+    "Missing Child Videotape"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "lingua giapponese tema anime",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "lingua + tema",
+   "stato": 200,
+   "ms": 154,
+   "n": 100,
+   "primi": [
+    "La città incantata",
+    "Demon Slayer: Il Castello dell'Infinito ",
+    "Chainsaw Man: La storia di Reze",
+    "Your Name."
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "durata 90-120 voto 7+",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "durata + voto",
+   "stato": 200,
+   "ms": 138,
+   "n": 100,
+   "primi": [
+    "Heart of the Beast - Nel profondo selvag",
+    "Resident Evil",
+    "Breeder",
+    "Hunger Games"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "eta PG-13 genere animazione",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "eta + genere",
+   "stato": 200,
+   "ms": 175,
+   "n": 100,
+   "primi": [
+    "Steps",
+    "Coyote vs. Acme",
+    "Wildwood - I segreti del bosco proibito",
+    "Avatar Aang: L’ultimo dominatore dell’ar"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "genere documentario anno 2020-",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "genere + anno aperto",
+   "stato": 200,
+   "ms": 173,
+   "n": 100,
+   "primi": [
+    "You Can See Everything",
+    "STILL: La storia di Michael J. Fox",
+    "1000 Men and Me: The Bonnie Blue Story",
+    "Desprotexida: delitto in Galizia"
+   ],
+   "motivi": [
+    "valore_mancante: anno",
+    "ignorato: 2020-"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "ordina data genere horror",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "ordina",
+   "stato": 200,
+   "ms": 179,
+   "n": 100,
+   "primi": [
+    "Ferine",
+    "The Last Temptation of Becky",
+    "Godzilla Minus Zero",
+    "A Story of Derry"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "senza genere horror tema natale",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "esclusione + tema",
+   "stato": 200,
+   "ms": 500,
+   "n": 100,
+   "primi": [
+    "Guarding Stars",
+    "Mamma, ho perso l'aereo",
+    "Scontrarsi a Natale",
+    "Scrooge e gli spiriti del Natale"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema zombie senza genere horror",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema + esclusione",
+   "stato": 200,
+   "ms": 329,
+   "n": 62,
+   "primi": [
+    "The Dog Stars - Le stelle dopo la fine",
+    "Un film Minecraft",
+    "Hotel Transylvania",
+    "Io sono leggenda"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "anime tema isekai",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "flag anime + tema",
+   "stato": 200,
+   "ms": 74,
+   "n": 100,
+   "primi": [
+    "Re:ZERO -Starting Life in Another World-",
+    "Mushoku Tensei: Jobless Reincarnation",
+    "Welcome to Demon School! Iruma-kun",
+    "InuYasha"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "anime genere fantasy",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "flag anime + genere",
+   "stato": 200,
+   "ms": 107,
+   "n": 100,
+   "primi": [
+    "Pokémon",
+    "Doraemon",
+    "Bleach",
+    "Le bizzarre avventure di JoJo"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "anno 1950-1959 genere western",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "anno + genere",
+   "stato": 200,
+   "ms": 142,
+   "n": 100,
+   "primi": [
+    "Mezzogiorno di Fuoco",
+    "Sentieri selvaggi",
+    "Un dollaro d'onore",
+    "Tamburi lontani"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "anno 1990-1999 tema hacker",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "anno + tema",
+   "stato": 200,
+   "ms": 68,
+   "n": 13,
+   "primi": [
+    "eXistenZ",
+    "Inseguiti",
+    "I signori della truffa",
+    "Hackers"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "voto 8+ anno 2020-2025",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "voto + anno",
+   "stato": 200,
+   "ms": 136,
+   "n": 100,
+   "primi": [
+    "Dune - Parte due",
+    "Demon Slayer: Il Castello dell'Infinito ",
+    "The Shadow's Edge - Colpo su colpo",
+    "Chainsaw Man: La storia di Reze"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "durata 150- genere drammatico",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "durata aperta",
+   "stato": 200,
+   "ms": 138,
+   "n": 100,
+   "primi": [
+    "Kalki 2898-AD",
+    "La bola negra",
+    "Interstellar",
+    "Il padrino"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "cast brad pitt tema guerra",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "cast + tema",
+   "stato": 200,
+   "ms": 148,
+   "n": 7,
+   "primi": [
+    "Bastardi senza gloria",
+    "Fury",
+    "Vento di passioni",
+    "War Machine"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "regista spielberg genere fantascienza",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "regista + genere",
+   "stato": 200,
+   "ms": 172,
+   "n": 10,
+   "primi": [
+    "Disclosure Day",
+    "Ready Player One",
+    "E.T. l'extra-terrestre",
+    "Jurassic Park"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "genere thriller tema rapina",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "genere + tema",
+   "stato": 200,
+   "ms": 214,
+   "n": 100,
+   "primi": [
+    "Collision Course",
+    "Come rapinare una banca",
+    "Masterplan",
+    "Crime 101 - La strada del crimine"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema spazio anno 2010-2020",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema + anno",
+   "stato": 200,
+   "ms": 49,
+   "n": 1,
+   "primi": [
+    "A.I. Rising - Il futuro è adesso"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema natale genere commedia",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "tema + genere",
+   "stato": 200,
+   "ms": 325,
+   "n": 100,
+   "primi": [
+    "Guarding Stars",
+    "Mamma, ho perso l'aereo",
+    "Scontrarsi a Natale",
+    "Scrooge e gli spiriti del Natale"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "titolo batman anno 2000-2010",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "ricerca sul titolo limitata",
+   "stato": 200,
+   "ms": 237,
+   "n": 14,
+   "primi": [
+    "Batman Begins",
+    "Batman Tech",
+    "Batman contro Dracula",
+    "Batman: Under the Red Hood"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "simili interstellar",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 871,
+   "n": 100,
+   "primi": [
+    "Inception",
+    "Il cavaliere oscuro - Il ritorno",
+    "Sopravvissuto - The Martian",
+    "The Prestige"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili batman",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 215,
+   "n": 99,
+   "primi": [
+    "Batman - Il ritorno",
+    "Batman & Robin",
+    "Batman Forever",
+    "Il cavaliere oscuro"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili il padrino",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi con articolo",
+   "stato": 200,
+   "ms": 206,
+   "n": 98,
+   "primi": [
+    "Il padrino - Parte II",
+    "Il padrino - Parte III",
+    "Apocalypse Now",
+    "Quei bravi ragazzi"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili matrix",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 214,
+   "n": 99,
+   "primi": [
+    "Matrix Reloaded",
+    "Matrix Revolutions",
+    "Matrix Resurrections",
+    "Il Signore degli Anelli - La Compagnia d"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili alien",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 202,
+   "n": 99,
+   "primi": [
+    "Aliens - Scontro finale",
+    "Blade Runner",
+    "Alien³",
+    "Terminator"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili pulp fiction",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 203,
+   "n": 100,
+   "primi": [
+    "Le iene",
+    "Kill Bill: Volume 1",
+    "Jackie Brown",
+    "Bastardi senza gloria"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili parasite",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 193,
+   "n": 100,
+   "primi": [
+    "Okja",
+    "Joker",
+    "Moonlight",
+    "The Host"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili spirited away",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 188,
+   "n": 95,
+   "primi": [
+    "Gilda Live",
+    "National Theatre Live: Angels In America",
+    "That Mothers Might Live",
+    "Il leone"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili your name",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi",
+   "stato": 200,
+   "ms": 191,
+   "n": 84,
+   "primi": [
+    "Weathering with You",
+    "Il giardino delle parole",
+    "5 cm al secondo",
+    "Suzume"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili batmn",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi con refuso",
+   "stato": 200,
+   "ms": 393,
+   "n": 99,
+   "primi": [
+    "Batman - Il ritorno",
+    "Batman & Robin",
+    "Batman Forever",
+    "Il cavaliere oscuro"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili padrimo",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi con refuso",
+   "stato": 200,
+   "ms": 325,
+   "n": 98,
+   "primi": [
+    "Il padrino - Parte II",
+    "Il padrino - Parte III",
+    "Apocalypse Now",
+    "Quei bravi ragazzi"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili hunger game",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi troncato",
+   "stato": 200,
+   "ms": 193,
+   "n": 100,
+   "primi": [
+    "Hunger Games: La ragazza di fuoco",
+    "Hunger Games: Il canto della rivolta - P",
+    "Hunger Games: Il canto della rivolta - P",
+    "Divergent"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili interstellar, arrival",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due semi",
+   "stato": 200,
+   "ms": 262,
+   "n": 100,
+   "primi": [
+    "Sopravvissuto - The Martian",
+    "Inception",
+    "Blade Runner 2049",
+    "Ex Machina"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili breaking bad",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi (serie)",
+   "stato": 200,
+   "ms": 1034,
+   "n": 88,
+   "primi": [
+    "Better Call Saul",
+    "Narcos",
+    "I Soprano",
+    "Il Trono di Spade"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili trono di spade",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi (serie)",
+   "stato": 200,
+   "ms": 178,
+   "n": 92,
+   "primi": [
+    "House of the Dragon",
+    "Breaking Bad",
+    "I Soprano",
+    "Chernobyl"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili casa di carta",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi (serie)",
+   "stato": 200,
+   "ms": 61,
+   "n": 86,
+   "primi": [
+    "Vis a vis - Il prezzo del riscatto",
+    "Dark",
+    "El barco",
+    "Berlino e i gioielli di Parigi"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili the office",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi (serie)",
+   "stato": 200,
+   "ms": 59,
+   "n": 91,
+   "primi": [
+    "Parks and Recreation",
+    "Brooklyn Nine-Nine",
+    "Community",
+    "The Good Place"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili peaky blinders",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi (serie)",
+   "stato": 200,
+   "ms": 56,
+   "n": 89,
+   "primi": [
+    "Taboo",
+    "Boardwalk Empire - L'impero del crimine",
+    "La regina degli scacchi",
+    "See"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili evangelion",
+   "type": "series",
+   "atteso": "pieno",
+   "nota": "semi anime",
+   "stato": 200,
+   "ms": 61,
+   "n": 78,
+   "primi": [
+    "Sfondamento dei cieli Gurren Lagann",
+    "Cowboy Bebop",
+    "Ghost in the Shell: Stand Alone Complex",
+    "Death Note"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili interstellar anno 2010-2020",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "semi + anno",
+   "stato": 200,
+   "ms": 925,
+   "n": 72,
+   "primi": [
+    "Inception",
+    "Il cavaliere oscuro - Il ritorno",
+    "Sopravvissuto - The Martian",
+    "Arrival"
+   ],
+   "motivi": [
+    "simile:grafo"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "tema horror\ntema natale",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due intenzioni",
+   "stato": 200,
+   "ms": 745,
+   "n": 100,
+   "primi": [
+    "Terrifier 3",
+    "Resident Evil",
+    "A Story of Derry",
+    "Mammina"
+   ],
+   "motivi": [],
+   "intenti": 2
+  },
+  {
+   "q": "cast leonardo dicaprio\ncast brad pitt",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due intenzioni",
+   "stato": 200,
+   "ms": 1170,
+   "n": 100,
+   "primi": [
+    "C'era una volta a… Hollywood",
+    "The Audition",
+    "Heart of the Beast - Nel profondo selvag",
+    "Inception"
+   ],
+   "motivi": [],
+   "intenti": 2
+  },
+  {
+   "q": "anno 1980-1989\ntema zombie",
+   "type": "movie",
+   "atteso": "pieno",
+   "nota": "due intenzioni",
+   "stato": 200,
+   "ms": 516,
+   "n": 100,
+   "primi": [
+    "Cimitero vivente",
+    "La casa",
+    "Resident Evil",
+    "Apocalipsis Z: Il nuovo mondo"
+   ],
+   "motivi": [],
+   "intenti": 2
+  },
+  {
+   "q": "film horror anni 80 sulle navi",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "linguaggio naturale",
+   "stato": 200,
+   "ms": 143,
+   "n": 100,
+   "primi": [
+    "Cavegirl",
+    "La forza della volontà",
+    "Cimitero vivente",
+    "L'été en pente douce"
+   ],
+   "motivi": [
+    "ignorato: film horror sulle navi"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "un film divertente da vedere con gli amici",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "linguaggio naturale",
+   "stato": 200,
+   "ms": 478,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "xxxyyyzzz",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "titolo inesistente",
+   "stato": 200,
+   "ms": 336,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "tema parolainventata",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "tema inesistente",
+   "stato": 200,
+   "ms": 70,
+   "n": 0,
+   "primi": [],
+   "motivi": [
+    "tema_non_riconosciuto: parolainventata",
+    "nessuna_condizione"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "cast nomeinventato",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "persona inesistente",
+   "stato": 200,
+   "ms": 11,
+   "n": 0,
+   "primi": [],
+   "motivi": [
+    "persona_non_risolto: nomeinventato",
+    "nessuna_condizione"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "regista nomeinventato",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "regista inesistente",
+   "stato": 200,
+   "ms": 7,
+   "n": 0,
+   "primi": [],
+   "motivi": [
+    "regista_non_risolto: nomeinventato",
+    "nessuna_condizione"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "anno 1800-1850",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "anno fuori dal cinema",
+   "stato": 200,
+   "ms": 16,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "voto 11+",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "voto impossibile",
+   "stato": 200,
+   "ms": 9,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "durata 1000-",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "durata impossibile",
+   "stato": 200,
+   "ms": 19,
+   "n": 2,
+   "primi": [
+    "The Clock",
+    "Idealisten"
+   ],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "eta XYZ",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "certificazione inesistente",
+   "stato": 200,
+   "ms": 16,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  },
+  {
+   "q": "su piattaformainventata",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "provider inesistente",
+   "stato": 200,
+   "ms": 7,
+   "n": 0,
+   "primi": [],
+   "motivi": [
+    "provider_non_risolto: piattaformainventata",
+    "nessuna_condizione"
+   ],
+   "intenti": 1
+  },
+  {
+   "q": "simili titolo che non esiste xyzzy",
+   "type": "movie",
+   "atteso": "vuoto",
+   "nota": "seme inesistente",
+   "stato": 200,
+   "ms": 330,
+   "n": 0,
+   "primi": [],
+   "motivi": [],
+   "intenti": 1
+  }
+ ]
+}

@@ -23,24 +23,29 @@ const path = require('path');
 
 let nomi = null;              // Set<string> quando caricato, null prima
 let caricamento = null;       // Promise in corso, per non fare due readdir
-let cartella = null;
+let cartellaDelSet = null;    // a quale cartella appartiene `nomi`
 
+/**
+ * La cartella si rilegge a ogni domanda, non si memorizza: i test la cambiano (`ERDB_CACHE_DIR`)
+ * e un processo che la fissasse al primo uso continuerebbe a guardare quella di prima — con
+ * l'elenco sbagliato, che e' peggio di nessun elenco.
+ */
 function getCacheDir() {
-    if (cartella) return cartella;
-    // La cartella e' la stessa che serve la rotta `/erdb-poster`: si chiede al suo proprietario.
     const { getCacheDir: leggi } = require('../api/staticPosters');
-    cartella = typeof leggi === 'function' ? leggi() : (process.env.ERDB_CACHE_DIR || '/data/erdb-cache');
-    return cartella;
+    return typeof leggi === 'function' ? leggi() : (process.env.ERDB_CACHE_DIR || '/data/erdb-cache');
 }
 
 /** Carica l'insieme se non è ancora stato caricato. Non solleva mai: cartella assente = insieme vuoto. */
 async function caricaSeNecessario() {
-    if (nomi) return nomi;
-    if (caricamento) return caricamento;
+    const cartella = getCacheDir();
+    if (nomi && cartellaDelSet === cartella) return nomi;
+    if (caricamento && cartellaDelSet === cartella) return caricamento;
+    if (cartellaDelSet !== cartella) nomi = null;
+    cartellaDelSet = cartella;
     caricamento = (async () => {
         const insieme = new Set();
         try {
-            const voci = await fs.promises.readdir(getCacheDir());
+            const voci = await fs.promises.readdir(cartella);
             for (const voce of voci) {
                 if (voce && !voce.startsWith('.')) insieme.add(voce);
             }
@@ -61,9 +66,10 @@ function caricato() {
 
 /** Esiste questo file nella cache? Se l'insieme non è carico, si comporta come prima. */
 function esiste(nome) {
-    if (nomi) return nomi.has(nome);
+    const cartella = getCacheDir();
+    if (nomi && cartellaDelSet === cartella) return nomi.has(nome);
     try {
-        const stat = fs.statSync(path.join(getCacheDir(), nome));
+        const stat = fs.statSync(path.join(cartella, nome));
         return stat.isFile() && stat.size > 0;
     } catch (_err) {
         return false;
@@ -90,7 +96,7 @@ async function ricarica() {
 function azzera() {
     nomi = null;
     caricamento = null;
-    cartella = null;
+    cartellaDelSet = null;
 }
 
 module.exports = { caricaSeNecessario, caricato, esiste, aggiungi, rimuovi, ricarica, azzera };

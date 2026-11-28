@@ -12,8 +12,10 @@
  * Cuore* invece di *Interstellar*).
  *
  * Qui i titoli si caricano una volta (118k righe, ~250 ms) e restano in RAM normalizzati:
- * minuscole, senza accenti, punteggiatura ridotta a spazio. La risoluzione è una regola sola,
- * spiegabile a voce:
+ * minuscole, senza accenti, punteggiatura ridotta a spazio. Nella stessa passata si costruiscono
+ * due mappe (parola → titoli, e primi sei caratteri attaccati → titoli), così una ricerca guarda
+ * qualche decina di candidati invece di scorrere tutti i titoli: erano ~9 ms a risoluzione, e
+ * ~0,2 ms. La risoluzione è una regola sola, spiegabile a voce:
  *
  *   vince il titolo **più visto** fra quelli che contengono quello che hai scritto alla parola
  *   intera; se uno si chiama **esattamente** così, vince lui — a meno che sia un titolo che
@@ -36,6 +38,58 @@ const MIN_LUNGHEZZA = 3;
 const MIN_UNITE = 6;
 
 /**
+ * Le parole dei titoli si indicizzano intere, e in più si tengono le chiavi ordinate: chi cerca
+ * un **prefisso** (`inter` → *Interstellar*) prende l'intervallo di chiavi che comincia così, e
+ * non l'intero indice. Le parole di due lettere non entrano: sarebbero quasi ovunque.
+ */
+
+/** Intersezione di due liste di indici ordinati (le costruiamo in ordine crescente). */
+function interseca(a, b) {
+    const uscita = [];
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+        const x = a[i];
+        const y = b[j];
+        if (x === y) {
+            uscita.push(x);
+            i += 1;
+            j += 1;
+        } else if (x < y) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    return uscita;
+}
+
+/** Unione di due liste di indici ordinati, senza doppioni. */
+function unisci(a, b) {
+    const uscita = [];
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+        const x = a[i];
+        const y = b[j];
+        if (x === y) {
+            uscita.push(x);
+            i += 1;
+            j += 1;
+        } else if (x < y) {
+            uscita.push(x);
+            i += 1;
+        } else {
+            uscita.push(y);
+            j += 1;
+        }
+    }
+    while (i < a.length) uscita.push(a[i++]);
+    while (j < b.length) uscita.push(b[j++]);
+    return uscita;
+}
+
+/**
  * Quanto deve contare un titolo esatto per vincere sul più visto che lo contiene. Sotto questa
  * quota è un titolo che nessuno ha visto (l'omonimo *Godfather* del 1997 contro *The Godfather*):
  * chi scrive una parola sola non intende quello.
@@ -49,11 +103,73 @@ const MIN_REFUSO = 5;
 const refusiAmmessi = (parola) => (parola.length >= 7 ? 2 : 1);
 
 /**
+ * Le due liste di un titolo: le parole in `tokenIndice`, e in `compatti` i primi `MIN_UNITE`
+ * caratteri del titolo senza spazi (`spiderman` → *Spider-Man*). Si usa sia quando l'indice si
+ * costruisce sia quando un indice nato prima (un test, una cache vecchia) arriva senza mappe: una
+ * passata sola, la prima volta che serve.
+ */
+function indicizzaTitolo(tokenIndice, compatti, i, norm) {
+    for (const parola of norm.split(' ')) {
+        if (parola.length < 2) continue;
+        const lista = tokenIndice.get(parola);
+        // Un titolo che ripete la parola («Batman Batman») entra una volta sola, e le liste restano
+        // in ordine crescente: l'intersezione è una fusione lineare.
+        if (!lista) tokenIndice.set(parola, [i]);
+        else if (lista[lista.length - 1] !== i) lista.push(i);
+    }
+
+    const compatto = norm.replace(/ /g, '').slice(0, MIN_UNITE);
+    const listaCompatti = compatti.get(compatto);
+    if (!listaCompatti) compatti.set(compatto, [i]);
+    else listaCompatti.push(i);
+}
+
+/** Le mappe dei titoli, costruite una volta sola se l'indice non le ha (indici fatti a mano). */
+function indiciTitoli(indice) {
+    if (!indice.tokenIndice || !indice.compatti) {
+        const tokenIndice = new Map();
+        const compatti = new Map();
+        for (let i = 0; i < indice.norme.length; i++) indicizzaTitolo(tokenIndice, compatti, i, indice.norme[i]);
+        indice.tokenIndice = tokenIndice;
+        indice.compatti = compatti;
+        indice.chiaviToken = null;
+    }
+    return indice;
+}
+
+/** Le chiavi delle parole in ordine: servono a prendere l'intervallo dei prefissi. */
+function chiaviParole(indice) {
+    if (!indice.chiaviToken) indice.chiaviToken = Array.from(indice.tokenIndice.keys()).sort();
+    return indice.chiaviToken;
+}
+
+/** Il primo posto in `chiavi` che non e' minore di `cerca` (ricerca binaria). */
+function primoNonMinore(chiavi, cerca) {
+    let lo = 0;
+    let hi = chiavi.length;
+    while (lo < hi) {
+        const medio = (lo + hi) >> 1;
+        if (chiavi[medio] < cerca) lo = medio + 1;
+        else hi = medio;
+    }
+    return lo;
+}
+
+/**
  * L'indice dei semi a partire dalle righe dell'indice: una voce per titolo, e una per il titolo
  * originale quando è diverso (`dark knight` deve trovare *Il cavaliere oscuro*).
  *
+ * Nello stesso passaggio si costruiscono i due indici che evitano di scorrere tutti i titoli a
+ * ogni ricerca:
+ *   - `tokenIndice`: parola → indici dei titoli che la contengono (le parole di una lettera non
+ *     entrano: sarebbero in quasi tutti i titoli), più le chiavi ordinate per i prefissi;
+ *   - `compatti`: primi `MIN_UNITE` caratteri del titolo senza spazi → indici, per il passaggio
+ *     «titolo scritto attaccato».
+ *
  * @param {Array<{id: number|string, titolo: string, titoloOriginale?: string, voti?: number}>} righe
- * @returns {{ ids: number[], voti: number[], norme: string[] }}
+ * @returns {{ ids: number[], voti: number[], norme: string[], cercabili: string[],
+ *            tokenIndice: Map<string, number[]>, compatti: Map<string, number[]>,
+ *            scansioni: number }}
  */
 function creaIndiceSemi(righe) {
     const ids = [];
@@ -62,6 +178,8 @@ function creaIndiceSemi(righe) {
     // Il titolo con uno spazio davanti: la ricerca del confine di parola e' un `indexOf` su questa
     // stringa, senza allocare niente per riga a ogni query (erano 200k stringhe per ricerca).
     const cercabili = [];
+    const tokenIndice = new Map();
+    const compatti = new Map();
 
     for (const riga of Array.isArray(righe) ? righe : []) {
         const id = Number(riga && riga.id);
@@ -70,14 +188,57 @@ function creaIndiceSemi(righe) {
         const nomi = new Set([normalizza(riga.titolo), normalizza(riga.titoloOriginale)]);
         nomi.delete('');
         for (const norm of nomi) {
+            const i = norme.length;
             ids.push(id);
             voti.push(votiTitolo);
             norme.push(norm);
             cercabili.push(` ${norm}`);
+            indicizzaTitolo(tokenIndice, compatti, i, norm);
         }
     }
 
-    return { ids, voti, norme, cercabili };
+    return { ids, voti, norme, cercabili, tokenIndice, compatti, scansioni: 0 };
+}
+
+/**
+ * Gli indici dei titoli che possono contenere la query alla parola intera, o `null` se nessuna
+ * parola è indicizzabile (query di una lettera per parola): allora a restringere non c'è niente.
+ *
+ * Per ogni parola: se la parola è **l'ultima** della query può essere un prefisso (`inter`,
+ * `hunger game`), quindi si prendono tutte le chiavi che cominciano così; per le parole in mezzo
+ * basta la parola esatta — uno spazio nella query deve cadere su uno spazio del titolo — con la
+ * stessa indulgenza sul prefisso se l'esatta non c'è. Poi si intersecano le liste: chi non c'è in
+ * una non può esserci nel risultato, e il controllo esatto sull'ancorata si fa su questi pochi.
+ */
+function candidatiPerParola(indice, testo) {
+    const parole = testo.split(' ');
+    let insieme = null;
+    let utili = 0;
+    for (let p = 0; p < parole.length; p++) {
+        const parola = parole[p];
+        // Le parole di una lettera non sono indicizzate: non restringono, le filtra l'ancorata.
+        if (parola.length < 2) continue;
+        utili += 1;
+        const ultima = p === parole.length - 1;
+        let lista = ultima ? null : indice.tokenIndice.get(parola);
+        if (!lista) lista = listaPrefisso(indice, parola);
+        if (!lista) return [];
+        insieme = insieme === null ? lista : interseca(insieme, lista);
+        if (insieme.length === 0) return [];
+    }
+    // Nessuna parola indicizzabile («t j»): l'indice non può restringere, decide l'ancorata.
+    return utili === 0 ? null : (insieme || []);
+}
+
+/** Le voci di tutte le parole che cominciano per `prefisso` (unione delle loro liste). */
+function listaPrefisso(indice, prefisso) {
+    const chiavi = chiaviParole(indice);
+    let insieme = null;
+    for (let k = primoNonMinore(chiavi, prefisso); k < chiavi.length && chiavi[k].startsWith(prefisso); k++) {
+        const lista = indice.tokenIndice.get(chiavi[k]);
+        insieme = insieme === null ? lista : unisci(insieme, lista);
+    }
+    return insieme;
 }
 
 /**
@@ -150,11 +311,19 @@ function correggiQuery(indice, query) {
  *
  * Tre passaggi, dal più stretto al più indulgente:
  *   1. il match a **confine di parola** (` padrino` dentro ` il padrino`): un prefisso funziona e
- *      `man` non pesca `batman`;
- *   2. il titolo scritto attaccato (`spiderman` → *Spider-Man*);
+ *      `man` non pesca `batman`; i candidati li dà `tokenIndice`, non lo scorrimento di 118k titoli;
+ *   2. il titolo scritto attaccato (`spiderman` → *Spider-Man*), con i candidati di `compatti`:
+ *      la chiave sono i primi `MIN_UNITE` caratteri senza spazi, quindi si trova il titolo scritto
+ *      attaccato **dall'inizio** («spiderman», «ilpadrino»), non un pezzo attaccato che comincia a
+ *      metà titolo («larivolta»);
  *   3. il **refuso** (`batmn` → *batman*), al massimo due caratteri e solo da sette lettere in su.
  *
- * @param {{ids: number[], voti: number[], norme: string[], cercabili?: string[]}} indice
+ * `indice.scansioni` conta le voci esaminate dall'ultima ricerca: serve ai test per difendere il
+ * fatto che il lavoro è limitato ai candidati (e non a tutto l'indice).
+ *
+ * @param {{ids: number[], voti: number[], norme: string[], cercabili?: string[],
+ *          tokenIndice?: Map<string, number[]>, compatti?: Map<string, number[]>,
+ *          scansioni?: number}} indice
  * @param {string} scritto
  * @returns {{id: number, titolo: string, voti: number}|null}
  */
@@ -162,11 +331,25 @@ function cercaSeme(indice, scritto) {
     const query = normalizza(scritto);
     if (!indice || indice.norme.length === 0 || query.length < MIN_LUNGHEZZA) return null;
 
+    indice.scansioni = 0;
     const candidati = [];
+    indiciTitoli(indice);
     const cercabili = indice.cercabili || (indice.cercabili = indice.norme.map(norm => ` ${norm}`));
     const cerca = (testo) => {
         const ancorata = ` ${testo}`;
-        for (let i = 0; i < indice.norme.length; i++) {
+        const vicini = candidatiPerParola(indice, testo);
+        if (vicini === null) {
+            // Query senza parole indicizzabili (`t j`): resta lo scorrimento di prima, ed è corta.
+            for (let i = 0; i < indice.norme.length; i++) {
+                indice.scansioni += 1;
+                if (cercabili[i].indexOf(ancorata) !== -1) {
+                    candidati.push({ i, esatto: indice.norme[i] === testo });
+                }
+            }
+            return;
+        }
+        for (const i of vicini) {
+            indice.scansioni += 1;
             if (cercabili[i].indexOf(ancorata) !== -1) {
                 candidati.push({ i, esatto: indice.norme[i] === testo });
             }
@@ -177,14 +360,32 @@ function cercaSeme(indice, scritto) {
 
     if (candidati.length === 0 && query.length >= MIN_UNITE) {
         const unite = query.replace(/ /g, '');
-        for (let i = 0; i < indice.norme.length; i++) {
+        const esamina = (i) => {
+            indice.scansioni += 1;
             const unito = indice.norme[i].replace(/ /g, '');
             // «Attaccato uguale» è esatto: `spiderman` è *Spider-Man*, non *Spider-Man: No Way Home*.
             if (unito.includes(unite)) candidati.push({ i, esatto: unito === unite });
+        };
+        if (unite.length >= MIN_UNITE) {
+            // Solo i candidati con lo stesso prefisso: la scansione lineare qui costava un giro su
+            // tutto l'indice (240.000 voci nel test), e il guadagno e' proprio non farlo. Il prezzo
+            // e' dichiarato: un pezzo attaccato che comincia a META' titolo («therig» → *Do the
+            // Right Thing*) non si trova piu'. Misurato su 2.035 query generate: 2 casi, entrambi
+            // di questa forma. Coprirli richiederebbe una chiave per ogni finestra di sei caratteri
+            // (~1,2 milioni di voci) o la scansione lineare a ogni miss: nessuno dei due vale due
+            // query sintetiche, e chi cerca «horror story» lo scrive con lo spazio (e li' risponde
+            // il passaggio per token).
+            for (const i of indice.compatti.get(unite.slice(0, MIN_UNITE)) || []) esamina(i);
+        } else {
+            // Query con spazi ma cortissima («a b c d»): sotto i sei caratteri senza spazi la
+            // chiave non esiste, è un caso di coda e si scorre come prima.
+            for (let i = 0; i < indice.norme.length; i++) esamina(i);
         }
     }
 
     if (candidati.length === 0) {
+        // Il refuso resta lineare: e' l'ultima spiaggia, gira solo quando niente ha risposto, e
+        // correggere una parola richiede comunque di guardare il vocabolario dei titoli.
         const corretta = correggiQuery(indice, query);
         if (corretta) cerca(corretta);
     }
