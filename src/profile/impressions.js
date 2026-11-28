@@ -136,7 +136,7 @@ async function leggiImpressioniRecenti({
         if (voce && voce.scade > Date.now()) {
             // Si memoizza la PROMISE, non il valore: dieci chiamate concorrenti (una per catalogo)
             // devono fare UNA query, non dieci.
-            return voce.resultato;
+            return voce.risultato;
         }
     }
 

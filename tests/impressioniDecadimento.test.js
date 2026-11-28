@@ -285,3 +285,23 @@ describe('Ticket 14: le impressioni tornano indietro', () => {
         });
     });
 });
+
+describe('memo delle letture (il difetto `resultato`)', () => {
+    test('la seconda lettura con la stessa chiave restituisce la stessa promessa, non undefined', async () => {
+        // La memo scriveva `{ risultato }` e leggeva `voce.resultato`: alla seconda chiamata dentro
+        // la finestra di memo tornava `undefined`, e il decadimento si spegneva in silenzio per tutti
+        // i cataloghi serviti dopo il primo (una query sola, ma un risultato solo per il primo).
+        Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
+        jest.spyOn(RecommendationImpression, 'find').mockReturnValue({
+            lean: async () => ([{ catalogId: 'yaca_mondi_movies', tmdbId: '603', seenDates: [giornoUTC()] }])
+        });
+
+        const parametri = { userId: 'memo-u1', profileId: 'memo-p1', catalogIds: ['yaca_mondi_movies'], giorni: 7, memo: true };
+        const prima = await leggiImpressioniRecenti(parametri);
+        const seconda = await leggiImpressioniRecenti(parametri);
+
+        expect(prima).toBeTruthy();
+        expect(seconda).toBe(prima);
+        expect(seconda.get('yaca_mondi_movies').get('603')).toMatchObject({ giorni: 1 });
+    });
+});

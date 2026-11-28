@@ -533,6 +533,7 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
     const cacheKey = `full:v2:${type}:${tmdbId}`;
     const { value: cachedData, status: cacheStatus } = await tmdbDetailsCache.getWithStatus(cacheKey);
     let data = cachedData;
+    let shouldPersistCache = false;
 
     const client = createTmdbClient(apiKey);
     const endpoint = type === 'movie' ? `/movie/${tmdbId}` : `/tv/${tmdbId}`;
@@ -568,7 +569,7 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
                         .filter(v => v.site === 'YouTube' && v.type === 'Trailer')
                         .slice(0, MAX_TRAILERS);
                 }
-                await tmdbDetailsCache.set(cacheKey, data);
+                shouldPersistCache = Boolean(data.id || data.title || data.name);
             }
         } catch (err) {
             logError('TMDB', `Richiesta fallita: ${endpoint}`, { params: { append_to_response: 'videos,credits,images,external_ids,release_dates,content_ratings,keywords', include_image_language: 'it,en,null' }, status: err.response?.status, data: err.response?.data });
@@ -597,7 +598,13 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
     const isCleanOverview = (txt) => txt && txt.trim().length > 10 && !txt.includes("Non abbiamo ancora una descrizione in italiano");
     const overviewNeedsFallback = !isCleanOverview(data.overview);
 
-    if (titleNeedsFallback || overviewNeedsFallback) {
+    if (!data._fallbackResolved && (titleNeedsFallback || overviewNeedsFallback)) {
+        let fallbackTransientError = false;
+        const onFallbackError = (err) => {
+            if (err?.response?.status !== 404) fallbackTransientError = true;
+            return null;
+        };
+        const needsOrigLang = Boolean(data.original_language && data.original_language !== 'it' && data.original_language !== 'en');
         try {
             const [enRes, origRes] = await Promise.all([
                 client.get(endpoint, {
@@ -606,17 +613,21 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
                         append_to_response: 'images',
                         include_image_language: 'it,en,null'
                     }
-                }).catch(() => null),
-                (data.original_language && data.original_language !== 'it' && data.original_language !== 'en')
+                }).catch(onFallbackError),
+                needsOrigLang
                     ? client.get(endpoint, {
                         params: {
                             language: data.original_language,
                             append_to_response: 'images',
                             include_image_language: 'it,en,null'
                         }
-                    }).catch(() => null)
+                    }).catch(onFallbackError)
                     : Promise.resolve(null)
             ]);
+
+            if (enRes?.isBudgetSkipped || (needsOrigLang && origRes?.isBudgetSkipped)) {
+                fallbackTransientError = true;
+            }
 
             const enData = enRes?.data;
             const origData = origRes?.data;
@@ -654,10 +665,21 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
                 const postersFromFallback = enData?.images?.posters || origData?.images?.posters || [];
                 if (postersFromFallback.length > 0) {
                     data.images = data.images || {};
-                    data.images.posters = postersFromFallback;
+                    data.images.posters = prioritizeLocalizedImages(postersFromFallback);
                 }
             }
+
+            if (!fallbackTransientError) {
+                data._fallbackResolved = true;
+                if (data.id || data.title || data.name) shouldPersistCache = true;
+            }
         } catch (_e) { /* fallback silenzioso */ }
+    } else if (shouldPersistCache) {
+        data._fallbackResolved = true;
+    }
+
+    if (shouldPersistCache) {
+        await tmdbDetailsCache.set(cacheKey, data);
     }
 
     // Estrazione Certificazione Età (Age Rating)
