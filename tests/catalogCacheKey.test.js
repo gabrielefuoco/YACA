@@ -11,10 +11,14 @@
  */
 
 const {
-    buildCatalogCacheKey,
+    buildCatalogDesc,
     resolveCatalogDefinition,
     BADGE_CATALOG_VERSION
 } = require('../src/catalog');
+const cache = require('../src/cache');
+
+// La chiave è la derivazione della descrizione canonica (come fa il serving).
+const buildCatalogCacheKey = (params = {}) => cache.deriva(buildCatalogDesc(params)).chiave;
 const { catalogHandler } = require('../src/stremio');
 const { routeCatalogRequest } = require('../src/stremio/CatalogRouter');
 const { catalogRequestCache } = require('../src/cache/cacheInstances');

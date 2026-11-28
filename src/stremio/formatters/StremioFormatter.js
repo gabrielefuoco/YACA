@@ -15,7 +15,6 @@ const { getCacheDir } = require('../../api/staticPosters');
 // unica fonte di verità, così il riallineamento non punta a un numero diverso da quello che
 // il formatter scrive negli URL nuovi.
 const { BADGE_IMG_VERSION, calcolaVersionePoster } = require('./posterBadgeVersion');
-const { erdbIdDaNomeFile } = require('../../posters/posterDaEvento');
 
 // Etichetta del badge "doppiato" nella cache: la stessa costante del costruttore
 // (scripts/erdb-builder/dump-list.js, BADGE_ITA). Non è un'invenzione: se non coincide,
@@ -219,58 +218,6 @@ function urlPosterComposto(hostUrl, { erdbId, badge, source, tlBadge } = {}) {
 
     const query = parametri.length > 0 ? `?${parametri.join('&')}` : '';
     return `${hostUrl}/erdb-poster/${nomeFile}${query}`;
-}
-
-/**
- * Riconosce un poster composto NOSTRO e ne restituisce gli ingredienti.
- * Supporta sia la forma corrente statica (`/erdb-poster/...`) sia la forma legacy (`/images/poster/...`).
- */
-function scomponiPosterComposto(poster) {
-    const value = String(poster || '').trim();
-    if (!value) return null;
-
-    let url;
-    try {
-        url = new URL(value);
-    } catch {
-        return null;
-    }
-
-    // Forma statica: /erdb-poster/<file>
-    const statico = url.pathname.match(/^\/erdb-poster\/([^/]+)$/);
-    if (statico) {
-        let riconosciuto;
-        try {
-            riconosciuto = erdbIdDaNomeFile(decodeURIComponent(statico[1]));
-        } catch {
-            riconosciuto = null;
-        }
-        if (!riconosciuto) return null;
-        const badge = url.searchParams.get('badge') || riconosciuto.badge || null;
-        const source = url.searchParams.get('fallback') || null;
-        return { forma: 'statica', erdbId: riconosciuto.erdbId, badge, source, versione: riconosciuto.versione || null };
-    }
-
-    // Forma legacy: /images/poster/<tipo>/<id>/<badge>/<versione> (o senza la versione).
-    const legacy = url.pathname.match(/^\/images\/poster\/([^/]+)\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/);
-    if (!legacy) return null;
-
-    let id;
-    let tipo;
-    let badge;
-    try {
-        tipo = decodeURIComponent(legacy[1]);
-        id = decodeURIComponent(legacy[2]);
-        badge = legacy[3] === '_' ? null : decodeURIComponent(legacy[3]);
-    } catch {
-        return null;
-    }
-
-    const erdbId = getErdbId({ id, type: tipo });
-    if (!erdbId) return null;
-
-    const source = url.searchParams.get('original') || url.searchParams.get('fallback') || null;
-    return { forma: 'legacy', erdbId, badge, source };
 }
 
 /**
@@ -587,6 +534,5 @@ module.exports = {
     getErdbId,
     urlPosterComposto,
     urlPosterDaRottaLegacy,
-    scomponiPosterComposto,
     BADGE_IMG_VERSION
 };

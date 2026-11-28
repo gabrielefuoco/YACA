@@ -5,16 +5,12 @@
  *
  * Tutte le righe hero sono ora DEFINIZIONI DICHIARATIVE DI SISTEMA (System Presets),
  * e tutte le 10 proiezioni del prodotto discendono da queste definizioni:
- * - Manifest Stremio (getManifestHeroCatalogs)
  * - Mappe kind per selettori (getHeroCatalogKindMap)
  * - Specifiche del pool (getHeroPoolSpec)
  * - Gruppi UI della dashboard (getHeroUiGroups)
- * - Strategie motore (getHeroCatalogModes)
  * - Prefissi hero (getHeroPrefixes, isHeroCatalogId)
- * - Hash del registro (getRegistryHash)
  */
 
-const crypto = require('crypto');
 const { defineCatalog } = require('./definition');
 
 /**
@@ -292,29 +288,6 @@ const HERO_REGISTRY = HERO_SYSTEM_CATALOGS;
 // --- DERIVAZIONI DALLE DEFINIZIONI ---
 
 /**
- * Manifest hero rows for Stremio manifest builder.
- */
-function getManifestHeroCatalogs() {
-    return HERO_SYSTEM_CATALOGS.map(r => ({
-        id: r.id,
-        type: r.type,
-        name: r.name,
-        extra: [{ name: 'skip' }]
-    }));
-}
-
-/**
- * Hero rows projected for cache fingerprint signature.
- */
-function getHeroCatalogModes() {
-    const modes = {};
-    for (const r of HERO_SYSTEM_CATALOGS) {
-        modes[r.id] = r.strategy;
-    }
-    return modes;
-}
-
-/**
  * Derives unique hero prefixes (e.g. 'yaca_mondi_') from catalog IDs.
  */
 function getHeroPrefixes() {
@@ -456,29 +429,6 @@ function getHeroPoolSpec() {
     };
 }
 
-/**
- * Deterministic hash of the hero catalog registry.
- */
-function getRegistryHash() {
-    const canonicalPayload = HERO_SYSTEM_CATALOGS.map(r => ({
-        id: r.id,
-        idBase: r.idBase,
-        type: r.type,
-        name: r.name,
-        emoji: r.emoji,
-        label: r.label,
-        desc: r.desc,
-        mediaSet: r.mediaSet,
-        anime: r.anime,
-        alwaysVisible: r.alwaysVisible,
-        strategy: r.strategy,
-        uiType: r.uiType,
-        priority: r.priority,
-        additive: r.additive
-    }));
-    return crypto.createHash('sha256').update(JSON.stringify(canonicalPayload)).digest('hex').slice(0, 16);
-}
-
 const HERO_IDS = Object.freeze(HERO_SYSTEM_CATALOGS.map(r => r.id));
 const HERO_CATALOG_IDS_SET = new Set(HERO_IDS);
 
@@ -504,14 +454,11 @@ module.exports = {
     HERO_CATALOG_IDS_SET,
     DAILY_WINDOW_CATALOG_IDS,
     isDailyWindowCatalog,
-    getManifestHeroCatalogs,
     catalogDefinitionsFromShelves,
-    getHeroCatalogModes,
     getHeroPrefixes,
     isHeroCatalogId,
     getHeroCatalogKindMap,
     getHeroUiGroups,
     getHeroPoolSpec,
-    getHeroRuoli,
-    getRegistryHash
+    getHeroRuoli
 };

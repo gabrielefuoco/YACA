@@ -1,4 +1,4 @@
-const { syncAllStremioData, pushToStremioLibrary } = require('../src/stremio');
+const { syncAllStremioData } = require('../src/stremio');
 const { stremioClient, stremioLikesClient } = require('../src/stremio/client');
 const { syncTraktRatings } = require('../src/clients/trakt');
 const UserAccount = require('../src/models/UserAccount');
@@ -16,61 +16,6 @@ jest.mock('../src/profile/ProfileBuilder');
 describe('Stremio Sync Integration Tests', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-    });
-
-    describe('pushToStremioLibrary', () => {
-        it('should fetch existing items and only push new ones without overwriting state', async () => {
-            // Mock existing library
-            stremioClient.post.mockImplementation(async (url, data) => {
-                if (data.type === 'DatastoreGet') {
-                    return {
-                        data: {
-                            result: [
-                                { _id: 'tt1234567', state: { timeOffset: 5000 } }
-                            ]
-                        }
-                    };
-                }
-                if (data.type === 'DatastorePut') {
-                    return { data: { result: { success: true } } };
-                }
-                return { data: {} };
-            });
-
-            const itemsToAdd = [
-                { id: 'tt1234567', name: 'Existing Movie' }, // Should be skipped
-                { id: 'tt9876543', name: 'New Movie' }       // Should be added
-            ];
-
-            const result = await pushToStremioLibrary('fake_auth_key', itemsToAdd);
-
-            expect(result.success).toBe(true);
-            expect(result.added).toBe(1);
-
-            // Verify DatastorePut only includes the new item
-            expect(stremioClient.post).toHaveBeenCalledWith(
-                '/api/datastorePut',
-                expect.objectContaining({
-                    collection: 'libraryItem',
-                    changes: expect.arrayContaining([
-                        expect.objectContaining({ _id: 'tt9876543', name: 'New Movie' })
-                    ])
-                }),
-                expect.any(Object)
-            );
-        });
-
-        it('should handle API errors gracefully', async () => {
-            stremioClient.post.mockImplementation(async (url, data) => {
-                if (data.type === 'DatastorePut') throw new Error('Network error');
-                return { data: { result: [] } };
-            });
-            
-            const result = await pushToStremioLibrary('fake_auth_key', [{ id: 'tt111' }]);
-            
-            expect(result.success).toBe(false);
-            expect(result.error).toBe('Network error');
-        });
     });
 
     describe('syncAllStremioData and pushToTrakt', () => {

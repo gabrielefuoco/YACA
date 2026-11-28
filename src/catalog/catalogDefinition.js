@@ -4,7 +4,6 @@
  * Definizione canonica, risoluzione e calcolo chiavi di cache per i cataloghi (Ticket 41 - Serving su moduli).
  */
 
-const cache = require('../cache');
 const { getPresets } = require('./presets');
 
 const BADGE_CATALOG_VERSION = 24;
@@ -84,17 +83,6 @@ function getPresetIds() {
     return _presetIdsCache;
 }
 
-function catalogContentParams({ type, extra, directFilters, catalogMeta, activeProfileSettings } = {}) {
-    return {
-        type,
-        extra,
-        directFilters,
-        kidsMode: activeProfileSettings?.kidsMode,
-        typeSelectors: activeProfileSettings?.typeSelectors,
-        catalogDef: canonicalCatalogDefinition(catalogMeta)
-    };
-}
-
 function buildCatalogDesc({
     id,
     baseId,
@@ -151,18 +139,10 @@ function buildCatalogDesc({
     };
 }
 
-function buildCatalogCacheKey(params = {}) {
-    const desc = buildCatalogDesc(params);
-    const { chiave } = cache.deriva(desc);
-    return chiave;
-}
-
 module.exports = {
     BADGE_CATALOG_VERSION,
     canonicalCatalogDefinition,
     resolveCatalogDefinition,
-    catalogContentParams,
     buildCatalogDesc,
-    buildCatalogCacheKey,
     getPresetIds
 };

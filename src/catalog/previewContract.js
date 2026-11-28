@@ -95,53 +95,8 @@ function formatPreviewResponse({
     };
 }
 
-/**
- * Valida che una risposta rispetti il contratto dell'anteprima.
- *
- * @param {Object} res
- * @returns {{ valid: boolean, errors: string[] }}
- */
-function validatePreviewResponse(res) {
-    const errors = [];
-    if (!res || typeof res !== 'object') {
-        return { valid: false, errors: ['La risposta di anteprima deve essere un oggetto.'] };
-    }
-
-    if (!Array.isArray(res.cards)) {
-        errors.push('La risposta deve contenere un array "cards".');
-    } else if (res.cards.length > PREVIEW_CAP) {
-        errors.push(`Il numero di card supera il cap massimo consentito di ${PREVIEW_CAP} (ricevute ${res.cards.length}).`);
-    } else {
-        for (let i = 0; i < res.cards.length; i++) {
-            const c = res.cards[i];
-            if (!c.id) errors.push(`Card all'indice ${i} priva di "id".`);
-            if (!c.title && !c.titolo) errors.push(`Card all'indice ${i} priva di "titolo"/"title".`);
-        }
-    }
-
-    if (!res.diagnosi || typeof res.diagnosi !== 'object') {
-        errors.push('La risposta deve contenere l\'oggetto "diagnosi".');
-    } else {
-        if (typeof res.diagnosi.candidati !== 'number') {
-            errors.push('diagnosi.candidati deve essere un numero.');
-        }
-        if (typeof res.diagnosi.entrati !== 'number') {
-            errors.push('diagnosi.entrati deve essere un numero.');
-        }
-        if (!res.diagnosi.tagliati || typeof res.diagnosi.tagliati !== 'object') {
-            errors.push('diagnosi.tagliati deve essere un oggetto.');
-        }
-    }
-
-    return {
-        valid: errors.length === 0,
-        errors
-    };
-}
-
 module.exports = {
     PREVIEW_CAP,
     DEFAULT_TAGLIATI_SHAPE,
-    formatPreviewResponse,
-    validatePreviewResponse
+    formatPreviewResponse
 };

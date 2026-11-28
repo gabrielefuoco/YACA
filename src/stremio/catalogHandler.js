@@ -31,7 +31,6 @@ const {
     canonicalCatalogDefinition,
     resolveCatalogDefinition,
     buildCatalogDesc,
-    buildCatalogCacheKey,
     getPresetIds
 } = require('../catalog/catalogDefinition');
 const { applyCatalogSpecialOrdering } = require('../catalog/catalogSorting');
@@ -352,7 +351,6 @@ async function catalogHandler(args, userConfig, hostUrl) {
 module.exports = {
     catalogHandler,
     BADGE_CATALOG_VERSION,
-    buildCatalogCacheKey,
     allineaIdFilm,
     canonicalCatalogDefinition,
     resolveCatalogDefinition,

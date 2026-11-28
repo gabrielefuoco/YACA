@@ -20,18 +20,14 @@ const {
     HERO_IDS,
     getHeroRuoli,
     HERO_PREFIXES,
-    getManifestHeroCatalogs,
-    getHeroCatalogModes,
     getHeroPrefixes,
     isHeroCatalogId,
     getHeroCatalogKindMap,
     getHeroUiGroups,
     getHeroPoolSpec,
-    getRegistryHash,
     validateCatalogDefinition,
     getSourceCapabilities,
     formatPreviewResponse,
-    validatePreviewResponse,
     PREVIEW_CAP
 } = require('../src/catalog');
 
@@ -131,37 +127,6 @@ describe('Ticket 23: Il Tipo Catalogo e le sue Derivazioni', () => {
     });
 
     describe('2. Invarianza delle Derivazioni (Regression Net)', () => {
-        test('getManifestHeroCatalogs produce esattamente le 20 righe hero per Stremio', () => {
-            const manifestRows = getManifestHeroCatalogs();
-            // Ticket 13: erano 8 (4 righe x 2 medium); ora 20 (10 x 2).
-            expect(manifestRows).toHaveLength(20);
-
-            expect(manifestRows[0]).toEqual({
-                id: 'yaca_mondi_movies',
-                type: 'movie',
-                name: '🌍 Il tuo mondo',
-                extra: [{ name: 'skip' }]
-            });
-            expect(manifestRows[1]).toEqual({
-                id: 'yaca_mondi_series',
-                type: 'series',
-                name: '🌍 Il tuo mondo',
-                extra: [{ name: 'skip' }]
-            });
-            expect(manifestRows[6]).toEqual({
-                id: 'yaca_nicchia_di_qualita_movies',
-                type: 'movie',
-                name: '💎 Nicchia di Qualità',
-                extra: [{ name: 'skip' }]
-            });
-            expect(manifestRows[7]).toEqual({
-                id: 'yaca_nicchia_di_qualita_series',
-                type: 'series',
-                name: '💎 Nicchia di Qualità',
-                extra: [{ name: 'skip' }]
-            });
-        });
-
         test('getHeroCatalogKindMap mappa tutti i 20 cataloghi a mediaSet, anime: agnostic, alwaysVisible: false', () => {
             const kindMap = getHeroCatalogKindMap();
             expect(Object.keys(kindMap)).toHaveLength(20);  // Ticket 13: erano 8
@@ -235,18 +200,6 @@ describe('Ticket 23: Il Tipo Catalogo e le sue Derivazioni', () => {
                 desc: 'La bolla che la tua storia accende di piu\': il tuo mondo, coi suoi titoli.',
                 type: 'algo'
             });
-        });
-
-        test('getHeroCatalogModes restituisce le strategie dichiarate per il motore', () => {
-            const modes = getHeroCatalogModes();
-            expect(modes['yaca_mondi_movies']).toBeNull();
-            expect(modes['yaca_uscite_nuove_series']).toBeNull();
-        });
-
-        test('getRegistryHash calcola l\'hash identico a quello precedente (aa9da269c5787496)', () => {
-            // Ticket 13: l'hash cambia di proposito (sei righe nuove nel registro).
-            // prima: 4abf3230f7019d6d
-            expect(getRegistryHash()).toBe('aa9da269c5787496');
         });
 
         test('isHeroCatalogId riconosce tutti i 20 hero e rifiuta ID sconosciuti o rimossi', () => {
@@ -459,34 +412,6 @@ describe('Ticket 23: Il Tipo Catalogo e le sue Derivazioni', () => {
             expect(response.cards[0].titolo).toBe('Titolo 1');
             expect(response.cards[0].anno).toBe('2024');
             expect(response.cards[0].durata).toBe(120);
-        });
-
-        test('validatePreviewResponse certifica risposte valide e rigetta risposte difformi', () => {
-            const validRes = formatPreviewResponse({
-                name: 'Anteprima',
-                type: 'movie',
-                cards: [{ id: 'tmdb:100', title: 'Film Test' }],
-                diagnosi: { candidati: 10, entrati: 1, tagliati: { ita: 0 } },
-                total: 1
-            });
-            expect(validatePreviewResponse(validRes).valid).toBe(true);
-
-            // Troppe card (> 20)
-            const overflown = {
-                cards: Array.from({ length: 25 }, (_, i) => ({ id: `t:${i}`, title: 'T' })),
-                diagnosi: { candidati: 25, entrati: 25, tagliati: {} }
-            };
-            const rOverflown = validatePreviewResponse(overflown);
-            expect(rOverflown.valid).toBe(false);
-            expect(rOverflown.errors.some(e => e.includes('cap massimo'))).toBe(true);
-
-            // Diagnosi mancante
-            const missingDiag = {
-                cards: [{ id: 't:1', title: 'T' }]
-            };
-            const rMissingDiag = validatePreviewResponse(missingDiag);
-            expect(rMissingDiag.valid).toBe(false);
-            expect(rMissingDiag.errors.some(e => e.includes('diagnosi'))).toBe(true);
         });
     });
 });

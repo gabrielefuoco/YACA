@@ -1,4 +1,4 @@
-const { getCatalogKind, isCatalogConformant, getIncompatibilityReason, isAlwaysVisible } = require('../src/catalog/catalogKind');
+const { getCatalogKind, isCatalogConformant, isAlwaysVisible } = require('../src/catalog/catalogKind');
 const { buildManifest } = require('../src/api/stremio');
 const { catalogHandler } = require('../src/stremio');
 
@@ -116,14 +116,12 @@ describe('TICKET 09: Selettori di tipo nel profilo (catalogKind, Manifest e Guar
                 expect(isCatalogConformant(seriesNonAnime, legacyFilm)).toBe(true);
                 expect(isCatalogConformant(heroMovie, legacyFilm)).toBe(true);
                 expect(isCatalogConformant(heroSeries, legacyFilm)).toBe(true);
-                expect(getIncompatibilityReason(seriesNonAnime, legacyFilm)).toBeNull();
 
                 const legacySerie = { film: false, serie: true, anime: null };
                 expect(isCatalogConformant(movieNonAnime, legacySerie)).toBe(true);
                 expect(isCatalogConformant(seriesNonAnime, legacySerie)).toBe(true);
                 expect(isCatalogConformant(heroMovie, legacySerie)).toBe(true);
                 expect(isCatalogConformant(heroSeries, legacySerie)).toBe(true);
-                expect(getIncompatibilityReason(movieNonAnime, legacySerie)).toBeNull();
             });
         });
 
@@ -140,12 +138,6 @@ describe('TICKET 09: Selettori di tipo nel profilo (catalogKind, Manifest e Guar
                 expect(isCatalogConformant(movieNonAnime, selectors)).toBe(false);
                 expect(isCatalogConformant(seriesNonAnime, selectors)).toBe(false);
                 expect(isCatalogConformant(mixedMerged, selectors)).toBe(false);
-            });
-
-            it('restituisce il motivo corretto', () => {
-                expect(getIncompatibilityReason(movieNonAnime, selectors)).toBe('Non compatibile: profilo Solo Anime');
-                expect(getIncompatibilityReason(seriesNonAnime, selectors)).toBe('Non compatibile: profilo Solo Anime');
-                expect(getIncompatibilityReason(heroMovie, selectors)).toBeNull();
             });
         });
 
@@ -176,11 +168,6 @@ describe('TICKET 09: Selettori di tipo nel profilo (catalogKind, Manifest e Guar
                 expect(isCatalogConformant(movieAnime, selectors)).toBe(false);
                 expect(isCatalogConformant(seriesAnime, selectors)).toBe(false);
                 expect(isCatalogConformant(mixedMerged, selectors)).toBe(false); // mixed conformi solo con anime:null
-            });
-
-            it('restituisce il motivo corretto', () => {
-                expect(getIncompatibilityReason(movieAnime, selectors)).toBe('Non compatibile: profilo No Anime');
-                expect(getIncompatibilityReason(heroMovie, selectors)).toBeNull();
             });
         });
     });

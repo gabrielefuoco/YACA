@@ -222,9 +222,8 @@ app.get('/api/presets', (req, res) => {
 // Retrocompatibilità: vecchia rotta clear-cache
 app.post('/api/clear-cache', cookieParser(), async (req, res) => {
     try {
-        const { hybridRecommendationsCache, aiDiscoveryCache } = require('./src/cache/cacheInstances');
+        const { hybridRecommendationsCache } = require('./src/cache/cacheInstances');
         await hybridRecommendationsCache.clear();
-        await aiDiscoveryCache.clear();
         return res.json({ success: true, message: 'Cache svuotata con successo.' });
     } catch (err) {
         return res.status(500).json({ error: 'Errore durante lo svuotamento della cache.' });

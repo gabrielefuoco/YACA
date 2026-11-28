@@ -230,20 +230,9 @@ function getSourceCapabilities(sourceId) {
     return SOURCES_REGISTRY[sourceId] || null;
 }
 
-function getAllSourceCapabilities() {
-    return { ...SOURCES_REGISTRY };
-}
-
-function registerSourceCapabilities(caps) {
-    if (!caps || !caps.id) throw new TypeError('Capacità fonte non valide.');
-    SOURCES_REGISTRY[caps.id] = caps;
-}
-
 module.exports = {
     defineSourceCapabilities,
     getSourceCapabilities,
-    getAllSourceCapabilities,
-    registerSourceCapabilities,
     DUCKDB_SUPPORTED_FILTERS,
     duckdbSource,
     airingStateSource,

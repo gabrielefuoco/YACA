@@ -1,7 +1,6 @@
 const { stremioClient, stremioLikesClient } = require('./client');
 const { accountDi, traktDi } = require('../configurazione');
 const AddonConfig = require('../models/AddonConfig');
-const { sanitizeCatalogMeta } = require('../stremio/formatters/StremioFormatter');
 const { isAllowedUrl } = require('../infra/helpers');
 
 const ADDON_ID = 'org.stremio.yaca.catalog';
@@ -207,63 +206,6 @@ async function fetchStremioLibrary(authKey) {
     }
 }
 
-async function pushToStremioLibrary(authKey, itemsToAdd, sanitizeOptions = {}) {
-    if (!authKey || !Array.isArray(itemsToAdd) || itemsToAdd.length === 0) {
-        return { success: false, error: 'Invalid input' };
-    }
-
-    try {
-        // 1. Fetch current library to avoid overwriting existing items state
-        const currentLibrary = await fetchStremioLibrary(authKey);
-        const existingMap = new Map(currentLibrary.map(item => [item._id, item]));
-
-        const changes = [];
-        const now = new Date().toISOString();
-
-        for (let meta of itemsToAdd) {
-            if (!meta || !meta.id) continue;
-            
-            const existingItem = existingMap.get(meta.id);
-            if (existingItem) {
-                // To be safe, skip to prevent overriding any user state like progress/times
-                continue;
-            }
-
-            // Apply ERDB and badges if sanitizeOptions are provided
-            if (sanitizeOptions) {
-                // Ensure shouldApplyEpisodeBadge defaults to true for series/anime if not explicitly false
-                if (sanitizeOptions.shouldApplyEpisodeBadge === undefined && (meta.type === 'series' || meta.type === 'anime')) {
-                    sanitizeOptions.shouldApplyEpisodeBadge = true;
-                }
-                meta = sanitizeCatalogMeta(meta, sanitizeOptions);
-            }
-
-            // Stremio library item format
-            changes.push(buildStremioLibraryPayload(meta));
-        }
-
-        if (changes.length === 0) {
-            return { success: true, message: 'No new items to add' };
-        }
-
-        const res = await stremioClient.post('/api/datastorePut', {
-            type: 'DatastorePut',
-            authKey,
-            collection: 'libraryItem',
-            changes
-        }, { timeout: STREMIO_TIMEOUT });
-
-        if (res.data?.result?.success || res.data?.result === true) {
-            console.log(`[StremioSync] Successfully pushed ${changes.length} items to library.`);
-            return { success: true, added: changes.length };
-        }
-        return { success: false, error: res.data?.result?.error || 'Failed to update library' };
-    } catch (err) {
-        console.error(`[StremioSync] Error pushing to library:`, err.message);
-        return { success: false, error: err.message };
-    }
-}
-
 async function pushToTrakt(userId, data) {
     const safeUserId = validateAndNormalizeSafeId(userId);
     if (!safeUserId) return;
@@ -326,7 +268,6 @@ module.exports = {
     updateStremioAddonCollection,
     syncAllStremioData,
     fetchStremioLibrary,
-    pushToStremioLibrary,
     buildStremioLibraryPayload,
     validateManifestUrl
 };

@@ -7,11 +7,14 @@
  * attraverso il percorso dell'app senza rimanere intrappolato in vecchie cache da 11 titoli.
  */
 
-const { buildCatalogCacheKey, buildCatalogDesc } = require('../src/catalog/catalogDefinition');
+const { buildCatalogDesc } = require('../src/catalog/catalogDefinition');
 const { catalogHandler } = require('../src/stremio/catalogHandler');
 const { graphClient } = require('../src/clients');
 const cache = require('../src/cache');
 const { ITEMS_PER_PAGE } = require('../src/config');
+
+// La chiave è la derivazione della descrizione canonica (come fa il serving).
+const buildCatalogCacheKey = (params = {}) => cache.deriva(buildCatalogDesc(params)).chiave;
 
 jest.mock('../src/clients/graphClient', () => {
     const actual = jest.requireActual('../src/clients/graphClient');

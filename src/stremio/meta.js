@@ -467,6 +467,5 @@ module.exports = {
     applyKitsuMappingToMeta,
     buildResponseMeta,
     resolveImdbIdPerEpisodi,
-    getMetaDetails: (tmdbId, type) => indice.getMetaDetails(tmdbId, type),
     allineaIdFilm
 };

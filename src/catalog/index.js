@@ -31,23 +31,18 @@ const {
     HERO_PREFIXES,
     HERO_IDS,
     HERO_CATALOG_IDS_SET,
-    getManifestHeroCatalogs,
     catalogDefinitionsFromShelves,
-    getHeroCatalogModes,
     getHeroPrefixes,
     isHeroCatalogId,
     getHeroCatalogKindMap,
     getHeroUiGroups,
     getHeroPoolSpec,
-    getHeroRuoli,
-    getRegistryHash
+    getHeroRuoli
 } = require('./registry');
 
 const {
     defineSourceCapabilities,
     getSourceCapabilities,
-    getAllSourceCapabilities,
-    registerSourceCapabilities,
     DUCKDB_SUPPORTED_FILTERS,
     duckdbSource,
     airingStateSource,
@@ -64,14 +59,12 @@ const {
 const {
     PREVIEW_CAP,
     DEFAULT_TAGLIATI_SHAPE,
-    formatPreviewResponse,
-    validatePreviewResponse
+    formatPreviewResponse
 } = require('./previewContract');
 
 const {
     getCatalogKind,
-    isCatalogConformant,
-    getIncompatibilityReason
+    isCatalogConformant
 } = require('./catalogKind');
 
 const {
@@ -106,16 +99,13 @@ module.exports = {
     HERO_CATALOG_IDS_SET,
 
     // Derivazioni
-    getManifestHeroCatalogs,
     catalogDefinitionsFromShelves,
-    getHeroCatalogModes,
     getHeroPrefixes,
     isHeroCatalogId,
     getHeroCatalogKindMap,
     getHeroUiGroups,
     getHeroPoolSpec,
     getHeroRuoli,
-    getRegistryHash,
 
     // Validazione
     validateCatalogDefinition,
@@ -125,8 +115,6 @@ module.exports = {
     // Capacità fonti
     defineSourceCapabilities,
     getSourceCapabilities,
-    getAllSourceCapabilities,
-    registerSourceCapabilities,
     DUCKDB_SUPPORTED_FILTERS,
     duckdbSource,
     airingStateSource,
@@ -137,12 +125,10 @@ module.exports = {
     PREVIEW_CAP,
     DEFAULT_TAGLIATI_SHAPE,
     formatPreviewResponse,
-    validatePreviewResponse,
 
     // Kind e conformità
     getCatalogKind,
     isCatalogConformant,
-    getIncompatibilityReason,
 
     // Ordinamento
     FAMILY_SORT_DEFAULTS,
@@ -162,10 +148,8 @@ module.exports = {
     // Definizione e Cache dei Cataloghi
     get BADGE_CATALOG_VERSION() { return require('./catalogDefinition').BADGE_CATALOG_VERSION; },
     get buildCatalogDesc() { return require('./catalogDefinition').buildCatalogDesc; },
-    get buildCatalogCacheKey() { return require('./catalogDefinition').buildCatalogCacheKey; },
     get canonicalCatalogDefinition() { return require('./catalogDefinition').canonicalCatalogDefinition; },
     get resolveCatalogDefinition() { return require('./catalogDefinition').resolveCatalogDefinition; },
-    get catalogContentParams() { return require('./catalogDefinition').catalogContentParams; },
     get DAILY_WINDOW_CATALOG_IDS() { return require('./registry').DAILY_WINDOW_CATALOG_IDS; },
     get isDailyWindowCatalog() { return require('./registry').isDailyWindowCatalog; },
     get applyCatalogSpecialOrdering() { return require('./catalogSorting').applyCatalogSpecialOrdering; },

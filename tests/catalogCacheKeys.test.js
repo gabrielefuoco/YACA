@@ -16,9 +16,11 @@
  * chiave di un preset, il secondo test diventa rosso; se lo toglie da una watchlist, il terzo.
  */
 
-const {
-    buildCatalogCacheKey
-} = require('../src/catalog');
+const { buildCatalogDesc } = require('../src/catalog');
+const cache = require('../src/cache');
+
+// La chiave è la derivazione della descrizione canonica (come fa il serving).
+const buildCatalogCacheKey = (params = {}) => cache.deriva(buildCatalogDesc(params)).chiave;
 
 const utente = (userId, profileId) => ({ userId, activeProfileId: profileId });
 

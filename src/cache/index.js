@@ -303,28 +303,11 @@ async function cancella(descrizione, options = {}) {
     return { chiave: derived.chiave };
 }
 
-function buildRecommendationCacheKey({ userId, context, catalogId, kidsMode, typeSelectors }) {
-    const { chiave } = deriva({
-        nome: 'recommendations',
-        dipendenze: {
-            varia: {
-                utente: userId,
-                profilo: context,
-                catalogo: catalogId,
-                kids: kidsMode,
-                selettori: typeSelectors
-            }
-        }
-    });
-    return chiave;
-}
-
 module.exports = {
     leggi,
     scrivi,
     cancella,
     deriva,
-    buildRecommendationCacheKey,
     finalMetaCache,
     CacheManager,
     cacheInstances,

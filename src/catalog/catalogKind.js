@@ -201,39 +201,9 @@ function isCatalogConformant(catalogOrKind, typeSelectors, options = {}) {
     return true;
 }
 
-/**
- * Restituisce il motivo testuale dell'incompatibilità, oppure null se conforme.
- *
- * @param {Object|string} catalogOrKind
- * @param {Object|null|undefined} typeSelectors
- * @param {Object} [options]
- * @returns {string|null}
- */
-function getIncompatibilityReason(catalogOrKind, typeSelectors, options = {}) {
-    if (isCatalogConformant(catalogOrKind, typeSelectors, options)) {
-        return null;
-    }
-
-    const anime = typeSelectors?.anime || null;
-
-    const kind = (catalogOrKind && Array.isArray(catalogOrKind.mediaSet) && catalogOrKind.anime)
-        ? catalogOrKind
-        : getCatalogKind(catalogOrKind, options);
-
-    if (anime === 'only' && kind.anime !== 'yes') {
-        return 'Non compatibile: profilo Solo Anime';
-    }
-    if (anime === 'exclude' && kind.anime !== 'no') {
-        return 'Non compatibile: profilo No Anime';
-    }
-
-    return 'Non compatibile con i selettori del profilo';
-}
-
 module.exports = {
     FIXED_CATALOGS_REGISTRY,
     isAlwaysVisible,
     getCatalogKind,
-    isCatalogConformant,
-    getIncompatibilityReason
+    isCatalogConformant
 };

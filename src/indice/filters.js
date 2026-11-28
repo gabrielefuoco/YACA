@@ -1,6 +1,3 @@
-const fs = require('fs');
-const path = require('path');
-
 // === HELPER INTERNI ===
 const jsonHas = (col, id) => `("${col}" LIKE '%"id":${id},%' OR "${col}" LIKE '%"id":${id}}%' OR "${col}" LIKE '%"id": ${id},%' OR "${col}" LIKE '%"id": ${id}}%')`;
 const jsonHasStr = (col, val) => `"${col}" LIKE '%"${val}"%'`;
@@ -47,7 +44,6 @@ const F = {
         }
         return `"keywords" ILIKE '%"${strVal.replace(/'/g, "''")}"%'`;
     }).join(' OR ')})`,
-    allKeywords: (...ids) => `(${ids.map(id => jsonHas('keywords', id)).join(' AND ')})`,
     notKeyword: (...ids) => `(${ids.map(val => {
         const strVal = String(val).trim();
         if (/^\d+$/.test(strVal)) return `NOT ${jsonHas('keywords', strVal)}`;
@@ -132,10 +128,7 @@ const F = {
     
     // --- Date ---
     releasedAfter: (d) => `"release_date" >= '${d}'`,
-    releasedBefore: (d) => `"release_date" <= '${d}'`,
-    releasedBetween: (from, to) => `"release_date" BETWEEN '${from}' AND '${to}'`,
     airedAfter: (d) => `"first_air_date" >= '${d}'`,
-    airedBefore: (d) => `"first_air_date" <= '${d}'`,
     releasedInYear: (y) => `"release_date" BETWEEN '${y}-01-01' AND '${y}-12-31'`,
     airedInYear: (y) => `"first_air_date" BETWEEN '${y}-01-01' AND '${y}-12-31'`,
     
@@ -159,13 +152,7 @@ const F = {
         if (!t) throw new Error(`F.animeOf: tipo non riconosciuto: ${tipo}`);
         return `("id" IN (SELECT "tmdb_id" FROM anime_mappings WHERE tipo = '${t}') OR (${jsonHas('genres', 16)} AND "original_language" = 'ja'))`;
     },
-    franchise: '"collection_id" IS NOT NULL',
-    validBoxOffice: '"revenue" > 1000000 AND "budget" > 500000',
     shortFilm: '"runtime" BETWEEN 1 AND 45',
-
-    // --- Speciali Pipeline (FTS, Similar, ecc) ---
-    search: (query) => ({ _fts: true, query: query.replace(/'/g, "''") }),
-    similarTo: (tmdbId) => ({ _similar: true, tmdbId }),
 
     // --- Helper per combinare OR espliciti tra gruppi ---
     any: (...clauses) => `(${clauses.join(' OR ')})`
@@ -292,20 +279,4 @@ const G = {
     })
 };
 
-// === ENTITÀ DINAMICHE (Sync da DuckDB) ===
-let C = {}, P = { directors: {}, actors: {} }, N = {}, K = {};
-
-const entitiesPath = path.join(__dirname, '../data/entities.json');
-if (fs.existsSync(entitiesPath)) {
-    try {
-        const data = JSON.parse(fs.readFileSync(entitiesPath, 'utf8'));
-        C = data.companies || {};
-        P = data.people || { directors: {}, actors: {} };
-        N = data.networks || {};
-        K = data.keywords || {};
-    } catch (e) {
-        console.error('[Filters] Errore caricamento entities.json:', e);
-    }
-}
-
-module.exports = { F, S, SortExpr, desc, asc, G, C, P, N, K };
+module.exports = { F, S, SortExpr, desc, asc, G };

@@ -12,7 +12,6 @@
  */
 
 const { buildSharedHeroCacheKey } = require('../src/pool');
-const { buildRecommendationCacheKey } = require('../src/cache');
 
 describe('chiave della cache dei cataloghi hero', () => {
 
@@ -36,23 +35,6 @@ describe('chiave della cache dei cataloghi hero', () => {
         it('stessi ingressi → stessa chiave (deterministica)', () => {
             expect(buildSharedHeroCacheKey(base)).toBe(buildSharedHeroCacheKey({ ...base }));
         });
-
-        it('la chiave dei cataloghi raccomandati non contiene versioni di configurazione', () => {
-            const key = buildRecommendationCacheKey({
-                userId: 'utente1',
-                context: 'profiloA',
-                catalogId: 'preset_nolan',
-                kidsMode: false,
-                typeSelectors: {}
-            });
-            // QUESTA ASSERZIONE DIFENDEVA UN BUG, e il nome del test lo diceva senza saperlo: la
-            // chiave delle raccomandazioni *non* doveva contenere la versione. La revisione del
-            // 17/10/2026 ha dimostrato con una prova eseguibile che senza la versione e senza il
-            // media (a) alzare la versione non invalida niente e (b) film e serie collidono sullo
-            // stesso catalogo — cioè la trappola che il ticket 24 esiste per rendere impossibile.
-            expect(key).toBe('utente1_profiloA_preset_nolan_v14_');
-            expect(key).not.toContain('_cv');
-        });
     });
 
     describe('2. Quello che DEVE ancora cambiare la chiave', () => {
@@ -74,18 +56,6 @@ describe('chiave della cache dei cataloghi hero', () => {
         it('film e serie restano separati', () => {
             expect(buildSharedHeroCacheKey({ ...base, mediaType: 'series' }))
                 .not.toBe(buildSharedHeroCacheKey(base));
-        });
-
-        it('cataloghi diversi restano separati (percorso raccomandazioni)', () => {
-            const uno = buildRecommendationCacheKey({
-                userId: 'utente1', context: 'profiloA', catalogId: 'preset_nolan',
-                kidsMode: false, typeSelectors: {}
-            });
-            const due = buildRecommendationCacheKey({
-                userId: 'utente1', context: 'profiloA', catalogId: 'preset_burton',
-                kidsMode: false, typeSelectors: {}
-            });
-            expect(uno).not.toBe(due);
         });
 
         it('utenti diversi restano separati', () => {

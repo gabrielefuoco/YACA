@@ -202,14 +202,6 @@ const hybridSourceEntry = defineSourceEntry({
             ctx.tmdbApiKey,
             ctx.activeProfileSettings
         );
-    },
-
-    appliesToSearch() {
-        return false;
-    },
-
-    async search() {
-        return [];
     }
 });
 
@@ -228,14 +220,6 @@ const traktSourceEntry = defineSourceEntry({
     async serveCatalog(ctx) {
         const { getTraktCatalog } = require('../stremio/providers/TraktProvider');
         return await getTraktCatalog(ctx.baseId, ctx.skip || 0, ctx.userConfig, ctx.tmdbApiKey, ctx.extra?.hostUrl);
-    },
-
-    appliesToSearch() {
-        return false;
-    },
-
-    async search() {
-        return [];
     }
 });
 
@@ -257,14 +241,6 @@ const watchlistSourceEntry = defineSourceEntry({
     async serveCatalog(ctx) {
         const { getWatchlistCatalog } = require('../stremio/providers/WatchlistProvider');
         return await getWatchlistCatalog(ctx.id, ctx.type, ctx.skip || 0, ctx.userConfig, ctx.activeProfileSettings);
-    },
-
-    appliesToSearch() {
-        return false;
-    },
-
-    async search() {
-        return [];
     }
 });
 
@@ -285,14 +261,6 @@ const airingStateSourceEntry = defineSourceEntry({
     async serveCatalog(ctx) {
         const { getAiringStateCatalog } = require('../stremio/providers/AiringStateProvider');
         return await getAiringStateCatalog(ctx.skip || 0);
-    },
-
-    appliesToSearch() {
-        return false;
-    },
-
-    async search() {
-        return [];
     }
 });
 
@@ -357,15 +325,6 @@ const aiDiscoverySourceEntry = defineSourceEntry({
             );
         }
 
-        return [];
-    },
-
-    // La ricerca non ha più un percorso AI: tutto passa dal parser della sintassi.
-    appliesToSearch() {
-        return false;
-    },
-
-    async search() {
         return [];
     }
 });
