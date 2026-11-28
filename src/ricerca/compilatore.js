@@ -207,14 +207,26 @@ async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini }) 
     const ids = [...new Set(elenco.map(vicino => Number(vicino && vicino.tmdbId)).filter(id => Number.isFinite(id) && id > 0))];
     if (ids.length === 0) return null;
 
-    const metas = await cerca({ ...piano.filtri, tmdbIds: ids, uniqueById: true }, type, 0, ids.length, contesto);
+    const needed = Math.max(0, (Number(skip) || 0) + (Number(cap) || 0));
+    const headIds = needed > 0 && ids.length > needed ? ids.slice(0, needed) : ids;
+
     const perId = new Map();
-    for (const meta of Array.isArray(metas) ? metas : []) {
-        const id = idNumerico(meta);
-        if (id && !perId.has(id)) perId.set(id, meta);
+    const indicizzaMetas = (metas) => {
+        for (const meta of Array.isArray(metas) ? metas : []) {
+            const id = idNumerico(meta);
+            if (id && !perId.has(id)) perId.set(id, meta);
+        }
+    };
+
+    indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: headIds, uniqueById: true }, type, 0, headIds.length, contesto));
+    let ordinati = headIds.map(id => perId.get(id)).filter(Boolean);
+
+    if (ordinati.length < needed && headIds.length < ids.length) {
+        const tailIds = ids.slice(headIds.length);
+        indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: tailIds, uniqueById: true }, type, 0, tailIds.length, contesto));
+        ordinati = ids.map(id => perId.get(id)).filter(Boolean);
     }
 
-    const ordinati = ids.map(id => perId.get(id)).filter(Boolean);
     if (ordinati.length === 0) return null;
 
     return { items: ordinati.slice(skip, skip + cap), motivi: ['simile:grafo'] };

@@ -221,6 +221,33 @@ function sanitizeBigInt(val) {
 
 const CJK_REGEX = /[\u3040-\u30ff\u4e00-\u9faf]/;
 
+function parseJsonField(raw, fallback) {
+    if (!raw) return fallback;
+    if (typeof raw !== 'string') return raw;
+    try {
+        return JSON.parse(raw);
+    } catch (_e) {
+        return fallback;
+    }
+}
+
+function defineLazyProp(target, key, compute) {
+    Object.defineProperty(target, key, {
+        enumerable: true,
+        configurable: true,
+        get() {
+            const value = compute();
+            Object.defineProperty(target, key, {
+                value,
+                enumerable: true,
+                writable: true,
+                configurable: true
+            });
+            return value;
+        }
+    });
+}
+
 function resolveDisplayTitle(item, isMovie = true) {
     const itTitle = isMovie ? (item.title || item.name) : (item.name || item.title);
     const enTitle = isMovie ? (item.title_en || item.name_en) : (item.name_en || item.title_en);
@@ -245,30 +272,8 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
     let poster = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null;
     let background = item.backdrop_path ? `https://image.tmdb.org/t/p/original${item.backdrop_path}` : null;
     
-    let parsedGenres = [];
-    let parsedProvidersIT = null;
-    let parsedProvidersUS = null;
-    let parsedCast = [];
-    let parsedCrew = [];
-    let parsedKeywords = [];
-    
-    try { if (item.genres) parsedGenres = typeof item.genres === 'string' ? JSON.parse(item.genres) : item.genres; } catch(e){}
-    try { if (item.watch_providers_it) parsedProvidersIT = typeof item.watch_providers_it === 'string' ? JSON.parse(item.watch_providers_it) : item.watch_providers_it; } catch(e){}
-    try { if (item.watch_providers_us) parsedProvidersUS = typeof item.watch_providers_us === 'string' ? JSON.parse(item.watch_providers_us) : item.watch_providers_us; } catch(e){}
-    try { if (item.cast) parsedCast = typeof item.cast === 'string' ? JSON.parse(item.cast) : item.cast; } catch(e){}
-    try { 
-        if (item.directors) {
-            const dirs = typeof item.directors === 'string' ? JSON.parse(item.directors) : item.directors;
-            parsedCrew.push(...dirs.map(d => ({ ...d, job: d.job || 'Director' })));
-        }
-    } catch(e){}
-    try { 
-        if (item.writers) {
-            const wrs = typeof item.writers === 'string' ? JSON.parse(item.writers) : item.writers;
-            parsedCrew.push(...wrs.map(w => ({ ...w, job: w.job || 'Writer' })));
-        }
-    } catch(e){}
-    try { if (item.keywords) parsedKeywords = typeof item.keywords === 'string' ? JSON.parse(item.keywords) : item.keywords; } catch(e){}
+    const parsedGenres = parseJsonField(item.genres, []);
+    const parsedKeywords = parseJsonField(item.keywords, []);
 
     const voteCount = sanitizeBigInt(item.vote_count) || 0;
     const voteAverage = item.vote_average !== null && item.vote_average !== undefined ? Number(item.vote_average) : undefined;
@@ -291,10 +296,28 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
         genres: parsedGenres,
         belongs_to_collection: item.collection_id ? { id: sanitizeBigInt(item.collection_id), name: item.collection_name } : null,
         collection_id: sanitizeBigInt(item.collection_id),
-        'watch/providers': { results: { IT: parsedProvidersIT, US: parsedProvidersUS } },
-        credits: { cast: parsedCast, crew: parsedCrew },
         keywords: { results: parsedKeywords, keywords: parsedKeywords }
     };
+
+    defineLazyProp(rawTMDB, 'watch/providers', () => ({
+        results: {
+            IT: parseJsonField(item.watch_providers_it, null),
+            US: parseJsonField(item.watch_providers_us, null)
+        }
+    }));
+    defineLazyProp(rawTMDB, 'credits', () => {
+        const parsedCast = parseJsonField(item.cast, []);
+        const parsedCrew = [];
+        const dirs = parseJsonField(item.directors, null);
+        if (Array.isArray(dirs)) {
+            parsedCrew.push(...dirs.map(d => ({ ...d, job: d.job || 'Director' })));
+        }
+        const wrs = parseJsonField(item.writers, null);
+        if (Array.isArray(wrs)) {
+            parsedCrew.push(...wrs.map(w => ({ ...w, job: w.job || 'Writer' })));
+        }
+        return { cast: parsedCast, crew: parsedCrew };
+    });
 
     if (item.logo_path) {
         rawTMDB.images = { logos: [{ file_path: item.logo_path }] };

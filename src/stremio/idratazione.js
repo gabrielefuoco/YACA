@@ -16,6 +16,19 @@ const { rateLimitedMap } = require('../infra/rateLimiter');
 const { isItemInappropriateForKids } = require('../catalog/kidsModeFilters');
 const { isItemAnime } = require('../anime');
 
+const TMDB_NETWORK_DELAY_MS = 150;
+
+async function waitForTmdbNetworkSlot(holder, delayMs = TMDB_NETWORK_DELAY_MS) {
+    if (!holder || delayMs <= 0) return;
+    const now = Date.now();
+    const scheduledAt = Math.max(now, holder.nextTmdbCallAt || 0);
+    holder.nextTmdbCallAt = scheduledAt + delayMs;
+    const waitMs = scheduledAt - now;
+    if (waitMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+    }
+}
+
 async function getDuckDbMetaDetailsSafe(id, type) {
     try {
         const duckDbProvider = require('../indice');
@@ -49,7 +62,11 @@ async function resolveCardDetails(recItem, tmdbApiKey, mediaType, tmdbClientHold
         } catch (_e) {}
 
         if (!item) {
-            item = await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType);
+            item = await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType, { cacheOnly: true });
+            if (!item) {
+                await waitForTmdbNetworkSlot(tmdbClientHolder);
+                item = await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType);
+            }
         }
 
         if (!item) return null;
@@ -158,7 +175,7 @@ async function idrataEImpaginaCandidati({
         const resolved = await rateLimitedMap(
             chunk,
             recItem => module.exports.resolveCardDetails(recItem, tmdbApiKey, mediaType, tmdbClientHolder),
-            { batchSize: 3, delayMs: 150 }
+            { batchSize: 3, delayMs: 0 }
         );
         for (const card of resolved) {
             if (cardSurvivesFilters(card, { isKidsMode, effectiveTypeSelectors })) {
@@ -171,6 +188,7 @@ async function idrataEImpaginaCandidati({
     // Warm-up dei successivi elementi in background
     const nextBatchIds = recommendationIds.slice(processedIndex, processedIndex + limit);
     if (nextBatchIds.length > 0) {
+        const warmupHolder = { nextTmdbCallAt: 0 };
         global.setImmediate(() => {
             rateLimitedMap(
                 nextBatchIds,
@@ -183,13 +201,17 @@ async function idrataEImpaginaCandidati({
                         const tmdbType = (itemMedium === 'tv' || itemMedium === 'series') ? 'tv' : (itemMedium === 'movie' ? 'movie' : (mediaType === 'movie' ? 'movie' : 'tv'));
                         const duckMeta = await getDuckDbMetaDetailsSafe(normalizedId, tmdbType);
                         if (!duckMeta || !duckMeta.rawTMDB) {
-                            await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType);
+                            const cached = await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType, { cacheOnly: true });
+                            if (!cached) {
+                                await waitForTmdbNetworkSlot(warmupHolder);
+                                await tmdb.getTmdbMovieDetails(tmdbApiKey, normalizedId, tmdbType);
+                            }
                         }
                     } catch (_e) {
                         console.warn('[Idratazione] Errore warm-up background:', _e?.message || _e);
                     }
                 },
-                { batchSize: 2, delayMs: 150 }
+                { batchSize: 2, delayMs: 0 }
             ).catch(err => console.error('[Background-Warmup] Error:', err.message));
         });
     }

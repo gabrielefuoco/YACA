@@ -1,0 +1,463 @@
+--- a/src/stremio/formatters/StremioFormatter.js
++++ b/src/stremio/formatters/StremioFormatter.js
+@@ -154,7 +154,10 @@ function getErdbId(item, context = 'default') {
+  * sostituire un URL funzionante con un'immagine vuota sarebbe una regressione.
+  * La cartella può non esistere (o non essere ancora montata): non è un errore.
+  */
+-function esistePosterInCache(nomeFile) {
++function esistePosterInCache(nomeFile, posterCacheMap = null) {
++    if (posterCacheMap instanceof Map) {
++        return posterCacheMap.get(nomeFile) === true;
++    }
+     try {
+         const stats = fs.statSync(path.join(getCacheDir(), nomeFile));
+         return stats.isFile() && stats.size > 0;
+@@ -168,7 +171,7 @@ function esistePosterInCache(nomeFile) {
+  * Ritorna `null` in ogni altro caso (cartella vuota, nome non valido, file assente):
+  * il chiamante deve allora tenere l'URL di oggi, identico.
+  */
+-function urlPosterInCache(hostUrl, erdbId, badge) {
++function urlPosterInCache(hostUrl, erdbId, badge, posterCacheMap = null) {
+     if (!hostUrl || !erdbId) return null;
+ 
+     let nomeFile;
+@@ -179,10 +182,71 @@ function urlPosterInCache(hostUrl, erdbId, badge) {
+         return null; // erdbId non utilizzabile: nessun nome, nessun file
+     }
+ 
+-    if (!esistePosterInCache(nomeFile)) return null;
++    if (!esistePosterInCache(nomeFile, posterCacheMap)) return null;
+     return `${hostUrl}/erdb-poster/${nomeFile}`;
+ }
+ 
++async function preloadPosterCache(items, { hostUrl, isLandscapeEnabled } = {}) {
++    if (!hostUrl || isLandscapeEnabled || !Array.isArray(items) || items.length === 0) {
++        return null;
++    }
++
++    const cacheDir = getCacheDir();
++    try {
++        const dirStat = await fs.promises.stat(cacheDir);
++        if (!dirStat.isDirectory()) return new Map();
++    } catch {
++        return new Map();
++    }
++
++    const candidateFiles = new Set();
++    for (const item of items) {
++        if (!item) continue;
++        const erdbId = getErdbId(item, 'poster') || getErdbId(item);
++        if (!erdbId) continue;
++        let source = null;
++        try {
++            source = leggiToken(erdbId, cacheDir) || null;
++        } catch {
++            source = null;
++        }
++        for (const badge of [null, BADGE_ITA]) {
++            try {
++                candidateFiles.add(posterFileName({ erdbId, badge, source }));
++            } catch {
++                // erdbId non utilizzabile
++            }
++        }
++    }
++
++    const cacheMap = new Map();
++    await Promise.all(Array.from(candidateFiles).map(async (nomeFile) => {
++        try {
++            const stats = await fs.promises.stat(path.join(cacheDir, nomeFile));
++            cacheMap.set(nomeFile, stats.isFile() && stats.size > 0);
++        } catch {
++            cacheMap.set(nomeFile, false);
++        }
++    }));
++    return cacheMap;
++}
++
++function applicaBadgeItaSuPreformattato(item, { hostUrl, isLandscapeEnabled, posterCacheMap } = {}) {
++    if (!item || isLandscapeEnabled || !hostUrl) return item;
++    const sourceImage = item._rawPoster || item.poster;
++    const posterErdbId = getErdbId(item, 'poster') || getErdbId(item) || null;
++    if (!sourceImage || !posterErdbId) return item;
++
++    const poster = urlPosterInCache(hostUrl, posterErdbId, BADGE_ITA, posterCacheMap)
++        || urlPosterComposto(hostUrl, {
++            erdbId: posterErdbId,
++            badge: BADGE_ITA,
++            source: sourceImage
++        })
++        || item.poster;
++    return { ...item, poster };
++}
++
+ /**
+  * Versione del poster composto: dipende dal CONTENUTO (id ERDB e badge) e dalla versione
+  * del disegno, e la calcola `posterFileName` insieme al nome del file.
+@@ -395,10 +459,11 @@ function sanitizeCatalogMeta(item, options = {}) {
+     // - per titoli doppiati (soloIta o itaCacheBadge) si rimanda a urlPosterComposto per rendering on-miss;
+     // - per titoli non doppiati e senza badge, si resta sul poster di TMDB (nessuna composizione necessaria).
+     if (hostUrl && posterErdbId && finalPosterShape === 'poster') {
++        const posterCacheMap = options.posterCacheMap || null;
+         const soloIta = !tlBadge && badgeText === BADGE_ITA;
+         const senzaBadge = !badgeText && !tlBadge;
+         if (soloIta) {
+-            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, BADGE_ITA);
++            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, BADGE_ITA, posterCacheMap);
+             if (urlInCache) {
+                 poster = urlInCache;
+             } else {
+@@ -410,7 +475,7 @@ function sanitizeCatalogMeta(item, options = {}) {
+             }
+         } else if (senzaBadge) {
+             const cacheBadge = (options.itaCacheBadge === true) ? BADGE_ITA : null;
+-            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, cacheBadge);
++            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, cacheBadge, posterCacheMap);
+             if (urlInCache) {
+                 poster = urlInCache;
+             }
+@@ -498,7 +563,7 @@ function sanitizeCatalogMeta(item, options = {}) {
+  * Funzione di formattazione finale pura: non esegue più fetch/hydrate (!).
+  * Da richiamare DOPO che MetadataHydrator ha finito il suo lavoro.
+  */
+-function formatStremioCatalog(results, id, type, userConfig, isLandscapeEnabled, hostUrl, catalogMeta) {
++function formatStremioCatalog(results, id, type, userConfig, isLandscapeEnabled, hostUrl, catalogMeta, extraOptions = {}) {
+     if (!Array.isArray(results)) return { metas: [] };
+ 
+     const baseId = (id || '').startsWith('yaca_preset_') ? id.replace('yaca_preset_', '') : (id || '');
+@@ -514,21 +579,34 @@ function formatStremioCatalog(results, id, type, userConfig, isLandscapeEnabled,
+         formatStremioCatalog._loggedOnce = true;
+     }
+ 
++    let posterCacheMap = extraOptions?.posterCacheMap || null;
++    if (!posterCacheMap && hostUrl && !isLandscapeEnabled) {
++        try {
++            const dirStat = fs.statSync(getCacheDir());
++            if (!dirStat.isDirectory()) posterCacheMap = new Map();
++        } catch {
++            posterCacheMap = new Map();
++        }
++    }
++
+     const sanitizeOptions = {
+         shouldApplyEpisodeBadge,
+         isLandscapeEnabled,
+         userConfig,
+-        hostUrl
++        hostUrl,
++        ...(posterCacheMap ? { posterCacheMap } : {})
+     };
+ 
+     return {
+-        metas: results.map(item => sanitizeCatalogMeta(item, sanitizeOptions))
++        metas: results.map(item => module.exports.sanitizeCatalogMeta(item, sanitizeOptions))
+     };
+ }
+ 
+ module.exports = {
+     formatStremioCatalog,
+     sanitizeCatalogMeta,
++    preloadPosterCache,
++    applicaBadgeItaSuPreformattato,
+     // Esportata perche' e' l'unica fonte di verita' degli id ERDB: anche gli script
+     // offline (es. scripts/erdb-builder/dump-list.js) costruiscono cosi' le liste di poster.
+     getErdbId,
+--- a/src/stremio/badges.js
++++ b/src/stremio/badges.js
+@@ -17,7 +17,7 @@ const {
+     applyAiringStateBadges,
+     findAiringStateDocument
+ } = require('../anime');
+-const { sanitizeCatalogMeta } = require('./formatters/StremioFormatter');
++const StremioFormatter = require('./formatters/StremioFormatter');
+ 
+ const extractTmdbId = extractAnimeTmdbId;
+ 
+@@ -103,11 +103,15 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
+ 
+     const activeProfileSettings = userConfig?.profiles?.find((p) => p.id === userConfig.activeProfileId)?.settings || {};
+     const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;
++    const posterCacheMap = options.posterCacheMap !== undefined
++        ? options.posterCacheMap
++        : await StremioFormatter.preloadPosterCache(metas, { hostUrl, isLandscapeEnabled: isLandscape });
+     const sanitizeOptions = {
+         shouldApplyEpisodeBadge: (type === 'series' || type === 'anime') && (catalogMeta?.showEpisodeBadge === true || EPISODE_CATALOG_IDS.has(baseId)),
+         isLandscapeEnabled: isLandscape,
+         userConfig,
+-        hostUrl
++        hostUrl,
++        ...(posterCacheMap ? { posterCacheMap } : {})
+     };
+ 
+     let itaSnapshot = options.itaSnapshot || null;
+@@ -150,6 +154,7 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
+ 
+     for (let i = 0; i < metas.length; i++) {
+         const item = metas[i];
++        const alreadyFormatted = item._rawPoster !== undefined && options.forceSanitize !== true;
+ 
+         if (isItemAnime(item)) {
+             const doc = animeSnapshot ? findAiringStateDocument(animeSnapshot, item) : null;
+@@ -157,8 +162,13 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
+             const animeDubbed = await itaDubbed(item.type === 'movie' ? 'movie' : 'tv', animeTmdbId);
+             const animeItem = { ...item, _itaBadge: animeDubbed, _itaOnlyBadge: true };
+ 
+-            if (sanitizeOptions.shouldApplyEpisodeBadge || animeDubbed) {
+-                processedMetas.push(sanitizeCatalogMeta(animeItem, sanitizeOptions));
++            if (!alreadyFormatted) {
++                processedMetas.push(StremioFormatter.sanitizeCatalogMeta(animeItem, sanitizeOptions));
++            } else if (animeDubbed) {
++                const needsSanitize = Boolean(animeItem._forceBadgeText || animeItem.videos || animeItem.rawTMDB);
++                processedMetas.push(needsSanitize
++                    ? StremioFormatter.sanitizeCatalogMeta(animeItem, sanitizeOptions)
++                    : StremioFormatter.applicaBadgeItaSuPreformattato(animeItem, sanitizeOptions));
+             } else {
+                 processedMetas.push(animeItem);
+             }
+@@ -169,8 +179,13 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
+         const dubbed = key ? await itaDubbed(key.type, key.id) : false;
+         const outItem = { ...item, _itaBadge: dubbed };
+ 
+-        if (dubbed || sanitizeOptions.shouldApplyEpisodeBadge) {
+-            processedMetas.push(sanitizeCatalogMeta(outItem, sanitizeOptions));
++        if (!alreadyFormatted) {
++            processedMetas.push(StremioFormatter.sanitizeCatalogMeta(outItem, sanitizeOptions));
++        } else if (dubbed) {
++            const needsSanitize = Boolean(outItem._forceBadgeText || outItem.videos || outItem.rawTMDB);
++            processedMetas.push(needsSanitize
++                ? StremioFormatter.sanitizeCatalogMeta(outItem, sanitizeOptions)
++                : StremioFormatter.applicaBadgeItaSuPreformattato(outItem, sanitizeOptions));
+         } else {
+             processedMetas.push(outItem);
+         }
+--- a/src/anime/airing.js
++++ b/src/anime/airing.js
+@@ -762,13 +762,15 @@ async function applyAiringStateBadges(metas, {
+         const state = snapshot || await getSnapshot();
+         const activeProfileSettings = userConfig?.profiles?.find((p) => p.id === userConfig.activeProfileId)?.settings || {};
+         const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;
++        const { sanitizeCatalogMeta, preloadPosterCache } = require('../stremio/formatters/StremioFormatter');
++        const posterCacheMap = await preloadPosterCache(metas, { hostUrl, isLandscapeEnabled: isLandscape });
+         const sanitizeOptions = {
+             shouldApplyEpisodeBadge: type === 'series' || type === 'anime',
+             isLandscapeEnabled: isLandscape,
+             userConfig,
+-            hostUrl
++            hostUrl,
++            ...(posterCacheMap ? { posterCacheMap } : {})
+         };
+-        const { sanitizeCatalogMeta } = require('../stremio/formatters/StremioFormatter');
+         const mStore = mappingStore || require('./mapping');
+ 
+         const processed = [];
+--- a/src/stremio/catalogHandler.js
++++ b/src/stremio/catalogHandler.js
+@@ -18,7 +18,7 @@ const { EPISODE_CATALOG_IDS } = require('./constants');
+ 
+ const CatalogRouter = require('./CatalogRouter');
+ const { hydrateEpisodeBadgesFromCache } = require('../stremio/processors/MetadataHydrator');
+-const { formatStremioCatalog } = require('../stremio/formatters/StremioFormatter');
++const { formatStremioCatalog, preloadPosterCache } = require('../stremio/formatters/StremioFormatter');
+ const {
+     normalizeAnimeMarker,
+     isAiringStateCatalog,
+@@ -131,8 +131,9 @@ async function catalogHandler(args, userConfig, hostUrl) {
+     const ttl = CACHE_TTL_MS;
+ 
+     let builds = 0;
++    const isAiringStateCatalogId = isAiringStateCatalog(baseId, catalogMeta);
+ 
+-    const fetchCatalog = async () => {
++    const fetchCatalog = async (skipFormat = false) => {
+         builds += 1;
+         const buildStartedAt = Date.now();
+         let builtMetas = 0;
+@@ -260,8 +261,14 @@ async function catalogHandler(args, userConfig, hostUrl) {
+ 
+             applyCatalogSpecialOrdering(finalResults, baseId);
+ 
++            if (skipFormat || isAiringStateCatalogId) {
++                builtMetas = finalResults.length;
++                return { metas: finalResults };
++            }
++
+             // 4. FORMATTAZIONE (STREMIO)
+             const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;
++            const posterCacheMap = await preloadPosterCache(finalResults, { hostUrl, isLandscapeEnabled: isLandscape });
+             const formattedData = formatStremioCatalog(
+                 finalResults,
+                 baseId,
+@@ -269,7 +276,8 @@ async function catalogHandler(args, userConfig, hostUrl) {
+                 userConfig,
+                 isLandscape,
+                 hostUrl,
+-                catalogMeta
++                catalogMeta,
++                { posterCacheMap }
+             );
+ 
+             builtMetas = formattedData?.metas?.length || 0;
+@@ -290,7 +298,6 @@ async function catalogHandler(args, userConfig, hostUrl) {
+ 
+     const isWatchlistCatalog = typeof id === 'string' && id.startsWith('yaca_watchlist');
+     const isDailyWindow = isDailyWindowCatalog(id);
+-    const isAiringStateCatalogId = isAiringStateCatalog(baseId, catalogMeta);
+ 
+     // Un solo posto decide il TTL effettivo. Le finestre strette non sono un dettaglio di cache:
+     // un catalogo che si muove (watchlist) o che cambia ogni giorno (daily window, simulcast) non
+@@ -311,15 +318,14 @@ async function catalogHandler(args, userConfig, hostUrl) {
+     // transitorio non si memorizza (decisione 14): si ricalcola, e si torna in cache da soli
+     // appena il grafo risponde.
+     const versioniGrafoIgnote = isHero && !(graphVersions && graphVersions.artefatto && graphVersions.ricetta);
++    const skipCache = Boolean(extra?.search || baseId === 'yaca_search_history' || versioniGrafoIgnote);
+     let responseData;
+-    if (extra?.search || baseId === 'yaca_search_history') {
+-        responseData = await fetchCatalog();
+-    } else if (versioniGrafoIgnote) {
+-        responseData = await fetchCatalog();
++    if (skipCache) {
++        responseData = await fetchCatalog(true);
+     } else if (extra?.warmupMode) {
+-        responseData = await cache.leggi(catalogDesc, fetchCatalog);
++        responseData = await cache.leggi(catalogDesc, () => fetchCatalog(false));
+     } else {
+-        responseData = await cache.leggi(catalogDesc, fetchCatalog);
++        responseData = await cache.leggi(catalogDesc, () => fetchCatalog(false));
+     }
+ 
+     if (builds === 0 && !versioniGrafoIgnote) {
+@@ -342,7 +348,8 @@ async function catalogHandler(args, userConfig, hostUrl) {
+         hostUrl,
+         catalogMeta,
+         type,
+-        baseId
++        baseId,
++        { forceSanitize: skipCache }
+     );
+ 
+     return allineaIdFilm(conBadge);
+--- /dev/null
++++ b/tests/catalogSingleSanitizeNoStatStorm.test.js
+@@ -0,0 +1,122 @@
++/**
++ * Behavioural test for A5:
++ * - `sanitizeCatalogMeta` runs at most once per item on the catalog path (search & cached).
++ * - `fs.statSync` is not called per item across a 20-item page.
++ */
++
++const fs = require('fs');
++const os = require('os');
++const path = require('path');
++
++jest.mock('../src/stremio/CatalogRouter', () => ({
++    routeCatalogRequest: jest.fn()
++}));
++
++jest.mock('../src/cache', () => ({
++    leggi: jest.fn(async (_desc, fn) => fn())
++}));
++
++jest.mock('../src/catalog/itaAnnotations', () => ({
++    getSnapshot: jest.fn()
++}));
++
++jest.mock('../src/indice', () => ({
++    resolveImdbIds: jest.fn(async () => ({})),
++    resolveTmdbToImdb: jest.fn(async () => ({}))
++}));
++
++const CatalogRouter = require('../src/stremio/CatalogRouter');
++const itaAnnotations = require('../src/catalog/itaAnnotations');
++const StremioFormatter = require('../src/stremio/formatters/StremioFormatter');
++const { catalogHandler } = require('../src/stremio/catalogHandler');
++
++describe('A5: single sanitizeCatalogMeta per item and no per-item statSync storm', () => {
++    const prevCacheDir = process.env.ERDB_CACHE_DIR;
++    let cacheDir;
++
++    beforeAll(() => {
++        cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaca-a5-'));
++        fs.writeFileSync(
++            path.join(cacheDir, 'tmdb-movie-238-e5611aea_ITA.jpg'),
++            Buffer.from([0xff, 0xd8, 0xff, 0xe0])
++        );
++        process.env.ERDB_CACHE_DIR = cacheDir;
++    });
++
++    afterAll(() => {
++        if (prevCacheDir === undefined) delete process.env.ERDB_CACHE_DIR;
++        else process.env.ERDB_CACHE_DIR = prevCacheDir;
++        fs.rmSync(cacheDir, { recursive: true, force: true });
++    });
++
++    beforeEach(() => {
++        jest.clearAllMocks();
++        itaAnnotations.getSnapshot.mockResolvedValue({
++            byKey: new Map([['movie:238', true], ['tv:1001', true]]),
++            count: 2,
++            trueCount: 2,
++            nullCount: 0,
++            error: null
++        });
++    });
++
++    afterEach(() => {
++        jest.restoreAllMocks();
++    });
++
++    const userConfig = {
++        userId: 'u1',
++        activeProfileId: 'global',
++        profiles: [{ id: 'global', settings: { tmdbApiKey: 'k' } }]
++    };
++
++    test('uncached search path sanitizes each item once with zero per-item statSync', async () => {
++        const rawItems = Array.from({ length: 20 }, (_, i) => ({
++            id: i === 0 ? 'tmdb:238' : `tmdb:${2000 + i}`,
++            type: 'movie',
++            name: `Film ${i}`,
++            poster: `https://image.tmdb.org/t/p/w500/${i}.jpg`
++        }));
++        CatalogRouter.routeCatalogRequest.mockResolvedValue(rawItems);
++
++        const sanitizeSpy = jest.spyOn(StremioFormatter, 'sanitizeCatalogMeta');
++        const statSyncSpy = jest.spyOn(fs, 'statSync');
++
++        const res = await catalogHandler(
++            { id: 'yaca_search_standard', type: 'movie', extra: { search: 'film' } },
++            userConfig,
++            'http://localhost:7860'
++        );
++
++        expect(res.metas).toHaveLength(20);
++        expect(res.metas[0]._itaBadge).toBe(true);
++        expect(res.metas[0].poster).toBe('http://localhost:7860/erdb-poster/tmdb-movie-238-e5611aea_ITA.jpg');
++        expect(sanitizeSpy).toHaveBeenCalledTimes(20);
++        expect(statSyncSpy).not.toHaveBeenCalled();
++    });
++
++    test('cached catalog miss with dubbed items sanitizes each item once with zero per-item statSync', async () => {
++        const rawItems = Array.from({ length: 20 }, (_, i) => ({
++            id: i === 0 ? 'tmdb:238' : `tmdb:${3000 + i}`,
++            type: 'movie',
++            name: `Catalog ${i}`,
++            poster: `https://image.tmdb.org/t/p/w500/${i}.jpg`
++        }));
++        CatalogRouter.routeCatalogRequest.mockResolvedValue(rawItems);
++
++        const sanitizeSpy = jest.spyOn(StremioFormatter, 'sanitizeCatalogMeta');
++        const statSyncSpy = jest.spyOn(fs, 'statSync');
++
++        const res = await catalogHandler(
++            { id: 'preset_top_rated_movies', type: 'movie', extra: { skip: 0 } },
++            userConfig,
++            'http://localhost:7860'
++        );
++
++        expect(res.metas).toHaveLength(20);
++        expect(res.metas[0]._itaBadge).toBe(true);
++        expect(res.metas[0].poster).toBe('http://localhost:7860/erdb-poster/tmdb-movie-238-e5611aea_ITA.jpg');
++        expect(sanitizeSpy).toHaveBeenCalledTimes(20);
++        expect(statSyncSpy).not.toHaveBeenCalled();
++    });
++});

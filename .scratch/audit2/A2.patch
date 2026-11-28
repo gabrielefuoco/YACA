@@ -1,0 +1,216 @@
+--- a/src/ricerca/compilatore.js
++++ b/src/ricerca/compilatore.js
+@@ -207,14 +207,26 @@ async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini })
+     const ids = [...new Set(elenco.map(vicino => Number(vicino && vicino.tmdbId)).filter(id => Number.isFinite(id) && id > 0))];
+     if (ids.length === 0) return null;
+ 
+-    const metas = await cerca({ ...piano.filtri, tmdbIds: ids, uniqueById: true }, type, 0, ids.length, contesto);
++    const needed = Math.max(0, (Number(skip) || 0) + (Number(cap) || 0));
++    const headIds = needed > 0 && ids.length > needed ? ids.slice(0, needed) : ids;
++
+     const perId = new Map();
+-    for (const meta of Array.isArray(metas) ? metas : []) {
+-        const id = idNumerico(meta);
+-        if (id && !perId.has(id)) perId.set(id, meta);
++    const indicizzaMetas = (metas) => {
++        for (const meta of Array.isArray(metas) ? metas : []) {
++            const id = idNumerico(meta);
++            if (id && !perId.has(id)) perId.set(id, meta);
++        }
++    };
++
++    indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: headIds, uniqueById: true }, type, 0, headIds.length, contesto));
++    let ordinati = headIds.map(id => perId.get(id)).filter(Boolean);
++
++    if (ordinati.length < needed && headIds.length < ids.length) {
++        const tailIds = ids.slice(headIds.length);
++        indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: tailIds, uniqueById: true }, type, 0, tailIds.length, contesto));
++        ordinati = ids.map(id => perId.get(id)).filter(Boolean);
+     }
+ 
+-    const ordinati = ids.map(id => perId.get(id)).filter(Boolean);
+     if (ordinati.length === 0) return null;
+ 
+     return { items: ordinati.slice(skip, skip + cap), motivi: ['simile:grafo'] };
+--- a/src/indice/duckDbProvider.js
++++ b/src/indice/duckDbProvider.js
+@@ -221,6 +221,33 @@ function sanitizeBigInt(val) {
+ 
+ const CJK_REGEX = /[\u3040-\u30ff\u4e00-\u9faf]/;
+ 
++function parseJsonField(raw, fallback) {
++    if (!raw) return fallback;
++    if (typeof raw !== 'string') return raw;
++    try {
++        return JSON.parse(raw);
++    } catch (_e) {
++        return fallback;
++    }
++}
++
++function defineLazyProp(target, key, compute) {
++    Object.defineProperty(target, key, {
++        enumerable: true,
++        configurable: true,
++        get() {
++            const value = compute();
++            Object.defineProperty(target, key, {
++                value,
++                enumerable: true,
++                writable: true,
++                configurable: true
++            });
++            return value;
++        }
++    });
++}
++
+ function resolveDisplayTitle(item, isMovie = true) {
+     const itTitle = isMovie ? (item.title || item.name) : (item.name || item.title);
+     const enTitle = isMovie ? (item.title_en || item.name_en) : (item.name_en || item.title_en);
+@@ -245,30 +272,8 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
+     let poster = item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null;
+     let background = item.backdrop_path ? `https://image.tmdb.org/t/p/original${item.backdrop_path}` : null;
+     
+-    let parsedGenres = [];
+-    let parsedProvidersIT = null;
+-    let parsedProvidersUS = null;
+-    let parsedCast = [];
+-    let parsedCrew = [];
+-    let parsedKeywords = [];
+-    
+-    try { if (item.genres) parsedGenres = typeof item.genres === 'string' ? JSON.parse(item.genres) : item.genres; } catch(e){}
+-    try { if (item.watch_providers_it) parsedProvidersIT = typeof item.watch_providers_it === 'string' ? JSON.parse(item.watch_providers_it) : item.watch_providers_it; } catch(e){}
+-    try { if (item.watch_providers_us) parsedProvidersUS = typeof item.watch_providers_us === 'string' ? JSON.parse(item.watch_providers_us) : item.watch_providers_us; } catch(e){}
+-    try { if (item.cast) parsedCast = typeof item.cast === 'string' ? JSON.parse(item.cast) : item.cast; } catch(e){}
+-    try { 
+-        if (item.directors) {
+-            const dirs = typeof item.directors === 'string' ? JSON.parse(item.directors) : item.directors;
+-            parsedCrew.push(...dirs.map(d => ({ ...d, job: d.job || 'Director' })));
+-        }
+-    } catch(e){}
+-    try { 
+-        if (item.writers) {
+-            const wrs = typeof item.writers === 'string' ? JSON.parse(item.writers) : item.writers;
+-            parsedCrew.push(...wrs.map(w => ({ ...w, job: w.job || 'Writer' })));
+-        }
+-    } catch(e){}
+-    try { if (item.keywords) parsedKeywords = typeof item.keywords === 'string' ? JSON.parse(item.keywords) : item.keywords; } catch(e){}
++    const parsedGenres = parseJsonField(item.genres, []);
++    const parsedKeywords = parseJsonField(item.keywords, []);
+ 
+     const voteCount = sanitizeBigInt(item.vote_count) || 0;
+     const voteAverage = item.vote_average !== null && item.vote_average !== undefined ? Number(item.vote_average) : undefined;
+@@ -291,11 +296,29 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
+         genres: parsedGenres,
+         belongs_to_collection: item.collection_id ? { id: sanitizeBigInt(item.collection_id), name: item.collection_name } : null,
+         collection_id: sanitizeBigInt(item.collection_id),
+-        'watch/providers': { results: { IT: parsedProvidersIT, US: parsedProvidersUS } },
+-        credits: { cast: parsedCast, crew: parsedCrew },
+         keywords: { results: parsedKeywords, keywords: parsedKeywords }
+     };
+ 
++    defineLazyProp(rawTMDB, 'watch/providers', () => ({
++        results: {
++            IT: parseJsonField(item.watch_providers_it, null),
++            US: parseJsonField(item.watch_providers_us, null)
++        }
++    }));
++    defineLazyProp(rawTMDB, 'credits', () => {
++        const parsedCast = parseJsonField(item.cast, []);
++        const parsedCrew = [];
++        const dirs = parseJsonField(item.directors, null);
++        if (Array.isArray(dirs)) {
++            parsedCrew.push(...dirs.map(d => ({ ...d, job: d.job || 'Director' })));
++        }
++        const wrs = parseJsonField(item.writers, null);
++        if (Array.isArray(wrs)) {
++            parsedCrew.push(...wrs.map(w => ({ ...w, job: w.job || 'Writer' })));
++        }
++        return { cast: parsedCast, crew: parsedCrew };
++    });
++
+     if (item.logo_path) {
+         rawTMDB.images = { logos: [{ file_path: item.logo_path }] };
+     }
+--- /dev/null
++++ b/tests/semiDaGrafoEfficiency.test.js
+@@ -0,0 +1,78 @@
++/**
++ * Behavioural test for A2:
++ * - `semiDaGrafo` queries only `skip + cap` IDs when all match, and falls back to the tail
++ *   when filters drop items so output & order remain identical.
++ * - `mapDuckDbRowToMeta` runs only 2 `JSON.parse` calls (genres, keywords) when unused
++ *   `rawTMDB['watch/providers']` and `rawTMDB.credits` are not read, while still resolving
++ *   them lazily on demand.
++ */
++
++const { compilaIntento, eseguiPiano } = require('../src/ricerca/compilatore');
++const { mapDuckDbRowToMeta } = require('../src/indice/duckDbProvider');
++
++describe('A2: semiDaGrafo slicing and lazy JSON.parse in mapDuckDbRowToMeta', () => {
++    afterEach(() => {
++        jest.restoreAllMocks();
++    });
++
++    test('requests only skip+cap IDs when all head neighbours exist in index', async () => {
++        const vicini = jest.fn(async () => ({
++            vicini: Array.from({ length: 100 }, (_, i) => ({ tmdbId: 1000 + i, medium: 'movie', punteggio: 100 - i }))
++        }));
++        const cerca = jest.fn(async (filtri) =>
++            filtri.tmdbIds.map(id => ({ id: `tmdb:${id}`, _tmdbId: id }))
++        );
++
++        const piano = compilaIntento({ simile_a: [1] }, { risolviKeyword: () => null });
++        const { items, motivi } = await eseguiPiano(piano, { type: 'movie', skip: 0, cap: 20, cerca, vicini });
++
++        expect(motivi).toContain('simile:grafo');
++        expect(cerca).toHaveBeenCalledTimes(1);
++        expect(cerca.mock.calls[0][0].tmdbIds).toHaveLength(20);
++        expect(items.map(i => i._tmdbId)).toEqual(Array.from({ length: 20 }, (_, i) => 1000 + i));
++    });
++
++    test('falls back to tail IDs when filters exclude head items, preserving exact 20-item page & order', async () => {
++        const vicini = jest.fn(async () => ({
++            vicini: Array.from({ length: 100 }, (_, i) => ({ tmdbId: 1 + i, medium: 'movie', punteggio: 100 - i }))
++        }));
++        const cerca = jest.fn(async (filtri) =>
++            filtri.tmdbIds.filter(id => id % 2 === 0).map(id => ({ id: `tmdb:${id}`, _tmdbId: id }))
++        );
++
++        const piano = compilaIntento({ simile_a: [99], anno: [2010, 2020] }, { risolviKeyword: () => null });
++        const { items } = await eseguiPiano(piano, { type: 'movie', skip: 0, cap: 20, cerca, vicini });
++
++        expect(cerca).toHaveBeenCalledTimes(2);
++        expect(cerca.mock.calls[0][0].tmdbIds).toHaveLength(20);
++        expect(cerca.mock.calls[1][0].tmdbIds).toHaveLength(80);
++        expect(items.map(i => i._tmdbId)).toEqual(Array.from({ length: 20 }, (_, i) => (i + 1) * 2));
++    });
++
++    test('mapDuckDbRowToMeta performs 2 JSON.parse calls unless watch/providers or credits are accessed', () => {
++        const parseSpy = jest.spyOn(JSON, 'parse');
++        const row = {
++            id: 27205,
++            title: 'Inception',
++            genres: '[{"id":28,"name":"Action"}]',
++            keywords: '[{"id":1,"name":"dream"}]',
++            watch_providers_it: '{"flatrate":[{"provider_id":8}]}',
++            watch_providers_us: '{"flatrate":[{"provider_id":1899}]}',
++            cast: '[{"id":6193,"name":"Leonardo DiCaprio"}]',
++            directors: '[{"id":525,"name":"Christopher Nolan"}]',
++            writers: '[{"id":525,"name":"Christopher Nolan"}]'
++        };
++
++        const meta = mapDuckDbRowToMeta(row, true);
++        expect(meta.genres).toEqual(['Action']);
++        expect(meta.genre_ids).toEqual([28]);
++        expect(meta.keywords).toEqual([{ id: 1, name: 'dream' }]);
++        expect(parseSpy).toHaveBeenCalledTimes(2);
++
++        expect(meta.rawTMDB['watch/providers'].results.IT.flatrate[0].provider_id).toBe(8);
++        expect(meta.rawTMDB['watch/providers'].results.US.flatrate[0].provider_id).toBe(1899);
++        expect(meta.rawTMDB.credits.cast[0].id).toBe(6193);
++        expect(meta.rawTMDB.credits.crew).toHaveLength(2);
++        expect(parseSpy).toHaveBeenCalledTimes(7);
++    });
++});
