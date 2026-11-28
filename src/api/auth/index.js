@@ -229,27 +229,16 @@ async function logoutHandler(req, res) {
 }
 
 /**
- * POST /api/auth/trakt/disconnect
- * Body: { userId? }
+ * DELETE /api/auth/trakt
  * Removes Trakt tokens (trakt, traktRefreshToken, traktExpiresAt) from UserAccount.
+ * Resolves userId exclusively from the verified session.
  */
 async function traktDisconnectHandler(req, res) {
-    let userId = req.body?.userId;
-    const token = req.cookies?.[COOKIE_NAME];
-
-    if (token) {
-        try {
-            const decoded = jwt.verify(token, getJwtSecret());
-            if (decoded?.userId) {
-                userId = decoded.userId;
-            }
-        } catch (err) {
-            // Se il cookie non è valido, usa req.body.userId se fornito
-        }
-    }
+    const { utenteDallaSessione } = require('../middleware/sessione');
+    const userId = req.utenteId || utenteDallaSessione(req);
 
     if (!userId) {
-        return res.status(401).json({ success: false, error: 'Non autorizzato o userId mancante.' });
+        return res.status(401).json({ success: false, error: 'Non autorizzato.' });
     }
 
     try {

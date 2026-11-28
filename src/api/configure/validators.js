@@ -22,21 +22,14 @@ function normalizeInputString(value) {
     return value.trim();
 }
 
-const jwt = require('jsonwebtoken');
+const { utenteDallaSessione } = require('../middleware/sessione');
 
 function validateAuth(req) {
-    const token = req.cookies?.yaca_session;
-    if (token) {
-        try {
-            const { getJwtSecret } = require('../auth/index');
-            req.user = jwt.verify(token, getJwtSecret());
-        } catch (err) {
-            // Invalid token
-        }
-    }
-
-    if (!req.user?.userId && (req.body?.userId || req.query?.userId)) {
-        req.user = { userId: req.body?.userId || req.query?.userId };
+    const sessionUserId = utenteDallaSessione(req);
+    if (sessionUserId) {
+        req.user = { userId: sessionUserId };
+    } else if (!req.user?.userId && req.utenteId) {
+        req.user = { userId: req.utenteId };
     }
 
     if (!req.user?.userId) {

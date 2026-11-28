@@ -10,7 +10,6 @@ const path = require('path');
 const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 
-const configureRoute = require('./src/api/configure/index');
 const UserConfig = require('./src/models/UserConfig');
 const { getPresets, profileTemplates } = require('./src/catalog/presets');
 const { getCatalogKind } = require('./src/catalog/catalogKind');
@@ -165,7 +164,6 @@ app.post('/api/auth/login', cookieParser(), authLimiter, loginHandler);
 app.get('/api/auth/me', cookieParser(), meHandler);
 app.post('/api/auth/logout', cookieParser(), logoutHandler);
 app.post('/api/auth/stremio', cookieParser(), stremioAuthHandler);
-app.post('/api/auth/trakt/disconnect', cookieParser(), traktDisconnectHandler);
 app.delete('/api/auth/trakt', cookieParser(), richiedeSessione, traktDisconnectHandler);
 app.get('/api/auth/trakt', cookieParser(), richiedeSessione, traktHealthHandler);
 app.post('/api/auth/trakt/code', cookieParser(), richiedeSessione, traktCodeHandler);
@@ -233,11 +231,6 @@ app.post('/api/clear-cache', cookieParser(), async (req, res) => {
 
 
 
-
-
-// 2. Registra endpoint configuration (Frontend Web)
-const configureLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
-app.post('/api/configure', cookieParser(), configureLimiter, configureRoute);
 
 
 // Catch-all route per gestire il routing lato client di Next.js (Solo per richieste che sembrano pagine).

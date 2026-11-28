@@ -16,9 +16,12 @@ jest.mock('../src/models/UserAccount', () => ({
     findOneAndUpdate: jest.fn()
 }));
 
-const { traktDisconnectHandler } = require('../src/api/auth/index.js');
+const jwt = require('jsonwebtoken');
+const { traktDisconnectHandler, getJwtSecret } = require('../src/api/auth/index.js');
 const { syncTraktTokensToDb, refreshTraktTokens, traktClient } = require('../src/clients/trakt');
 const UserAccount = require('../src/models/UserAccount');
+
+const signSessionCookie = (userId) => jwt.sign({ userId }, getJwtSecret());
 
 describe('Trakt Disconnect & traktExpiresAt Persistence', () => {
     beforeEach(() => {
@@ -28,8 +31,8 @@ describe('Trakt Disconnect & traktExpiresAt Persistence', () => {
     });
 
     describe('traktDisconnectHandler', () => {
-        it('should return 401 if no userId and no cookie are provided', async () => {
-            const req = { body: {}, cookies: {} };
+        it('should return 401 if no session cookie is provided even with body.userId', async () => {
+            const req = { body: { userId: 'victim-user' }, cookies: {} };
             const res = {
                 status: jest.fn().mockReturnThis(),
                 json: jest.fn()
@@ -38,14 +41,16 @@ describe('Trakt Disconnect & traktExpiresAt Persistence', () => {
             await traktDisconnectHandler(req, res);
 
             expect(res.status).toHaveBeenCalledWith(401);
+            expect(UserAccount.findOneAndUpdate).not.toHaveBeenCalled();
             expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
                 success: false,
-                error: expect.stringContaining('userId mancante')
+                error: 'Non autorizzato.'
             }));
         });
 
-        it('should unset apiKeys.trakt, traktRefreshToken, and traktExpiresAt from UserAccount', async () => {
-            const req = { body: { userId: 'user-to-disconnect' }, cookies: {} };
+        it('should unset apiKeys.trakt, traktRefreshToken, and traktExpiresAt only for session user', async () => {
+            const token = signSessionCookie('user-to-disconnect');
+            const req = { body: { userId: 'foreign-victim-id' }, cookies: { yaca_session: token } };
             const res = {
                 status: jest.fn().mockReturnThis(),
                 json: jest.fn()
@@ -77,7 +82,8 @@ describe('Trakt Disconnect & traktExpiresAt Persistence', () => {
         });
 
         it('should return 404 if user not found in UserAccount', async () => {
-            const req = { body: { userId: 'unknown-user' }, cookies: {} };
+            const token = signSessionCookie('unknown-user');
+            const req = { body: {}, cookies: { yaca_session: token } };
             const res = {
                 status: jest.fn().mockReturnThis(),
                 json: jest.fn()
