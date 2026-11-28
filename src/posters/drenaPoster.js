@@ -179,6 +179,9 @@ async function scrivi(target, buffer) {
     try {
         await fs.promises.writeFile(tmp, buffer);
         await fs.promises.rename(tmp, target);
+        // Il poster composto adesso c'e': l'indice in RAM di chi serve i cataloghi lo deve sapere.
+        // Se il rename e' finito nel ramo "contenuto identico", il file c'era gia': stesso esito.
+        try { require('./posterIndex').aggiungi(path.basename(target)); } catch (_) {}
     } catch (err) {
         try {
             await fs.promises.unlink(tmp);

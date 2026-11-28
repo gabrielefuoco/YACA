@@ -1,6 +1,3 @@
-const fs = require('fs');
-const path = require('path');
-
 const { EPISODE_CATALOG_IDS } = require('../constants');
 const { normalizeAnimeMarker } = require('../../anime');
 // La convenzione del nome file NON viene riscritta qui: la produce il costruttore
@@ -11,6 +8,10 @@ const { leggiToken } = require('../../posters/sorgenti');
 // Unica fonte di verità sulla cartella dei poster: la stessa che serve la rotta statica e
 // in cui scrive il drenatore. Se le due divergessero, nessun file sarebbe mai servito.
 const { getCacheDir } = require('../../api/staticPosters');
+// L'elenco dei file della cartella sta in RAM (`src/posters/posterIndex.js`): la pagina di
+// catalogo non fa più una `statSync` per item. Se l'indice non è ancora carico, `esiste()`
+// ricade sulla `statSync` di sempre: niente cambia prima del primo caricamento.
+const posterIndex = require('../../posters/posterIndex');
 // La versione del badge è condivisa col refresh al sync (`src/posters/libraryPosterRefresh.js`):
 // unica fonte di verità, così il riallineamento non punta a un numero diverso da quello che
 // il formatter scrive negli URL nuovi.
@@ -155,12 +156,7 @@ function getErdbId(item, context = 'default') {
  * La cartella può non esistere (o non essere ancora montata): non è un errore.
  */
 function esistePosterInCache(nomeFile) {
-    try {
-        const stats = fs.statSync(path.join(getCacheDir(), nomeFile));
-        return stats.isFile() && stats.size > 0;
-    } catch {
-        return false;
-    }
+    return posterIndex.esiste(nomeFile);
 }
 
 /**

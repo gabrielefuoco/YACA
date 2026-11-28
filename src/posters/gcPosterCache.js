@@ -105,6 +105,9 @@ async function gcPosterCache(opts = {}) {
         if (!dryRun) {
             try {
                 await fs.promises.unlink(target.fullPath);
+                // Chi serve i cataloghi ha l'elenco in RAM: un file cancellato che resta nell'elenco
+                // darebbe un URL composto verso un 404 (e un poster vuoto a video).
+                try { require('./posterIndex').rimuovi(target.name); } catch (_) {}
             } catch (_) {
                 continue;
             }
