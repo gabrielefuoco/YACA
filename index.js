@@ -32,7 +32,6 @@ const errorMiddleware = require('./src/api/middleware/errorMiddleware');
 const stremioRoutes = require('./src/api/stremio');
 const tmdbRoutes = require('./src/api/tmdb');
 const adminRoutes = require('./src/api/admin');
-const catalogRoutes = require('./src/api/catalog');
 const registerStaticPostersRoute = require('./src/api/staticPosters');
 
 // Rotte di dominio (Ticket 10)
@@ -183,25 +182,6 @@ app.use('/api/ricerca', cookieParser(), domainLimiter, ricercaRoutes);
 // --- CONFIG & UTILITY ROUTES ---
 app.use('/api', tmdbRoutes);
 app.use('/api/admin', adminRoutes);
-app.use('/api', catalogRoutes);
-
-app.get('/api/user/:userId', inputSanitizer, async (req, res) => {
-    try {
-        const user = await UserConfig.resolveUserConfig(req.params.userId);
-        if (!user) {
-            return res.status(404).json({ error: "Utente non trovato" });
-        }
-        const { getHeroUiGroups } = require('./src/catalog/registry');
-        res.json({
-            ...user,
-            hasGlobalErdb: !!process.env.ERDB_CONFIG,
-            heroCatalogs: getHeroUiGroups()
-        });
-    } catch (err) {
-        console.error("Errore fetch utente:", err);
-        res.status(500).json({ error: "Errore interno" });
-    }
-});
 
 app.get('/api/presets', (req, res) => {
     const rawPresets = getPresets();

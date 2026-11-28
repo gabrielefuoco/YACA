@@ -60,7 +60,7 @@ graph TD
 
     subgraph Backend ["Backend Node.js / Express"]
         apiAuth["/api/auth/* (Verifica Sessione)"]
-        apiConfig["/api/configure (Auto-Save DB)"]
+        apiConfig["/api/configurazione (Auto-Save DB)"]
         apiStremio["/api/stremio-addon-update (Debounced)"]
         apiAnalytics["/api/profiles/:id/analytics"]
     end
@@ -136,7 +136,7 @@ async function post(url: string, body?: object) {
 
 Il salvataggio delle impostazioni dell'utente avviene in due fasi separate e asincrone:
 
-1.  **Database Auto-Save (Immediato)**: Ogni qualvolta l'utente cambia un preset, sposta o rinomina un catalogo, il frontend invoca immediatamente `/api/configure` per salvare lo stato aggiornato su MongoDB. Questo garantisce che nessuna modifica vada persa.
+1.  **Database Auto-Save (Immediato)**: Ogni qualvolta l'utente cambia un preset, sposta o rinomina un catalogo, il frontend invoca immediatamente `/api/configurazione` per salvare lo stato aggiornato su MongoDB. Questo garantisce che nessuna modifica vada persa.
 2.  **Stremio Addon Update (Debouncato e Incrementale)**: La notifica a Stremio di aggiornare il manifest dell'addon installato viene ritardata (debounced) per evitare di intasare le API Stremio.
     *   *Delay Base*: **20 secondi**.
     *   *Fattore di Accumulo*: Ogni modifica consecutiva effettuata dall'utente prima dello scadere del timer incrementa il delay di **1 secondo** (20s + 1s × N). Questo previene chiamate multiple se l'utente sta riordinando rapidamente una lista.

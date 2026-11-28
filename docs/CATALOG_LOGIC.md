@@ -71,7 +71,7 @@ L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 
 Tre confini da non confondere:
 - **Suggerimenti vs strumenti**: preset, hero e custom sono soggetti; `yaca_search_standard`, `yaca_search_ai` e le tre watchlist restano **sempre** visibili e il loro contenuto non viene filtrato.
 - **Catalogo vs contenuto**: la dimensione media si applica al catalogo (un catalogo film contiene già film), quella anime anche ai singoli item.
-- **Il dashboard non cancella**: un catalogo non conforme già presente resta salvato nel profilo, grigio e con badge «Nascosto dai selettori», riordinabile e rimovibile. `/api/configure` non rifiuta e non butta via nulla.
+- **Il dashboard non cancella**: un catalogo non conforme già presente resta salvato nel profilo, grigio e con badge «Nascosto dai selettori», riordinabile e rimovibile. `/api/configurazione` non rifiuta e non butta via nulla.
 
 `typeSelectors` finisce nella chiave di cache della richiesta: senza, due profili con selettori diversi si servirebbero a vicenda lo stesso catalogo.
 

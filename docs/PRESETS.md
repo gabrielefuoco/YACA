@@ -195,7 +195,7 @@ La regola di conformità è `only` → `anime === 'yes'`, `exclude` → `anime =
 1. **Manifest** — un preset non conforme non viene dichiarato. È la garanzia primaria, e vale anche per gli 8 hero.
 2. **Guardia nel backend** — `catalogHandler` risponde `{ metas: [] }` a una richiesta diretta di un catalogo non conforme: copre la finestra in cui Stremio ha ancora il manifest vecchio. Nessun errore, degradazione.
 3. **Contenuti** — con `anime: 'exclude'` spariscono gli item `_isAnime`, con `'only'` restano **solo** quelli. Il perimetro è l'unico choke point del post-processing, quindi vale per preset, hero e custom/merged, **non** per ricerche e watchlist (che restano sempre raggiungibili con qualsiasi combinazione di selettori).
-4. **Dashboard** — i non conformi restano visibili ma spenti, con il motivo; chi sono attivi e nascosti si possono comunque riordinare e rimuovere. `/api/configure` non rifiuta e non cancella nulla: il profilo conserva quello che l'utente aveva scelto.
+4. **Dashboard** — i non conformi restano visibili ma spenti, con il motivo; chi sono attivi e nascosti si possono comunque riordinare e rimuovere. `/api/configurazione` non rifiuta e non cancella nulla: il profilo conserva quello che l'utente aveva scelto.
 
 Tre avvertenze operative:
 - `typeSelectors` finisce **nella chiave di cache** della richiesta: senza, due profili con selettori diversi si risponderebbero a vicenda lo stesso catalogo.
