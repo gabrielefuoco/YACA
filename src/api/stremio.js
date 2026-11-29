@@ -230,7 +230,12 @@ router.get(['/:userHandle/meta/:type/:id.json', '/:userHandle/:configVersion/met
             });
         }
 
-        res.setHeader('Cache-Control', type === 'series' ? 'max-age=1800, public' : 'max-age=86400, public');
+        const serieSenzaMetaOEpisodi = type === 'series'
+            && (!response?.meta || !Array.isArray(response.meta.videos) || response.meta.videos.length === 0);
+        const cacheControl = type !== 'series'
+            ? 'max-age=86400, public'
+            : serieSenzaMetaOEpisodi ? 'max-age=60, public' : 'max-age=1800, public';
+        res.setHeader('Cache-Control', cacheControl);
         res.json(response);
     } catch (err) {
         console.error("Errore Meta Endpoint:", err.message);

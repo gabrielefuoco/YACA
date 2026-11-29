@@ -77,7 +77,7 @@ const { animeMappingStore } = require('../src/anime');
 const ID_IMDB = 'tt0108778';
 const ID_TMDB = 'tmdb:1668';
 const CACHE_NS = 'final_meta_cache';
-const CACHE_KEY = 'meta_1668_movie';
+const CACHE_KEY = 'meta_v2_1668_movie';
 
 function userConfig() {
     return { apiKeys: { tmdb: 'test-key' } };

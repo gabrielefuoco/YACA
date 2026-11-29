@@ -28,11 +28,22 @@ function getCacheInstanceForNome(nome) {
         case 'tmdb_catalog':
             return cacheInstances.catalogRequestCache;
         case 'meta':
+        case 'meta_v2':
         case 'final_meta':
             return finalMetaCache;
         default:
             return defaultCache;
     }
+}
+
+/** Tipo, TTL di default e id grezzo condivisi tra le generazioni della cache schede. */
+function metaDefaults(varia) {
+    const mediaType = varia.type || 'movie';
+    const defaultTtl = mediaType === 'movie'
+        ? 14 * 24 * 60 * 60 * 1000  // 14 giorni per i film
+        : 6 * 60 * 60 * 1000;       // 6 ore per le serie
+    const rawId = varia.id ?? varia.tmdbId ?? '';
+    return { mediaType, defaultTtl, rawId };
 }
 
 /**
@@ -214,12 +225,19 @@ function deriva(descrizione) {
 
         case 'meta':
         case 'final_meta': {
-            const mediaType = varia.type || 'movie';
-            defaultTtl = mediaType === 'movie'
-                ? 14 * 24 * 60 * 60 * 1000  // 14 giorni per i film
-                : 6 * 60 * 60 * 1000;       // 6 ore per le serie
-            const id = varia.id ?? varia.tmdbId ?? '';
-            chiave = `meta_${id}_${mediaType}`;
+            const { mediaType, defaultTtl: metaTtl, rawId } = metaDefaults(varia);
+            defaultTtl = metaTtl;
+            chiave = `meta_${rawId}_${mediaType}`;
+            break;
+        }
+
+        case 'meta_v2': {
+            // Chiave leggibile e istanza dedicata (evita il ramo default con hash md5).
+            const { mediaType, defaultTtl: metaTtl, rawId } = metaDefaults(varia);
+            defaultTtl = metaTtl;
+            // L'id normalizzato evita voci duplicate per lo stesso titolo (`46296` vs `tmdb:46296`).
+            const id = String(rawId).replace(/^tmdb:/i, '');
+            chiave = `meta_v2_${id}_${mediaType}`;
             break;
         }
 

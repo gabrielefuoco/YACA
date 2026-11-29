@@ -362,6 +362,12 @@ async function fetchTmdbEpisodes(client, tmdbId, totalSeasons, imdbId, originalL
     // fa esplodere ogni aritmetica con "Cannot convert a BigInt value to a number" e la
     // serie perderebbe tutti gli episodi. Meglio convertirli qui, una volta sola.
     if (typeof tmdbId === 'bigint') tmdbId = Number(tmdbId);
+    // L'id TMDB nella URL `/tv/{id}` deve essere numerico e senza prefisso `tmdb:`.
+    if (typeof tmdbId === 'string') tmdbId = tmdbId.replace(/^tmdb:/i, '').trim();
+    if (!/^\d+$/.test(String(tmdbId))) {
+        console.warn(`[TMDB] episodi non richiesti: id non numerico (${tmdbId})`);
+        return [];
+    }
     totalSeasons = Number(totalSeasons) || 0;
 
     const cacheKey = `eps:${tmdbId}`;

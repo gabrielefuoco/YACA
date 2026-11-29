@@ -120,7 +120,7 @@ const { getDuckDbMetaDetails } = require('../src/indice/duckDbProvider');
 const { animeMappingStore } = require('../src/anime');
 
 const CACHE_NS = 'final_meta_cache';
-const CACHE_KEY = 'meta_1668_series';
+const CACHE_KEY = 'meta_v2_1668_series';
 
 function schedaSerie({ anime = false, tmdbId = '1668', behaviorHints = { hasScheduledVideos: true } } = {}) {
     return {

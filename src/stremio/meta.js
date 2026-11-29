@@ -23,6 +23,8 @@ const { schedulePromotion } = require('../indice');
 const indice = require('../indice');
 const itaAnnotations = require('../catalog/itaAnnotations');
 
+/** TTL breve per schede serie senza episodi (evita di congelare guasti transitori per 6 h). */
+const TTL_SCHEDA_SENZA_EPISODI_MS = 60 * 1000;
 
 // --- Monitoraggio e Statistiche Kitsu Mapping (bounded in RAM) ---
 const MAX_TRACKED_KEYS = 200; // Tetto massimo chiavi in memoria per il container (1536MB)
@@ -337,8 +339,23 @@ async function findAiringDocByTmdbId(tmdbId) {
     }
 }
 
+/**
+ * Id TMDB nudo in stringa (`'46296'`) o `null`: le URL TMDB richiedono l'id numerico
+ * senza prefisso e `getTmdbMetaDetails` si aspetta una stringa.
+ */
+function normalizzaTmdbId(tmdbId) {
+    if (tmdbId === null || tmdbId === undefined) return null;
+    const nudo = String(tmdbId).trim().replace(/^tmdb:/i, '').trim();
+    return /^\d+$/.test(nudo) ? nudo : null;
+}
+
+/** Vero se la scheda porta una griglia episodi utilizzabile. */
+function haEpisodi(meta) {
+    return Boolean(meta) && Array.isArray(meta.videos) && meta.videos.length > 0;
+}
+
 async function resolveAnimeEpisodes(metaObj, tmdbId, tmdbApiKey) {
-    if (metaObj._numberOfSeasons) {
+    if (metaObj._numberOfSeasons && !haEpisodi(metaObj)) {
         const source = metaObj._isAnime ? 'Anime' : 'TMDB';
         console.log(`[${source}] Carico episodi TMDB per ${tmdbId}`);
         const tmdbClient = createTmdbClient(tmdbApiKey);
@@ -350,6 +367,41 @@ async function resolveAnimeEpisodes(metaObj, tmdbId, tmdbApiKey) {
             metaObj._originalLanguage || null
         );
     }
+}
+
+/**
+ * Popola gli episodi di una serie servita dall'indice locale.
+ *
+ * @returns {Promise<string|null>} `motivo` dichiarato se la scheda resta senza episodi, altrimenti `null`.
+ */
+async function arricchisciEpisodiSerie(meta, tmdbId, tmdbApiKey) {
+    let motivo = null;
+
+    if (!haEpisodi(meta)) {
+        try {
+            const daTmdb = await getTmdbMetaDetails(tmdbApiKey, tmdbId, 'series', {});
+            if (haEpisodi(daTmdb)) {
+                meta.videos = daTmdb.videos;
+            } else {
+                // Il client TMDB non scarica gli episodi degli anime (li mappa Kitsu) e degrada in silenzio su budget esaurito.
+                motivo = normalizeAnimeMarker(meta) ? 'anime_episodi_da_kitsu' : 'tmdb_senza_episodi';
+            }
+        } catch (err) {
+            motivo = `tmdb_errore: ${err.message}`;
+        }
+    }
+
+    if (!haEpisodi(meta)) {
+        // Senza _numberOfSeasons non c'e' niente da chiedere a TMDB.
+        if (!meta._numberOfSeasons) {
+            motivo = motivo || 'indice_senza_stagioni';
+        } else {
+            await resolveAnimeEpisodes(meta, tmdbId, tmdbApiKey);
+        }
+    }
+
+    if (haEpisodi(meta)) return null;
+    return motivo || (normalizeAnimeMarker(meta) ? 'anime_mappatura_kitsu_vuota' : 'episodi_non_recuperati');
 }
 
 /**
@@ -367,14 +419,16 @@ async function metaHandler(args, userConfig) {
         if (!tmdbApiKey) throw new Error("TMDB API key mancante");
         let meta = null;
         let tmdbId = null;
+        let motivoSchedaInCache = null;
 
         // Fetch metadata via TMDB
-        if (id.startsWith('tmdb:') || id.startsWith('tt') || id.startsWith('kitsu:')) {
+        if (typeof id === 'string' && (id.startsWith('tmdb:') || id.startsWith('tt') || id.startsWith('kitsu:'))) {
             if (id.startsWith('tmdb:')) {
                 const typedMatch = id.match(/^tmdb:(?:(movie|tv|series):)?(\d+)$/i);
                 if (typedMatch) {
                     const idMedium = typedMatch[1] ? typedMatch[1].toLowerCase() : null;
                     if (idMedium && ((type === 'movie' && idMedium !== 'movie') || (type === 'series' && idMedium === 'movie'))) {
+                        console.warn(`[Meta] motivo=tipo_id_incompatibile id=${originalId} type=${type}`);
                         return { meta: null };
                     }
                     tmdbId = typedMatch[2];
@@ -389,10 +443,12 @@ async function metaHandler(args, userConfig) {
                 tmdbId = animeMappingStore.resolveTmdbFromKitsu(kitsuId);
             }
 
+            // Da qui in poi l'id e' sempre nudo: chiave di cache, URL TMDB ed episodi.
+            tmdbId = normalizzaTmdbId(tmdbId);
+
             if (tmdbId) {
                 const metaDesc = {
-                    // Namespace nuovo: le voci vecchie (senza episodi, perche' l'indice locale non li ha)
-                    // non vanno riusate, o la scheda resta senza stagioni per tutto il TTL.
+                    // Namespace dedicato nella cache schede (non riusa le voci della generazione precedente).
                     nome: 'meta_v2',
                     dipendenze: {
                         varia: { id: tmdbId, type }
@@ -401,8 +457,17 @@ async function metaHandler(args, userConfig) {
                 };
 
                 const cached = await cache.leggi(metaDesc, null);
-                const cacheStatus = cached.status;
+                let cacheStatus = cached.status;
                 const cachedMeta = cached.value;
+
+                // Una scheda serie in cache senza episodi vale come miss (self-healing).
+                if (type === 'series' && cacheStatus === 'fresh' && !haEpisodi(cachedMeta)) {
+                    console.warn(
+                        `[Meta] scheda serie in cache senza episodi: la ricostruisco ` +
+                        `(id=${originalId} tmdb=${tmdbId}) motivo=cache_senza_episodi`
+                    );
+                    cacheStatus = 'miss';
+                }
 
                 if (cacheStatus === 'fresh') {
                     meta = cachedMeta;
@@ -421,29 +486,15 @@ async function metaHandler(args, userConfig) {
 
                     if (meta) {
                         if (type === 'series') {
-                            // Una serie servita dall'**indice locale** non ha episodi: il dump non li
-                            // contiene. Prima si passava da TMDB e la griglia c'era; oggi il meta
-                            // locale vince (giusto: e' piu' ricco e istantaneo) ma senza videos
-                            // Stremio mostra una scheda che sembra un film. Se mancano, si chiedono
-                            // a TMDB — solo gli episodi, il resto resta quello dell'indice.
-                            if (!Array.isArray(meta.videos) || meta.videos.length === 0) {
-                                try {
-                                    const daTmdb = await getTmdbMetaDetails(tmdbApiKey, tmdbId, 'series', {});
-                                    if (daTmdb && Array.isArray(daTmdb.videos) && daTmdb.videos.length > 0) {
-                                        meta.videos = daTmdb.videos;
-                                    }
-                                } catch (_e) { /* senza episodi la scheda resta monca, non si rompe */ }
-                            }
-                            await resolveAnimeEpisodes(meta, tmdbId, tmdbApiKey);
+                            motivoSchedaInCache = await arricchisciEpisodiSerie(meta, tmdbId, tmdbApiKey);
                         }
 
                         await applyKitsuMappingToMeta(meta, tmdbId);
 
-                        // Diagnostica: una serie senza episodi si legge come una pagina film.
-                        // Se succede, qui c'e' il perche' (id, chiave, quante stagioni dichiara).
-                        if (type === 'series' && (!Array.isArray(meta.videos) || meta.videos.length === 0)) {
+                        if (type === 'series' && !haEpisodi(meta)) {
                             console.warn(
                                 `[Meta] serie senza episodi: id=${originalId} tmdb=${tmdbId} ` +
+                                `motivo=${motivoSchedaInCache || 'non_dichiarato'} ` +
                                 `chiave=${tmdbApiKey ? 'si' : 'NO'} stagioni=${meta._numberOfSeasons ?? 'assenti'} ` +
                                 `anime=${normalizeAnimeMarker(meta) ? 'si' : 'no'}`
                             );
@@ -453,10 +504,17 @@ async function metaHandler(args, userConfig) {
                         delete meta._numberOfSeasons;
                         delete meta._originalLanguage;
 
-                        await cache.scrivi(metaDesc, meta);
+                        const senzaEpisodi = type === 'series' && !haEpisodi(meta);
+                        await cache.scrivi(metaDesc, meta, senzaEpisodi ? { ttl: TTL_SCHEDA_SENZA_EPISODI_MS } : {});
+                    } else {
+                        console.warn(`[Meta] motivo=meta_non_trovato id=${originalId} tmdb=${tmdbId} type=${type}`);
                     }
                 }
+            } else {
+                console.warn(`[Meta] motivo=tmdb_id_non_valido id=${originalId} type=${type}`);
             }
+        } else {
+            console.warn(`[Meta] motivo=prefisso_id_non_riconosciuto id=${originalId} type=${type}`);
         }
 
         if (meta) {

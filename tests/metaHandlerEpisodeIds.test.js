@@ -123,7 +123,7 @@ const { animeMappingStore } = require('../src/anime');
 const ID_IMDB = 'tt0108778';
 const ID_TMDB = 'tmdb:1668';
 const CACHE_NS = 'final_meta_cache';
-const CACHE_KEY = 'meta_1668_series';
+const CACHE_KEY = 'meta_v2_1668_series';
 
 /** Scheda serie in Tier 1 (DuckDB): l'id è quello nativo, senza id IMDb. */
 function schedaSerie({ anime = false, tmdbId = '1668' } = {}) {
