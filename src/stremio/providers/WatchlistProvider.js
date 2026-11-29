@@ -41,6 +41,83 @@ function positiveTmdbId(value) {
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+function extractTmdbNumericId(item) {
+    const fromField = positiveTmdbId(item?.tmdbId);
+    if (fromField) return fromField;
+    const rawId = String(item?.itemId || item?._id || '').trim();
+    const match = rawId.match(/^tmdb:(?:(?:movie|tv|series):)?(\d+)$/i) || rawId.match(/^(\d+)$/);
+    return match ? positiveTmdbId(match[1]) : null;
+}
+
+function typedWatchlistMetaId(item, stremioType) {
+    const rawId = String(item?.itemId || item?._id || '').trim();
+    if (!rawId) return rawId;
+    if (/^tmdb:(?:tv|movie|series):\d+$/i.test(rawId)) {
+        return rawId.replace(/^tmdb:series:/i, 'tmdb:tv:');
+    }
+    const bareTmdb = rawId.match(/^tmdb:(\d+)$/i) || rawId.match(/^(\d+)$/);
+    if (!bareTmdb) return rawId;
+    if (stremioType === 'series') return `tmdb:tv:${bareTmdb[1]}`;
+    if (stremioType === 'movie' && item?.type === 'anime') return `tmdb:movie:${bareTmdb[1]}`;
+    return rawId;
+}
+
+function lookupAnimeMappingType(tmdbId) {
+    if (!tmdbId) return null;
+    try {
+        const store = require('../../anime/mapping');
+        const serie = store.statoAnime(tmdbId, 'tv') === 'si';
+        const film = store.statoAnime(tmdbId, 'movie') === 'si';
+        if (serie && !film) return 'series';
+        if (film && !serie) return 'movie';
+    } catch (_e) { /* mappatura assente */ }
+    return null;
+}
+
+function resolveByTitleOrTable(item, inFilm, inSerie) {
+    const nome = String(item?.name || '').trim().toLowerCase();
+    const combacia = (m) => Boolean(m && nome && String(m.name || m.title || '').trim().toLowerCase() === nome);
+    if (inSerie && inFilm) return combacia(inFilm) && !combacia(inSerie) ? 'movie' : 'series';
+    if (inFilm && !inSerie) return 'movie';
+    if (inSerie && !inFilm) return 'series';
+    return null;
+}
+
+async function resolveAnimeItemsFromDump(items) {
+    const unresolvedIds = new Set();
+    for (const item of items) {
+        if (!item || item.type !== 'anime') continue;
+        const rawId = String(item.itemId || item._id || '').trim();
+        if (rawId.startsWith('tmdb:tv:') || rawId.startsWith('tmdb:movie:')) continue;
+        const tmdbId = extractTmdbNumericId(item);
+        if (tmdbId && !lookupAnimeMappingType(tmdbId)) unresolvedIds.add(tmdbId);
+    }
+    if (unresolvedIds.size === 0) return items;
+
+    const idList = Array.from(unresolvedIds).join(',');
+    let movieRows = [];
+    let tvRows = [];
+    try {
+        [movieRows, tvRows] = await Promise.all([
+            queryRaw(`SELECT id, title AS name FROM movies WHERE id IN (${idList})`),
+            queryRaw(`SELECT id, name FROM tv WHERE id IN (${idList})`)
+        ]);
+    } catch (_err) {
+        return items;
+    }
+
+    const movieById = new Map((movieRows || []).map(r => [positiveTmdbId(r.id), r]).filter(([id]) => id));
+    const tvById = new Map((tvRows || []).map(r => [positiveTmdbId(r.id), r]).filter(([id]) => id));
+
+    return items.map(item => {
+        if (!item || item.type !== 'anime') return item;
+        const tmdbId = extractTmdbNumericId(item);
+        if (!tmdbId) return item;
+        const dumpType = resolveByTitleOrTable(item, movieById.get(tmdbId), tvById.get(tmdbId));
+        return dumpType ? { ...item, _resolvedDumpType: dumpType } : item;
+    });
+}
+
 /**
  * Adds the genre/keyword safety metadata kept in the local TMDB dump.
  * The library document only stores the TMDB id, so kidsMode cannot make a safe
@@ -52,7 +129,7 @@ async function enrichWatchlistItemsWithTmdbMetadata(items) {
     const tvIds = new Set();
 
     for (const item of items) {
-        const tmdbId = positiveTmdbId(item.tmdbId);
+        const tmdbId = extractTmdbNumericId(item);
         if (!tmdbId) continue;
         if (item.type === 'movie') movieIds.add(tmdbId);
         else if (item.type === 'series') tvIds.add(tmdbId);
@@ -96,7 +173,7 @@ async function enrichWatchlistItemsWithTmdbMetadata(items) {
     metadataByTable.set('tv', indexRows(tvRows, 'tv'));
 
     return items.map(item => {
-        const tmdbId = positiveTmdbId(item.tmdbId);
+        const tmdbId = extractTmdbNumericId(item);
         if (!tmdbId) return item;
 
         const inFilm = metadataByTable.get('movies').get(tmdbId);
@@ -113,17 +190,16 @@ async function enrichWatchlistItemsWithTmdbMetadata(items) {
         } else if (item.type === 'series') {
             metadata = inSerie;
         } else {
-            const nome = String(item.name || '').trim().toLowerCase();
-            const combacia = (m) => Boolean(m && nome && String(m.name || '').trim().toLowerCase() === nome);
-            if (inSerie && inFilm) metadata = combacia(inFilm) && !combacia(inSerie) ? inFilm : inSerie;
-            else metadata = inSerie || inFilm;
-            tipo = metadata === inFilm && !inSerie ? 'movie' : 'series';
+            tipo = lookupAnimeMappingType(tmdbId) || resolveByTitleOrTable(item, inFilm, inSerie) || 'series';
+            metadata = tipo === 'movie' ? inFilm : inSerie;
         }
         if (tipo !== 'movie' && tipo !== 'series') tipo = 'series';
-        if (!metadata) return { ...item, type: tipo };
+        const typedId = typedWatchlistMetaId(item, tipo);
+        if (!metadata) return { ...item, id: typedId, type: tipo };
 
         return {
             ...item,
+            id: typedId,
             type: tipo,
             genres: metadata.genres,
             genre_ids: metadata.genre_ids,
@@ -142,22 +218,23 @@ async function enrichWatchlistItemsWithTmdbMetadata(items) {
  */
 function tipoStremioDi(item) {
     if (!item || item.type !== 'anime') return item?.type;
-    try {
-        const store = require('../../anime/mapping');
-        const serie = store.statoAnime(item.tmdbId, 'tv') === 'si';
-        const film = store.statoAnime(item.tmdbId, 'movie') === 'si';
-        if (serie && !film) return 'series';
-        if (film && !serie) return 'movie';
-        if (serie) return 'series';
-    } catch (_e) { /* mappatura assente: si ricade sulla scelta prudente */ }
+    const rawId = String(item.itemId || item._id || '').trim();
+    if (rawId.startsWith('tmdb:tv:')) return 'series';
+    if (rawId.startsWith('tmdb:movie:')) return 'movie';
+    const tmdbId = extractTmdbNumericId(item);
+    const mappedType = lookupAnimeMappingType(tmdbId);
+    if (mappedType) return mappedType;
+    if (item._resolvedDumpType === 'movie' || item._resolvedDumpType === 'series') {
+        return item._resolvedDumpType;
+    }
     return 'series';   // un anime senza informazione: la grande maggioranza sono serie
 }
 
 function transformWatchlistItemToMeta(item) {
-    const effectiveId = item.itemId || item._id;
+    const resolvedType = tipoStremioDi(item);
     return {
-        id: effectiveId,
-        type: tipoStremioDi(item),
+        id: item.id || typedWatchlistMetaId(item, resolvedType),
+        type: resolvedType,
         name: item.name || 'Unknown',
         poster: normalizeLegacyPosterHost(item.poster, process.env.HOST_URL),
         posterShape: item.posterShape || 'poster',
@@ -191,7 +268,8 @@ async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSett
             return [];
         }
 
-        return items.map(transformWatchlistItemToMeta);
+        const resolvedItems = await resolveAnimeItemsFromDump(items);
+        return resolvedItems.map(transformWatchlistItemToMeta);
     }
 
     // Modalità Bambini: i filtri agiscono PRIMA del taglio.

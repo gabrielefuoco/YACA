@@ -371,7 +371,16 @@ async function metaHandler(args, userConfig) {
         // Fetch metadata via TMDB
         if (id.startsWith('tmdb:') || id.startsWith('tt') || id.startsWith('kitsu:')) {
             if (id.startsWith('tmdb:')) {
-                tmdbId = id.replace('tmdb:', '');
+                const typedMatch = id.match(/^tmdb:(?:(movie|tv|series):)?(\d+)$/i);
+                if (typedMatch) {
+                    const idMedium = typedMatch[1] ? typedMatch[1].toLowerCase() : null;
+                    if (idMedium && ((type === 'movie' && idMedium !== 'movie') || (type === 'series' && idMedium === 'movie'))) {
+                        return { meta: null };
+                    }
+                    tmdbId = typedMatch[2];
+                } else {
+                    tmdbId = id.replace('tmdb:', '');
+                }
             } else if (id.startsWith('tt')) {
                 const tmdbIdResult = await translateImdbToTmdb(id, tmdbApiKey);
                 tmdbId = tmdbIdResult?.id;
