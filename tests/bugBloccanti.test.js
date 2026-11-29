@@ -31,3 +31,18 @@ describe('i TTL dei dettagli arrivano da chi li dichiara', () => {
         expect(ttl.SERIES_ONGOING_TTL_MS).toBeGreaterThan(0);
     });
 });
+
+describe('la rotta catch-all ha il suo percorso', () => {
+    it('index.js dichiara frontendIndexPath prima di usarlo', () => {
+        // Successo davvero in produzione: togliendo /api/clear-cache era sparita anche la
+        // dichiarazione, e ogni percorso senza estensione rispondeva 500
+        // («frontendIndexPath is not defined»).
+        const fs = require('fs');
+        const path = require('path');
+        const sorgente = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+        const dichiarazione = sorgente.indexOf("const frontendIndexPath");
+        const primoUso = sorgente.indexOf('fs.existsSync(frontendIndexPath)');
+        expect(dichiarazione).toBeGreaterThan(0);
+        expect(dichiarazione).toBeLessThan(primoUso);
+    });
+});

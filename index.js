@@ -195,6 +195,10 @@ app.get('/api/presets', (req, res) => {
         heroCatalogs: getHeroUiGroups()
     });
 });
+// Catch-all per il routing lato client di Next.js. Il percorso dell'export si risolve qui:
+// era dichiarato accanto a una rotta rimossa (clear-cache) e togliendo quella era sparito anche
+// lui, con l'effetto di un 500 su ogni percorso che non finisce per estensione.
+const frontendIndexPath = path.join(__dirname, 'frontend', 'out', 'index.html');
 app.get(/^(?!\/api|\/manifest\.json|.*\.(png|jpg|jpeg|gif|svg|ico|js|css|json|mp4|webm)).*$/, (req, res) => {
     if (fs.existsSync(frontendIndexPath)) {
         return res.sendFile(frontendIndexPath, (err) => {
