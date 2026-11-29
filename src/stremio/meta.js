@@ -391,7 +391,9 @@ async function metaHandler(args, userConfig) {
 
             if (tmdbId) {
                 const metaDesc = {
-                    nome: 'meta',
+                    // Namespace nuovo: le voci vecchie (senza episodi, perche' l'indice locale non li ha)
+                    // non vanno riusate, o la scheda resta senza stagioni per tutto il TTL.
+                    nome: 'meta_v2',
                     dipendenze: {
                         varia: { id: tmdbId, type }
                     },
