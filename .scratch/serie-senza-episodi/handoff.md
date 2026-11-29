@@ -1,5 +1,7 @@
 # Handoff — «le serie della watchlist si aprono come film»
 
+> **Risolto in `c1f7d26a`** (29/11/2026, deployato e verificato: `tt1442449` 0 → 39 episodi, `tt3581920` 0 → 16, `tt0251439` 0 → 26 con id `kitsu:`). Causa e prove in `diagnosi.md`, `## Review` per i rilievi delle due review.
+
 **Solo questo problema.** Scritto il 29/11/2026 da una sessione esaurita: contiene i fatti raccolti e le domande aperte, **non** le soluzioni (quelle tentate sono elencate per non ripeterle a vuoto).
 
 Stato del repo: `c052708d`, deployato su `matebook` (`yaca-app` healthy, `restarts=0`).
