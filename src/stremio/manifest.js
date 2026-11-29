@@ -23,7 +23,7 @@ const searchExtra = [{ name: 'search', isRequired: true }, { name: 'skip' }];
  * manifest vecchio e non ha mai chiesto la seconda pagina di una ricerca — mentre i cataloghi,
  * che avevano già `skip`, paginavano benissimo.
  */
-const VERSIONE_MANIFEST = '1.1.0';
+const VERSIONE_MANIFEST = '1.2.0';
 
 /**
  * Le tre righe della libreria personale. Estratte qui perché sono una sola verità
