@@ -27,9 +27,12 @@ describe('normalizeContentId', () => {
         expect(normalizeContentId(null)).toBe('');
     });
 
-    it('getBaseId: la base e un id, non un tipo', () => {
-        expect(getBaseId('tmdb:123')).toBe('tmdb:123');
-        expect(getBaseId('tmdb:movie:123')).toBe('tmdb:123');
+    it('getBaseId: la base tiene il tipo (film e serie con lo stesso numero non collidono)', () => {
+        // Il difetto introdotto ieri sera:  diventava , cioe' la chiave
+        // di un FILM, e il merger dei consensi poteva fondere la serie col film omonimo.
+        expect(getBaseId('tmdb:1396')).toBe('tmdb:1396');
+        expect(getBaseId('tmdb:tv:1396')).toBe('tmdb:tv:1396');
+        expect(getBaseId('tmdb:movie:1396')).toBe('tmdb:movie:1396');
         expect(getBaseId('tmdb:123:1:5')).toBe('tmdb:123');
     });
 });
