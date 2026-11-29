@@ -167,8 +167,6 @@ app.delete('/api/auth/trakt', cookieParser(), richiedeSessione, traktDisconnectH
 app.get('/api/auth/trakt', cookieParser(), richiedeSessione, traktHealthHandler);
 app.post('/api/auth/trakt/code', cookieParser(), richiedeSessione, traktCodeHandler);
 app.post('/api/auth/trakt/token', cookieParser(), richiedeSessione, traktTokenHandler);
-// Retrocompatibilità: rotta vecchia senza prefisso auth
-app.get('/api/trakt/health', cookieParser(), traktHealthHandler);
 
 // --- ROTTE DI DOMINIO (Ticket 10: Superficie di dominio) ---
 const domainLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
@@ -233,6 +231,11 @@ app.use(errorMiddleware);
 // Avvia il server
 let server;
 if (require.main === module) {
+    // L'elenco dei poster composti in RAM si riempie al boot: senza questa riga `esiste` ricade
+    // sulla `statSync` per ogni item (venti a pagina) e l'indice non serve a niente. Fire and forget:
+    // la readdir di 110k file non deve ritardare il primo ascolto.
+    require('./src/posters/posterIndex').caricaSeNecessario().catch(() => {});
+
     server = app.listen(PORT, () => {
         console.log(`🚀 YACA Server in esecuzione su http://localhost:${PORT}`);
         if (!process.env.HOST_URL) {

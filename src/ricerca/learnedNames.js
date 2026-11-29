@@ -155,7 +155,17 @@ class LearnedNamesStore {
      * viene nemmeno segnalato: e' la stessa condizione in cui non c'e' l'indice del Tier 2).
      */
     canWrite() {
-        return !this.disabled && fs.existsSync(path.dirname(this.dbPath));
+        // La cartella del file non cambia a runtime: la `existsSync` era una syscall per scrittura,
+        // fino a venti per pagina di ricerca (una per titolo arricchito). Si guarda una volta.
+        if (this.disabled) return false;
+        if (this._cartellaScrivibile === undefined) {
+            try {
+                this._cartellaScrivibile = fs.existsSync(path.dirname(this.dbPath));
+            } catch (_e) {
+                this._cartellaScrivibile = false;
+            }
+        }
+        return this._cartellaScrivibile;
     }
 
     /**

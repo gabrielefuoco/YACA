@@ -217,3 +217,9 @@ services/graph_dense/data/
 
 # I PDF dei paper (riferimenti, non codice): restano fuori dal repo
 .scratch/distillazione-grafo/papers/
+
+# Le sonde non committano i loro artefatti: dump, database di prova, cache
+.scratch/**/*.duckdb
+.scratch/**/*.db
+.scratch/**/*.db-shm
+.scratch/**/*.db-wal

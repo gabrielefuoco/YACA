@@ -68,3 +68,12 @@ describe('posterIndex', () => {
         expect(altro.esiste('qualsiasi.jpg')).toBe(false);
     });
 });
+
+describe('il boot carica l\'indice (senza, il fix non esiste)', () => {
+    it('index.js chiama caricaSeNecessario all\'avvio', () => {
+        // Il difetto trovato dall'audit: l'indice c'era ma nessuno lo caricava, quindi `esiste`
+        // ricadeva sulla statSync per ogni item e il guadagno era zero.
+        const sorgente = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+        expect(sorgente).toMatch(/posterIndex'\)\.caricaSeNecessario\(\)/);
+    });
+});

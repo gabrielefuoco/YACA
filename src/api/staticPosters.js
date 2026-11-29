@@ -69,6 +69,12 @@ const TIMEOUT_ERDB_MS = 5000;
 /** Il file c'è davvero ed è un file? Una cartella che non esiste non è un errore, è un no. */
 const filePresente = (filePath) => {
     try {
+        // Se l'indice dei poster è carico, la risposta sta in RAM: era una `statSync` per richiesta
+        // (venti o più per una pagina di Stremio, perché ogni poster passa di qui).
+        const posterIndex = require('../posters/posterIndex');
+        if (posterIndex.caricato() && path.dirname(filePath) === getCacheDir()) {
+            return posterIndex.esiste(path.basename(filePath));
+        }
         return fs.statSync(filePath).isFile();
     } catch {
         return false;

@@ -239,7 +239,6 @@ describe('Superficie di dominio: autenticazione e forma errore unica', () => {
         ['GET', '/api/ricerca?tipo=titolo&q=matrix'],
         ['GET', '/api/auth/trakt'],
         ['DELETE', '/api/auth/trakt'],
-        ['GET', '/sync-status/utente-test-123']
     ];
 
     test.each(rotteProtette)('%s %s senza cookie risponde 401 con error.code non_autenticato', async (method, path) => {
@@ -251,26 +250,8 @@ describe('Superficie di dominio: autenticazione e forma errore unica', () => {
     });
 });
 
-describe('GET /sync-status/:userId: chiusura IDOR e session check', () => {
-    test('con sessione per utente-test-123 ignora :userId diverso e risponde per l utente in sessione', async () => {
-        UserAccount.findOne.mockReturnValue({
-            lean: jest.fn().mockResolvedValue({ userId: 'utente-test-123', addonUuid: 'uuid-123' })
-        });
-        AddonConfig.findOne.mockReturnValue({
-            lean: jest.fn().mockResolvedValue({
-                uuid: 'uuid-123',
-                syncStatus: { isSyncing: false, total: 5, current: 5, lastSync: '2026-10-17' }
-            })
-        });
-
-        // Chiede sync-status di "vittima-idor" passando il cookie di "utente-test-123"
-        const res = await request('GET', '/sync-status/vittima-idor');
-        expect(res.status).toBe(200);
-        expect(res.body.total).toBe(5);
-        // Verifica che la query sia stata fatta con utente-test-123 (nessun IDOR!)
-        expect(UserAccount.findOne).toHaveBeenCalledWith({ userId: 'utente-test-123' });
-    });
-});
+// `/sync-status/:userId` e' stata rimossa il 28/11/2026: nessun chiamante (il test
+// `clientDomainGuard` dimostra che il client non la usa). La chiusura dell'IDOR resta nella storia.
 
 describe('Rotte /api/profilo/*', () => {
     test('GET /api/profilo restituisce il profilo e omette syncStatus/libreria pesante', async () => {
