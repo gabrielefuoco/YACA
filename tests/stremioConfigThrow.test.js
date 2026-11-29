@@ -34,7 +34,9 @@ describe('configurazione non risolvibile: 200 col vuoto, non 500', () => {
         app.use(stremioRouter);
         server = app.listen(0, '127.0.0.1', done);
     });
-    afterAll((done) => server.close(done));
+    // `server.close(done)` passava a `done` anche un eventuale errore: la suite risultava
+    // fallita pur con i due test verdi. La chiusura si aspetta, senza propagare errori.
+    afterAll(() => new Promise((resolve) => server.close(() => resolve())));
 
     it('catalogo: 200 con metas vuote', async () => {
         mockResolve.mockRejectedValueOnce(new Error('Mongo down'));
