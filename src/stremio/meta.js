@@ -419,6 +419,19 @@ async function metaHandler(args, userConfig) {
 
                     if (meta) {
                         if (type === 'series') {
+                            // Una serie servita dall'**indice locale** non ha episodi: il dump non li
+                            // contiene. Prima si passava da TMDB e la griglia c'era; oggi il meta
+                            // locale vince (giusto: e' piu' ricco e istantaneo) ma senza videos
+                            // Stremio mostra una scheda che sembra un film. Se mancano, si chiedono
+                            // a TMDB — solo gli episodi, il resto resta quello dell'indice.
+                            if (!Array.isArray(meta.videos) || meta.videos.length === 0) {
+                                try {
+                                    const daTmdb = await getTmdbMetaDetails(tmdbApiKey, tmdbId, 'series', {});
+                                    if (daTmdb && Array.isArray(daTmdb.videos) && daTmdb.videos.length > 0) {
+                                        meta.videos = daTmdb.videos;
+                                    }
+                                } catch (_e) { /* senza episodi la scheda resta monca, non si rompe */ }
+                            }
                             await resolveAnimeEpisodes(meta, tmdbId, tmdbApiKey);
                         }
 
