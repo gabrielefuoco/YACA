@@ -465,3 +465,22 @@ describe('esclusioni e comparatori: i casi che il revisore ha trovato', () => {
         expect(motivi).toContain('genere_degradato_a_tema: horror');
     });
 });
+
+describe('`senza` concorda con `tema` (il genere prima del tema)', () => {
+    it('`senza horror` esclude il genere, non la keyword', () => {
+        // Il difetto: `tema horror` risolve il genere 27 (il lato inclusione prova il genere per
+        // primo), `senza horror` cadeva su «tema» e escludeva la keyword. Risultato:
+        // `genere horror senza horror` restituiva venti film horror.
+        expect(analizza('senza horror').grezzo.senza).toEqual([{ tipo: 'genere', nome: 'horror' }]);
+        expect(analizza('genere horror senza horror').grezzo.senza).toEqual([{ tipo: 'genere', nome: 'horror' }]);
+    });
+
+    it('una parola che non è un genere resta un tema', () => {
+        expect(analizza('senza splatter').grezzo.senza).toEqual([{ tipo: 'tema', nome: 'splatter' }]);
+        expect(analizza('senza tema splatter').grezzo.senza).toEqual([{ tipo: 'tema', nome: 'splatter' }]);
+    });
+
+    it('le forme esplicite continuano a comandare', () => {
+        expect(analizza('senza genere horror').grezzo.senza).toEqual([{ tipo: 'genere', nome: 'horror' }]);
+    });
+});

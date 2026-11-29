@@ -284,7 +284,14 @@ function interpretaSenza(valori) {
             parole.shift();
         }
         const nome = parole.join(' ').trim();
-        if (nome) esclusi.push({ tipo: tipoCorrente, nome });
+        if (!nome) continue;
+        // `senza horror` e `tema horror` devono voler dire la stessa cosa. Il lato inclusione
+        // prova il genere per primo (`tema` → genere TMDB se la parola e' un genere), mentre qui
+        // tutto cadeva su «tema»: cosi' `genere horror senza horror` restituiva venti film horror,
+        // perche' escludeva la *keyword* horror e non il genere 27. Se la parola e' un genere,
+        // l'esclusione e' di quel genere.
+        const tipo = tipoCorrente === 'tema' && genereDaNome(nome) !== null ? 'genere' : tipoCorrente;
+        esclusi.push({ tipo, nome });
     }
     return esclusi;
 }
