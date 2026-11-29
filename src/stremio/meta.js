@@ -439,6 +439,16 @@ async function metaHandler(args, userConfig) {
 
                         await applyKitsuMappingToMeta(meta, tmdbId);
 
+                        // Diagnostica: una serie senza episodi si legge come una pagina film.
+                        // Se succede, qui c'e' il perche' (id, chiave, quante stagioni dichiara).
+                        if (type === 'series' && (!Array.isArray(meta.videos) || meta.videos.length === 0)) {
+                            console.warn(
+                                `[Meta] serie senza episodi: id=${originalId} tmdb=${tmdbId} ` +
+                                `chiave=${tmdbApiKey ? 'si' : 'NO'} stagioni=${meta._numberOfSeasons ?? 'assenti'} ` +
+                                `anime=${normalizeAnimeMarker(meta) ? 'si' : 'no'}`
+                            );
+                        }
+
                         delete meta._keywordNames;
                         delete meta._numberOfSeasons;
                         delete meta._originalLanguage;
