@@ -194,7 +194,13 @@ async function contestoEsplora(userConfig, modoRichiesto = null) {
     // Stesso resolver del manifest: nessuna seconda logica sugli scaffali. Per una
     // modalità non attiva si sposta solo la lente del resolver, non lo stato dell'account.
     const configPerModo = modo === modoAttivo ? userConfig : { ...userConfig, activeModo: modo };
-    const shelves = await resolveProfileShelves({ userConfig: configPerModo });
+    // Tetto di un secondo: se il grafo non risponde in tempo la lista si apre senza scaffali
+    // dinamici (e senza dire «zero cataloghi»: i preset ci sono comunque). Il calcolo continua
+    // dietro e popola la cache per l'apertura successiva.
+    const shelves = await Promise.race([
+        resolveProfileShelves({ userConfig: configPerModo }).catch(() => []),
+        new Promise((resolve) => setTimeout(() => resolve([]), 1000))
+    ]);
     const definizioniGrafo = catalogDefinitionsFromShelves(shelves);
     const presetMap = mappaPreset();
     const attive = new Map(cataloghiDelModo(userConfig, modo).map(v => [v.id, v.ordine]));

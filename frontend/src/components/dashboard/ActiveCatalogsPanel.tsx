@@ -8,6 +8,12 @@ import { Button } from '@/components/ui/button';
 
 interface ActiveCatalogsPanelProps {
   catalogs: CatalogoEsploraVoce[];
+  /**
+   * Vero finche' la lista non e' arrivata. Senza, il pannello mostrava «Nessun catalogo attivo»
+   * durante il caricamento: l'utente apriva un profilo e vedeva zero cataloghi per un secondo o
+   * due, poi comparivano. «Non ancora» non e' «nessuno».
+   */
+  loading?: boolean;
   /** Modalità di questo elenco: le anteprime vanno chieste con le sue leve. */
   modo?: string;
   onReorder?: (ids: string[]) => void;
@@ -18,6 +24,7 @@ interface ActiveCatalogsPanelProps {
 export function ActiveCatalogsPanel({
   modo,
   catalogs,
+  loading = false,
   onReorder,
   onEditCatalog,
   onGoToExplore,
@@ -77,7 +84,13 @@ export function ActiveCatalogsPanel({
         )}
       </div>
 
-      {catalogs.length === 0 ? (
+      {loading ? (
+        <div className="flex flex-col gap-3 sm:gap-4 w-full">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-16 rounded-2xl border border-marrow-light/10 bg-white/40 animate-pulse" />
+          ))}
+        </div>
+      ) : catalogs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-marrow-light/20 p-8 sm:p-12 text-center bg-white/30">
           <div className="size-16 bg-primary/5 rounded-full flex items-center justify-center mx-auto mb-4">
             <Layers className="h-8 w-8 text-primary/40" />

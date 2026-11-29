@@ -45,18 +45,31 @@ router.get('/', async (req, res) => {
         };
 
         const { getCachedProfileShelves } = require('../pool');
+        const { chiaveCacheScaffali } = require('../cache/shelfKey');
         const { resolveProfileShelves } = require('../stremio');
         const activeProfId = (req.query.profileId && String(req.query.profileId).trim())
             || user.activeProfileId
             || 'global';
         const profileObj = (user.profiles || []).find(p => p.id === activeProfId);
+        // La cache si legge con la STESSA chiave con cui si scrive (`chiaveCacheScaffali`), che
+        // porta l'utente e la modalita'. Prima si leggeva con l'id nudo del profilo (`global`):
+        // miss a ogni apertura, quindi si aspettava il grafo (~1,5-4 s x 2 medium) per un campo
+        // — `heroCatalogs` — che la dashboard non usa per i cataloghi.
+        const chiaveProfilo = chiaveCacheScaffali(activeProfId, user);
         let profileShelves = profileObj?.shelves
             || profileObj?.scaffali
+            || getCachedProfileShelves(chiaveProfilo)
             || getCachedProfileShelves(activeProfId)
             || getCachedProfileShelves(user.userId);
 
         if (!profileShelves || profileShelves.length === 0) {
-            profileShelves = await resolveProfileShelves({ userConfig: user, profileId: activeProfId });
+            // Niente attesa: la pagina si apre con quello che c'e', e il calcolo continua dietro.
+            // Al primo aggiornamento gli scaffali sono in cache. Aspettare qui voleva dire tenere
+            // fermo lo scheletro della dashboard per secondi, e restituire vuoto se il grafo era lento.
+            profileShelves = [];
+            Promise.resolve()
+                .then(() => resolveProfileShelves({ userConfig: user, profileId: activeProfId }))
+                .catch((err) => console.warn('[ProfiloAPI] scaffali in background falliti:', err.message));
         }
 
         return res.json({
