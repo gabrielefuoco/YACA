@@ -137,6 +137,14 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
         return [];
     }
 
+    // Oltre la fine della lista si risponde vuoto. Senza questo, `skip` grande dava una pagina
+    // corta che il ripiego riempiva con titoli popolari: il client riceveva sempre venti voci
+    // nuove e continuava a chiedere — una paginazione che non finisce mai, con la coda popolare
+    // appiccicata alla lista dell'utente.
+    if (skip >= recommendationIds.length) {
+        return [];
+    }
+
     let pageResults = await idrataEImpaginaCandidati({
         recommendationIds,
         skip,

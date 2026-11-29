@@ -281,7 +281,11 @@ async function eseguiPiano(piano, {
         const riparato = await risolviSemeDettagliato(piano.filtri.text_search, { type });
         if (!riparato) return { items: [], motivi: [] };
 
-        const ripescati = await cercaLocale({ ids: [riparato.id] }, type, 0, cap, contesto) || [];
+        // Gli ALTRI filtri restano: `titolo spiderman anno 1990` riparava il testo e poi cercava
+        // per solo id, restituendo Spider-Man (2002) — l'anno sparito. Si toglie solo la condizione
+        // di testo, che il seme ha appena sostituito.
+        const { text_search: _testoRiparato, ...altriFiltri } = piano.filtri;
+        const ripescati = await cercaLocale({ ...altriFiltri, ids: [riparato.id] }, type, 0, cap, contesto) || [];
         if (ripescati.length === 0) return { items: [], motivi: [] };
 
         return {

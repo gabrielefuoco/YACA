@@ -64,12 +64,15 @@ function buildPresetFromFilters(q, type = 'movie', options = {}) {
     } else if (q['vote_count.gte']) {
         where.push(F.minVotes(q['vote_count.gte']));
     }
+    // `!== undefined`: con il controllo truthy, uno `0` spariva e il filtro cadeva nel vuoto.
+    // `voto 0-0` e `durata 0-0` diventavano `where: []`, cioe' «tutto il catalogo».
+    const c0 = (v) => v !== undefined && v !== null && v !== '';
     if (q['vote_count.lte']) where.push(F.maxVotes(q['vote_count.lte']));
-    if (q['vote_average.gte']) where.push(F.minScore(q['vote_average.gte']));
-    if (q['vote_average.lte']) where.push(F.maxScore(q['vote_average.lte']));
+    if (c0(q['vote_average.gte'])) where.push(F.minScore(q['vote_average.gte']));
+    if (c0(q['vote_average.lte'])) where.push(F.maxScore(q['vote_average.lte']));
     if (q['popularity.lte']) where.push(F.maxPopularity(q['popularity.lte']));
-    if (q['with_runtime.gte']) where.push(F.minRuntime(q['with_runtime.gte']));
-    if (q['with_runtime.lte']) where.push(F.maxRuntime(q['with_runtime.lte']));
+    if (c0(q['with_runtime.gte'])) where.push(F.minRuntime(q['with_runtime.gte']));
+    if (c0(q['with_runtime.lte'])) where.push(F.maxRuntime(q['with_runtime.lte']));
     if (q.with_status) where.push(F.status(q.with_status));
     if (q['number_of_seasons.lte'] !== undefined) where.push(F.maxSeasons(q['number_of_seasons.lte']));
     if (q['number_of_episodes.lte'] !== undefined) where.push(F.maxEpisodes(q['number_of_episodes.lte']));

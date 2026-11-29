@@ -369,6 +369,11 @@ class TmdbBudgetTracker {
 const tmdbBudget = new TmdbBudgetTracker();
 
 module.exports = {
+    // I TTL dei dettagli li dichiara questo modulo: chi li importa da `config` ottiene
+    // `undefined` (e una cache che scade col default). Export esplicito, un posto solo.
+    MOVIE_DETAILS_TTL_MS,
+    SERIES_ONGOING_TTL_MS,
+    SERIES_FINISHED_TTL_MS,
     TMDB_CATEGORIES,
     DECLARED_TTLS,
     TmdbBudgetTracker,

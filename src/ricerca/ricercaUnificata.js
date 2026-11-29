@@ -53,8 +53,12 @@ async function candidatiLocali({
             contesto
         ).catch(() => []);
 
-        const tier2Items = searchTier2(q, { type, limit });
-        const learnedItems = await searchLearnedTitles(q, { type, limit: limiteImparati }).catch(() => []);
+        // Tier 2 e nomi appresi non hanno uno `skip`: serviti a ogni pagina tornavano identici a
+        // ogni richiesta, quindi con `skip` grande il client riceveva la stessa pagina per sempre
+        // invece di una lista vuota. Si servono solo in testa; dalla seconda pagina in poi la
+        // paginazione e' quella di DuckDB.
+        const tier2Items = skip > 0 ? [] : searchTier2(q, { type, limit });
+        const learnedItems = skip > 0 ? [] : await searchLearnedTitles(q, { type, limit: limiteImparati }).catch(() => []);
 
         const fusi = mergeLocalWithTier2(mergeLocalWithTier2(localItems, tier2Items), learnedItems);
         if (fusi.length > 0 || skip > 0) return fusi;

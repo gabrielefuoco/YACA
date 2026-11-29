@@ -195,25 +195,6 @@ app.get('/api/presets', (req, res) => {
         heroCatalogs: getHeroUiGroups()
     });
 });
-// Retrocompatibilità: vecchia rotta clear-cache
-app.post('/api/clear-cache', cookieParser(), async (req, res) => {
-    try {
-        const { hybridRecommendationsCache } = require('./src/cache/cacheInstances');
-        await hybridRecommendationsCache.clear();
-        return res.json({ success: true, message: 'Cache svuotata con successo.' });
-    } catch (err) {
-        return res.status(500).json({ error: 'Errore durante lo svuotamento della cache.' });
-    }
-});
-
-
-
-
-
-
-// Catch-all route per gestire il routing lato client di Next.js (Solo per richieste che sembrano pagine).
-// Se il volume frontend/out è vuoto o assente (ticket 56), l'addon non deve cadere né sollevare eccezioni:
-const frontendIndexPath = path.join(__dirname, 'frontend', 'out', 'index.html');
 app.get(/^(?!\/api|\/manifest\.json|.*\.(png|jpg|jpeg|gif|svg|ico|js|css|json|mp4|webm)).*$/, (req, res) => {
     if (fs.existsSync(frontendIndexPath)) {
         return res.sendFile(frontendIndexPath, (err) => {

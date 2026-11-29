@@ -6,14 +6,11 @@ const {
     PAGES_PER_REQUEST,
     ITEMS_PER_PAGE,
     SERIES_META_CACHE_TTL_MS,
-    SERIES_META_SWR_MS,
-    MOVIE_DETAILS_TTL_MS,
-    SERIES_FINISHED_TTL_MS,
-    SERIES_ONGOING_TTL_MS
+    SERIES_META_SWR_MS
 } = require('../config');
 const { rateLimitedMap } = require('../infra/rateLimiter');
 const { logError } = require('../infra/logger');
-const { tmdbBudget, TMDB_CATEGORIES } = require('./tmdbBudget');
+const { tmdbBudget, TMDB_CATEGORIES, MOVIE_DETAILS_TTL_MS, SERIES_FINISHED_TTL_MS, SERIES_ONGOING_TTL_MS } = require('./tmdbBudget');
 
 
 const CacheManager = require('../cache/CacheManager');

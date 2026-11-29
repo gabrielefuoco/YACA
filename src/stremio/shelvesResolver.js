@@ -241,12 +241,12 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
 
         // Invariante: aggiorna la cache per medium solo per i risultati calcolati ex-novo
         if (!hasCachedMovie && movieShelves.length > 0) {
-            if (idProfilo) setCachedProfileShelves(idProfilo, movieShelves, 'movie');
-            if (userId) setCachedProfileShelves(userId, movieShelves, 'movie');
+            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, movieShelves, 'movie');
+            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, movieShelves, 'movie');
         }
         if (!hasCachedSeries && seriesShelves.length > 0) {
-            if (idProfilo) setCachedProfileShelves(idProfilo, seriesShelves, 'series');
-            if (userId) setCachedProfileShelves(userId, seriesShelves, 'series');
+            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, seriesShelves, 'series');
+            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, seriesShelves, 'series');
         }
 
         if (merged.length > 0) {
