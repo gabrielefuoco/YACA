@@ -130,7 +130,16 @@ router.get([
     '/:userHandle/:configVersion/catalog/:type/:id.json',
     '/:userHandle/:configVersion/catalog/:type/:id/:extra.json'
 ], async (req, res) => {
-    const userConfig = await getUserConfig().resolveUserConfig(req.params.userHandle);
+    // La risoluzione della configurazione sta DENTRO il try: se il database solleva, la rotta
+    // rispondeva **500** invece del vuoto che il protocollo Stremio si aspetta («le porte non
+    // sollevano mai»). Un guasto del DB non deve rompere il client, deve svuotare la pagina.
+    let userConfig;
+    try {
+        userConfig = await getUserConfig().resolveUserConfig(req.params.userHandle);
+    } catch (err) {
+        console.error('[Catalog] configurazione non risolvibile:', err.message);
+        return res.status(200).json({ metas: [] });
+    }
     if (!userConfig) {
         return res.status(200).json({ metas: [] });
     }
@@ -184,7 +193,15 @@ router.get([
 
 // MetaHandler
 router.get(['/:userHandle/meta/:type/:id.json', '/:userHandle/:configVersion/meta/:type/:id.json'], async (req, res) => {
-    const userConfig = await getUserConfig().resolveUserConfig(req.params.userHandle);
+    // Stessa regola del catalogo: un errore di lettura della configurazione risponde 200 con
+    // `meta: null`, non 500.
+    let userConfig;
+    try {
+        userConfig = await getUserConfig().resolveUserConfig(req.params.userHandle);
+    } catch (err) {
+        console.error('[Meta] configurazione non risolvibile:', err.message);
+        return res.status(200).json({ meta: null });
+    }
     if (!userConfig) {
         return res.status(200).json({ meta: null });
     }
