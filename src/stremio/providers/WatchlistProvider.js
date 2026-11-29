@@ -148,16 +148,21 @@ function tipoStremioDi(item) {
         const film = store.statoAnime(item.tmdbId, 'movie') === 'si';
         if (serie && !film) return 'series';
         if (film && !serie) return 'movie';
-        if (serie) return 'series';
-    } catch (_e) { /* mappatura assente: si ricade sulla scelta prudente */ }
-    return 'series';   // un anime senza informazione: la grande maggioranza sono serie
+    } catch (_e) { /* mappatura assente: nessuna informazione */ }
+    // Né «entrambe» né «nessuna» si indovinano. Con lo stesso id in `movies` e `tv` scegliere
+    // «series» è il difetto documentato qui sopra («I dodici regni» mostrato come «Sherlock
+    // Holmes: Notti di terrore»): meglio un item in meno in watchlist che un titolo sbagliato
+    // aperto. Il chiamante salta l'item e lo dice nel log.
+    return null;
 }
 
 function transformWatchlistItemToMeta(item) {
     const effectiveId = item.itemId || item._id;
+    const tipo = tipoStremioDi(item);
+    if (!tipo) return null;   // tipo non deducibile: non si indovina (vedi `tipoStremioDi`)
     return {
         id: effectiveId,
-        type: tipoStremioDi(item),
+        type: tipo,
         name: item.name || 'Unknown',
         poster: normalizeLegacyPosterHost(item.poster, process.env.HOST_URL),
         posterShape: item.posterShape || 'poster',
@@ -191,7 +196,8 @@ async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSett
             return [];
         }
 
-        return items.map(transformWatchlistItemToMeta);
+        // `null` = tipo non deducibile: si scarta, non si indovina.
+        return items.map(transformWatchlistItemToMeta).filter(Boolean);
     }
 
     // Modalità Bambini: i filtri agiscono PRIMA del taglio.
@@ -216,7 +222,7 @@ async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSett
         const enrichedBatch = await enrichWatchlistItemsWithTmdbMetadata(batch);
         for (const item of enrichedBatch) {
             const metaItem = transformWatchlistItemToMeta(item);
-            if (!isItemInappropriateForKids(metaItem)) {
+            if (metaItem && !isItemInappropriateForKids(metaItem)) {
                 safeCatalog.push(metaItem);
                 if (safeCatalog.length >= targetCount) break;
             }
