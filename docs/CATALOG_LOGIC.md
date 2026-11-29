@@ -34,7 +34,7 @@ graph TD
 ### Dettaglio dei Passaggi:
 
 1. **Routing Iniziale**: L'endpoint `/catalog/:type/:id.json` in [stremio.js](../src/api/stremio.js) cattura la richiesta da Stremio, estraendo parametri come `id`, `type` ed `extra` (che contiene filtri come `skip`, `search` o `genre`).
-2. **Orchestratore**: La richiesta viene deferita a `catalogHandler` in [catalogHandler.js](../src/handlers/catalogHandler.js).
+2. **Orchestratore**: La richiesta viene deferita a `catalogHandler` in [catalogHandler.js](../src/stremio/catalogHandler.js).
 3. **Generazione dell'Hash di Richiesta**: Viene calcolato un hash univoco tramite `generateRequestHash` per identificare la richiesta. Questo hash tiene conto di:
    - ID e tipo di catalogo, e l'impronta della sua definizione canonica (`where`, `orderBy`, `queries`, `isAnime`, provider…): cambiare un preset invalida le voci di cache che lo avevano servito.
    - Parametri di paginazione (`skip`).
@@ -78,7 +78,7 @@ Tre confini da non confondere:
 > [!WARNING]
 > **Come una nuova impostazione di profilo arriva al backend — e perché non dà errori.** `settings.typeSelectors` (e qualunque `settings.*` futuro) attraversa due mappe *allow-list* scritte a mano in [frontend/src/lib/utils.ts](../frontend/src/lib/utils.ts): `profilesToApiPayload()` in scrittura e `mapBackendProfile()` in lettura. Un campo assente da una delle due **non solleva nulla**: il backend non lo vede e il sintomo è «ho spuntato Solo Anime, il manifest è identico». Il lato server è innocente — `profileProcessor` salva `settings` con uno spread (`{...(input.settings || {})}`) e filtra con `isCatalogConformant()` — quindi se i selettori non arrivano il bug è *sempre* da quel lato, mai da `catalogKind.js`.
 >
-> La verifica pronta (compila il `utils.ts` reale, chiama le due funzioni e poi confronta il manifest sui due casi) è `node scripts/qa/verifyTypeSelectors.js --base-url http://127.0.0.1:7032 --frontend-utils frontend/src/lib/utils.ts --strict-pass`, descritta in [TESTING_UTILITIES.md §3](TESTING_UTILITIES.md#verifytypeselectorsjs). Aggiungere un campo nuovo vuol dire aggiungerlo **a entrambe** le mappe e passare da quella verifica.
+> Aggiungere un campo nuovo vuol dire aggiungerlo **a entrambe** le mappe e verificarlo con `npx jest tests/catalogKindAndSelectors.test.js`.
 
 > [!NOTE]
 > Non esiste più il filtro «già visti» (`hideWatched`): era applicato solo ad alcuni percorsi e non scriveva mai il proprio flag, quindi era codice morto al 100%. Con la sua rimozione è sparito anche il refill multi-pagina dei provider, e il dedup residuo è **namespace-aware** (`getBaseId` in `contentId.js`: `kitsu:1100` ≠ `tmdb:1100`, cosa che `normalizeContentId` non distingue perché taglia i prefissi).
@@ -141,7 +141,7 @@ I cataloghi personalizzati salvati in `AddonConfig.customCatalogs` (inclusi i ca
 
 ### Stato esterno `anime_airing_state`
 
-Il catalogo novità anime non nasce da una query TMDB/DuckDB ma da una collezione MongoDB scritta dal modulo esterno `services/anime-source`. Per il **catalogo novità** il campo che conta è `homeReleases`: `{ checkedAt, sub: {episode, airedAt}, dub: {episode, airedAt} }`, cioè l'ultimo episodio che la **HOME di AnimeUnity** (paginata) ha mostrato come uscito, per canale. Restano nel contratto `italian.sub/dub.latest`, `episodes[]` con `subIta`/`dubIta`, `mediaType` e i campi di lista `listSeenAt`/`orderIndex`/`updatedAt`, ma per altri consumatori (backfill di novità, unione delle annotazioni ITA). Il lettore è `src/data/animeAiringState.js`:
+Il catalogo novità anime non nasce da una query TMDB/DuckDB ma da una collezione MongoDB scritta dal modulo esterno `services/anime-source`. Per il **catalogo novità** il campo che conta è `homeReleases`: `{ checkedAt, sub: {episode, airedAt}, dub: {episode, airedAt} }`, cioè l'ultimo episodio che la **HOME di AnimeUnity** (paginata) ha mostrato come uscito, per canale. Restano nel contratto `italian.sub/dub.latest`, `episodes[]` con `subIta`/`dubIta`, `mediaType` e i campi di lista `listSeenAt`/`orderIndex`/`updatedAt`, ma per altri consumatori (backfill di novità, unione delle annotazioni ITA). Il lettore è [src/anime/airing.js](../src/anime/airing.js):
 - valida solo i campi che consuma e ignora i documenti con `schemaVersion` più alta;
 - tiene una cache L1 in RAM con TTL ~60s: una query per snapshot, non una per item;
 - non lancia mai: su errore serve l'ultimo stato noto (anche stantio) o il vuoto, con un log aggregato (una riga per refresh).

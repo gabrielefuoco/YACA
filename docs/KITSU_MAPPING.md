@@ -41,8 +41,8 @@ Due cose da sapere prima di toccarla:
 
 La copertura **del parquet** non è totale, e questo è il motivo per cui il catalogo novità può risultare più corto dello stato: misurata il 2026-09-22 (sessione della mappa anime, ticket *Misura: quante serie dello stato non esistono nel parquet*), su 235 documenti di stato 114 trovavano una riga in `tv`, **99 in `movies`** e 64 in nessuna delle due (copertura 73%). Chi non ha una riga nel parquet viene semplicemente **saltato** dal provider, in silenzio — e i film anime restano fuori dal catalogo novità per costruzione, perché quel catalogo è di tipo `series` (confine accettato: vedi [CATALOG_LOGIC.md](CATALOG_LOGIC.md) § 3).
 
-## 2. Risoluzione Episodica e Consensus Voting in `metaHandler`
-In `src/handlers/metaHandler.js`, per le serie anime:
+## 2. Risoluzione Episodica e Consensus Voting in `src/stremio/meta.js`
+In `src/stremio/meta.js`, per le serie anime:
 1. Viene scaricata la griglia episodi ufficiale da TMDB (`resolveAnimeEpisodes`): per gli anime TMDB **non** la scarica di sua iniziativa (`getTmdbMetaDetails` salta quel passo e lascia a `metaHandler` il compito di dirle quante stagioni e con quale lingua rilevare gli episodi).
 2. Per ogni episodio, `applyKitsuMappingToMeta` interroga `animeMappingStore.resolveKitsu(tmdbId, season, episode)`.
 3. `resolveKitsu` lavora in tre tempi, e l'ordine conta:

@@ -11,7 +11,7 @@ L'integrazione con [Trakt.tv](https://trakt.tv) permette a YACA di sincronizzare
 I file principali che gestiscono l'integrazione sono:
 *   [src/clients/trakt.js](../src/clients/trakt.js): Client HTTP per le API di Trakt.tv e logica di recupero e arricchimento dei cataloghi.
 *   [src/api/stremio.js](../src/api/stremio.js): Endpoint del server Express per gestire il flusso di autenticazione ed esporre i cataloghi a Stremio.
-*   [src/utils/stremioAddon.js](../src/utils/stremioAddon.js): Gestione dell'invio dei dati (Stremio $\rightarrow$ Trakt).
+*   [src/stremio/collection.js](../src/stremio/collection.js): Gestione dell'invio dei dati (Stremio $\rightarrow$ Trakt) e aggiornamento collection Stremio.
 
 ---
 
@@ -103,7 +103,7 @@ Le valutazioni vengono inviate massivamente in formato JSON all'endpoint di Trak
 YACA importa la cronologia di visione e le valutazioni dell'utente da Trakt per alimentare il Taste Profile. Questo avviene in due modalità:
 1.  **Sincronizzazione Iniziale/Manuale**: Viene avviata dalla dashboard quando l'utente clicca su "Sincronizza". Scarica l'intera cronologia di Trakt per inizializzare il Taste Profile.
 2.  **Sincronizzazione Incrementale Stale-SWR (Lazy Sync)**:
-    Quando l'utente richiede un catalogo ibrido (es. in [src/engines/hybridRecommendations.js](../src/engines/hybridRecommendations.js)), il server controlla l'età dell'ultimo aggiornamento del Taste Profile.
+    Quando l'utente richiede un catalogo ibrido (es. in [src/stremio/hybridServing.js](../src/stremio/hybridServing.js)), il server controlla l'età dell'ultimo aggiornamento del Taste Profile.
     *   Se l'ultimo aggiornamento risale a **più di 12 ore fa** (`isStale = (now - profile.lastUpdated) > 12 ore`), viene avviato un processo in background asincrono (`syncIncrementalRecommendations`).
     *   Vengono scaricati solo gli ultimi 40 elementi della cronologia e delle valutazioni da Trakt.
     *   I nuovi dati vengono uniti localmente e usati per ricalcolare i vettori del DNA.

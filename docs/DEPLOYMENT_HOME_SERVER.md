@@ -9,13 +9,13 @@ Questo runbook operativo documenta l'installazione, la configurazione, l'esposiz
 ## 0. Cosa ti serve prima di iniziare
 
 - [ ] Chiavetta USB con **Debian 12 netinst** (o Ubuntu Server 24.04) — nessun ambiente grafico
-- [ ] I valori dei segreti dal PC di sviluppo (file `secrets.env` del repo): `MONGODB_URI`, `TMDB_API_KEY`, `MISTRAL_API_KEY`, `JWT_SECRET`, `ADMIN_PASS`, eventuali `TRAKT_*`
+- [ ] I valori dei segreti dal PC di sviluppo (file `secrets.env` del repo): `MONGODB_URI`, `TMDB_API_KEY`, `JWT_SECRET`, `ADMIN_PASS`, eventuali `TRAKT_*`
 - [ ] Un account **Tailscale nuovo** (gratis) per la tailnet del server
 - [ ] L'ultima GitHub Action **verde**, con l'immagine presente su GHCR (`ghcr.io/gabrielefuoco/yaca:latest`)
 - [ ] Nessun dominio richiesto: l'esposizione pubblica passa da Tailscale Funnel
 
 > [!WARNING]
-> **I segreti del vecchio Hugging Face Space non esistono più.** Lo Space è morto e i suoi secrets sono andati con lui: `MONGODB_URI`, `TMDB_API_KEY`, `MISTRAL_API_KEY`, `JWT_SECRET` e `ADMIN_PASS` vanno **rigenerati o recuperati** prima della fase C. Non tentare di recuperarli dal server: non ci sono.
+> **I segreti del vecchio Hugging Face Space non esistono più.** Lo Space è morto e i suoi secrets sono andati con lui: `MONGODB_URI`, `TMDB_API_KEY`, `JWT_SECRET` e `ADMIN_PASS` vanno **rigenerati o recuperati** prima della fase C. Non tentare di recuperarli dal server: non ci sono.
 
 Ordine di esecuzione: **§2** installazione + checklist → **§3** file e primo avvio → **§4** Funnel e `HOST_URL` → **§5** cold start (una notte, in background) → **§6** accesso admin → **§7** backup e monitoring (quando vuoi).
 
@@ -99,20 +99,7 @@ Alcune componenti del repository non sono né container permanenti né timer hos
   2. Il servizio Grafo Python (`services/graph/upstream/spazi-trakt.py:128`), che lo legge direttamente da disco per l'allineamento degli spazi Trakt.
   *(Nota: il vecchio output `graph_data.json` documentato storicamente è stato eliminato dal repository nel commit `482fa3d` e non è più utilizzato).*
 - **`scripts/erdb-builder`**: Costruttore offline per la generazione del dataset iniziale di poster pre-composti.
-- **Le uscite collocate del grafo** (`services/graph/uscite.py`, Ticket 10): un costruttore offline che non è
-  nel compose. Va lanciato **sul mate, dove ci sono i Parquet TMDB** (`.cache/tmdb/movies.parquet`,
-  `tv.parquet`) e gli artefatti del collocatore, e scrive `services/graph/data/uscite-collocate.npz`.
-  Il container del grafo monta `services/graph/data` **read-only**, quindi il servizio non può generarlo:
-  senza questo passo la riga «uscite nuove» degrada dichiarandolo (`fonte: canone`) invece di riempirsi.
-
-  ```bash
-  ssh mate
-  cd /srv/yaca && git pull            # il codice serve anche al costruttore
-  cd services/graph && /usr/bin/python3 -m graph.uscite
-  # verifica che sia nato e che porti l'impronta della partizione corrente
-  ls -l data/uscite-collocate.npz
-  docker compose -f /srv/yaca/docker-compose.yml restart graph   # `Motore` carica la cache all'avvio
-  ```
+- **Artefatti runtime del grafo (`services/graph/runtime/prepara.py`, `services/graph/assi.py`)**: costruttori offline degli artefatti serviti dal container `graph` (`transizione-pota16.npz`, `vicini-top100.npz`, `assi-canone.npz`), montati in sola lettura da `/srv/yaca/services/graph/data`. *(Il vecchio costruttore V10 `uscite.py` per `uscite-collocate.npz` è stato rimosso insieme all'archiviazione del motore V10).*
 
 ---
 

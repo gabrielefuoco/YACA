@@ -16,7 +16,7 @@ YACA è un addon per Stremio progettato con un'architettura **stateful** e modul
 - **Modulo Configurazione (`src/configurazione/`)**: Possiede in via esclusiva il modello `UserAccount` e le cose dell'utente (identità, token Trakt, chiavi API pure con risoluzione centralizzata `chiaveEffettiva`/`chiaveGlobale` e degrado dichiarato).
 
 > [!IMPORTANT]
-> **Regola dei Moduli e Confini (Ticket 26, 28 & Ticket 36)**: I consumatori passano sempre e solo dalle porte canoniche dei moduli (`src/configurazione/`, `src/library/`, `src/indice/`, `src/posters/`, `src/pool/`, `src/ricerca/`, `src/profile/`, ecc.) e mai da shim intermedi o residui storici (`src/cache/`, `src/db/`, `src/erdb/`). Nessun ponte o shim di retrocompatibilità temporaneo è ammesso nel codice di produzione: un confine dichiarato va imposto. Inoltre, **i modelli vivono solo in `src/models/`** (Ticket 36): `src/db/` resta riservato all'infrastruttura del database (connessione, migrazioni), mentre tutte le entità e i modelli Mongoose risiedono unicamente in `src/models/`.
+> **Regola dei Moduli e Confini (Ticket 26, 28 & Ticket 36)**: I consumatori passano sempre e solo dalle porte canoniche dei moduli (`src/configurazione/`, `src/library/`, `src/indice/`, `src/posters/`, `src/pool/`, `src/ricerca/`, `src/profile/`, ecc.) e mai da shim intermedi o percorsi storici rimossi. Nessun ponte o shim di retrocompatibilità temporaneo è ammesso nel codice di produzione: un confine dichiarato va imposto. Inoltre, **i modelli vivono solo in `src/models/`** (Ticket 36): `src/db/` resta riservato all'infrastruttura del database (connessione, migrazioni), mentre tutte le entità e i modelli Mongoose risiedono unicamente in `src/models/`.
 
 Sopra questo strato, YACA supporta **Profili Multipli** (es. "Cinema d'Autore", "Anime Fan", "Bambini") ciascuno dotato di un proprio **DNA vettoriale** contestuale e cataloghi dedicati.
 
@@ -104,7 +104,7 @@ La documentazione è suddivisa in moduli specifici che analizzano le singole com
 
 ### 7. 🖥️ Architettura Frontend (SPA)
 *   **[FRONTEND.md](FRONTEND.md)**
-    *   *Descrizione*: Analisi dell'applicazione frontend basata su **React 19** e **Next.js 16 (Static Export)**. Descrive la struttura dei file in `frontend/src/`, la gestione della sessione cookie-based sicura con protezione CSRF, il debouncing degli aggiornamenti degli addon in Stremio e la visualizzazione del grafico DNA tramite `DnaBarChart.tsx`.
+    *   *Descrizione*: Analisi dell'applicazione frontend basata su **React 19** e **Next.js 16 (Static Export)**. Descrive la struttura dei file in `frontend/src/`, la gestione della sessione cookie-based sicura con protezione CSRF, il debouncing degli aggiornamenti degli addon in Stremio e i pannelli per modalità, cataloghi, creator e libreria utente.
 
 ### 8. 🔀 Logica dei Cataloghi e Ciclo di Vita
 *   **[CATALOG_LOGIC.md](CATALOG_LOGIC.md)**
@@ -149,15 +149,13 @@ Di seguito sono elencate le variabili d'ambiente effettivamente supportate ed es
 | `MONGODB_URI` | **Sì** | Stringa di connessione a MongoDB (es. MongoDB Atlas). |
 | `REDIS_URL` | No | URL del server Redis per la cache distribuita L2 (default `redis://127.0.0.1:6379` o `redis://redis:6379` in Docker Compose). |
 | `TMDB_API_KEY` | **Sì*** | API Key globale di TMDB per arricchire i metadati. Se omessa sul server, gli utenti dovranno inserirla nella UI. |
-| `MISTRAL_API_KEY` | No | API Key per abilitare il *Router AI* ed i cataloghi basati su AI. |
 | `JWT_SECRET` | No | Consigliata. Chiave per firmare i token JWT di sessione della dashboard (genera fallback casuale al riavvio). |
 | `HOST_URL` | **Sì** | URL pubblico del server (fondamentale per la generazione di manifest e badge). |
 | `PORT` | No | Porta di ascolto del server backend Node (default `7860`). |
-| `GRAPH_SERVICE_URL` | No | URL del servizio di raccomandazione a grafo Python (default `http://graph:7862` nella rete interna compose, letto da `src/pool/graphClient.js`). |
+| `GRAPH_SERVICE_URL` | No | URL del servizio di raccomandazione a grafo Python (default `http://graph:7862` nella rete interna compose, letto da `src/clients/graphClient.js`). |
 | `GRAPH_TAG` | No | Tag dell'immagine Docker per `ghcr.io/gabrielefuoco/yaca-graph` (default `latest` in `docker-compose.yml`). |
 | `TRAKT_CLIENT_ID` | No | Client ID di Trakt.tv per abilitare la sincronizzazione. |
 | `TRAKT_CLIENT_SECRET` | No | Client Secret di Trakt.tv per completare il flow di autenticazione. |
-| `CORS_ALLOWED_ORIGINS` | No | Origini CORS consentite per le API pubbliche. |
 
 > [!NOTE]
 > La variabile `GRAPH_URL` **non esiste** nel codice di YACA (è una denominazione impropria citata talvolta in discussioni informali): il nome effettivo e canonico supportato nel codice applicativo è `GRAPH_SERVICE_URL`.
@@ -168,7 +166,6 @@ Di seguito sono elencate le variabili d'ambiente effettivamente supportate ed es
 
 - **Artefatto del Grafo (Numpy)**: Il grafo attivo non è memorizzato nel repository git. Risiede come bind mount read-only sul server mate in `/srv/yaca/services/graph/data` (~138 MB di matrici compresse `.npz` e `.npy`), montato su `/app/services/graph/data:ro` nel container `yaca-graph`.
 - **`src/data/hierarchical_graph.json`**: File di dati condiviso (~1.0 MB) versionato nell'albero dei sorgenti (`src/data/`), generato offline dal costruttore manuale `services/keyword-graph/build_graph.py`. Possiede due consumatori disaccoppiati: l'applicazione core Node.js (`src/indice/HierarchicalGraph.js`, caricato in RAM all'avvio e incluso nell'immagine container) e il servizio Grafo Python (`services/graph/upstream/spazi-trakt.py:128`, letto da percorso relativo su filesystem).
-- **`src/data/bolle.json` (Legacy)**: File di ~3.2 MB residuo del vecchio ponte JS. Con la cancellazione di `Bolle.js` e `raccomanda.js` (Ticket 08), non è più importato né letto da alcun modulo sotto `src/`. Il tracking git verrà eliminato nel Ticket 09.
 - **`.scratch/`**: La cartella delle mappe di lavoro e dei ticket è **tracciata e versionata in git** dal 06/10/2026 (766 file al 17/10/2026), garantendo che la memoria storica e le misure rimangano disponibili in ogni clone del repository.
 
 ---

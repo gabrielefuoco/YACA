@@ -18,7 +18,7 @@ A stateful Stremio addon that answers catalog requests from a local columnar dat
 - **Catalogs from a local dataset.** Filter and pagination are SQL over the local dump; the remote discovery endpoint is not on the request path.
 - **Hero rows with explainable composition.** Four blocks in fixed priority order — true blend, seed network, hidden gems, Trakt-filtered — each id assigned once.
 - **A library that distinguishes facts from inferences.** Canonical identity decides whether a title is a film, a series or an anime; duplicates are a bug, not a UI choice.
-- **Natural-language search.** A router maps a sentence from the Stremio search bar onto structured filters (optional, needs a Mistral key).
+- **Syntax-driven search.** A deterministic parser maps queries from the Stremio search bar onto structured filters (or falls back to title search without operators).
 - **Anime episode badges and Italian dubbing state**, kept in memory by a worker.
 - **Two-way Trakt sync** through the OAuth device flow.
 
@@ -58,7 +58,7 @@ Three obvious ideas were measured and removed, and they are written down so that
 
 | Endpoint | p50 | p95 |
 |---|---|---|
-| `POST /raccomanda` | 1.0 ms | 17.4 ms |
+| `POST /vicini` | 0.02 ms (1 seed) | 0.8 ms (3 seeds) |
 | `POST /scaffali` | 1,525 ms | 1,698 ms (target ≤ 3 s for 8 shelves) |
 
 Peak RSS over 30 sequential requests is 323.4 MiB against a 512 MiB container cap: the engine loads a compact neighbour matrix (~65 MiB) and the runtime singleton (~34 MiB). The ceiling is a design constraint, not a leftover.
@@ -77,7 +77,7 @@ graph TD
     A -->|HTTP :7862| G[graph · Python PageRank · 512 MB]
     A --> S[static Next.js export<br/>served by the same process]
     W[watchtower · 50 MB] -.->|pulls new images| A
-    T[tmdb-daemon · 1024 MB] -->|builds the local dump| D
+    T[tmdb-daemon · 2048 MB] -->|builds the local dump| D
     N[anime-source · 256 MB] -->|episode and dubbing state| A
     GH[GitHub Actions] -->|images| GHCR[(GHCR)]
     GHCR -.->|pull| W
@@ -90,7 +90,7 @@ Six containers, each with a declared memory ceiling. The app is the only compone
 | `app` | HTTP surface, catalog logic, DuckDB queries, cache, static frontend | 1536 MB |
 | `graph` | PageRank over title clusters, served on `:7862` | 512 MB |
 | `redis` | L2 cache, `maxmemory 256mb`, `allkeys-lru`, persistence off | 300 MB |
-| `tmdb-daemon` | Builds and refreshes the local Parquet dump | 1024 MB |
+| `tmdb-daemon` | Builds and refreshes the local Parquet dump | 2048 MB |
 | `anime-source` | Episode badges and Italian dubbing state | 256 MB |
 | `watchtower` | Pulls new images from GHCR and restarts containers | 50 MB |
 
@@ -180,11 +180,9 @@ pytest services   # Python services
 | `TMDB_API_KEY` | **Yes** | Global TMDB API key for extended metadata. |
 | `HOST_URL` | **Yes** | Public URL of the server, used for posters, badges and the Stremio manifest. |
 | `REDIS_URL` | No | L2 cache server (default `redis://127.0.0.1:6379`, `redis://redis:6379` in compose). |
-| `MISTRAL_API_KEY` | No | Enables natural-language search. |
 | `JWT_SECRET` | No | Session token signing key (random fallback at each start when absent). |
 | `PORT` | No | Backend HTTP port (default `7860`). |
 | `GRAPH_SERVICE_URL` | No | Recommendation service URL (default `http://graph:7862` in the compose network). |
 | `GRAPH_TAG` | No | Docker image tag for `yaca-graph` (default `latest`). |
 | `TRAKT_CLIENT_ID` | No | Trakt.tv client id for library and history sync. |
 | `TRAKT_CLIENT_SECRET` | No | Trakt.tv client secret for the OAuth flow. |
-| `CORS_ALLOWED_ORIGINS` | No | Allowed origins for public APIs (default `*`). |

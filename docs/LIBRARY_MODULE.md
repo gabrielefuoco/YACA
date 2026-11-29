@@ -22,7 +22,7 @@ I due modelli Mongoose della libreria risiedono esclusivamente all'interno del m
 ### 1.3 Il Contesto della Libreria a Tre Chiavi
 Il dominio della libreria richiede tre coordinate per risolvere completamente i dati:
 `{ userId, profileId, addonUuid }`.
-Invece di disperdere query verso le collezioni account e configurazione, il resolver centralizzato [src/library/context.js:23](../src/library/context.js#L23) (`resolveLibraryContext`) unifica la risoluzione dei parametri, gestendo il degrado elegante qualora il database sia temporaneamente non raggiungibile.
+Invece di disperdere query verso le collezioni account e configurazione, il resolver centralizzato [src/library/index.js:55](../src/library/index.js#L55) (`resolveLibraryContext`, delegando a `contestoDi` in [src/profile/context.js](../src/profile/context.js)) unifica la risoluzione dei parametri, gestendo il degrado elegante qualora il database sia temporaneamente non raggiungibile.
 
 ---
 
@@ -118,6 +118,6 @@ Oggi [src/library/index.js:72](../src/library/index.js#L72) espone il punto di i
 3. Se sono presenti elementi di libreria e un `addonUuid`, orchestra `LibrarySyncService.syncLibraryForUser` per aggiornare `UserLibraryItem`.
 
 ### 3.3 Rapporto con la Cache dei Poster ed ERDB
-- **Confine dichiarato**: I file dei poster e le code di generazione (`src/cache/posterDaEvento.js`, `drenaPoster.js`, `scripts/push-diff-in-coda.js`) **non appartengono al modulo Libreria**.
+- **Confine dichiarato**: I file dei poster e le code di generazione (`src/posters/posterDaEvento.js`, `src/posters/drenaPoster.js`, `scripts/push-diff-in-coda.js`) **non appartengono al modulo Libreria**.
 - **Perché**: I poster servono l'intero catalogo di Stremio (inclusi i preset DuckDB, le schede dettaglio meta e gli episodi anime doppiati da timer di sistema).
 - **Interazione asincrona**: Il modulo Libreria è unicamente un generatore di eventi: al momento della conversione riuscita di un titolo, emette una notifica non bloccante verso la coda dei poster. Se la coda dei poster fallisce o è disattivata, la persistenza e i metadati della libreria rimangono al 100% integri.

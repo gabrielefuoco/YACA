@@ -41,7 +41,7 @@ consumatore.
       **ogni query di catalogo**. Serve un **sidecar** per TMDB id (file/tabella a sé), letto dal match e dalla
       ricerca. Decidere la forma **prima** di scrivere codice.
 - [ ] **Nel dump**: aggiungere `append_to_response=alternative_titles` alla fetch dei dettagli
-      (`src/utils/tmdbDumpDaemon.js` o dove vive la fetch) → **zero chiamate in più**, viaggia col dettaglio che
+      (`services/tmdb-daemon/tmdbDumpDaemon.js` o dove vive la fetch) → **zero chiamate in più**, viaggia col dettaglio che
       scarichiamo già.
 - [ ] **Backfill progressivo**: i ~117k record già in casa (e 1,4M col mirror completo) costano **1 chiamata
       ciascuno**. Va fatto **a rate** (budget giornaliero, es. qualche migliaio), **ripartibile e osservabile**

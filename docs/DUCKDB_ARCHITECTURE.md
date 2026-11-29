@@ -83,7 +83,7 @@ Come funziona oggi:
 
 **Retrocompatibilità**: i parquet esistenti non hanno le colonne nuove. All'avvio `duckDbStore` esegue `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, quindi un parquet vecchio si carica senza errori e le colonne risultano `NULL`.
 
-**I titoli già compromessi non si riparano da soli**: la policy agisce in **ingestione**, quindi vale per i titoli futuri. Il backfill dei visibili è `scripts/backfill-cjk-titles.js` (misurabile con `scripts/qa/measure-cjk-titles.js`): ~715 chiamate e ~3 minuti per i soli titoli che possono affiorare in vetrina.
+**I titoli già compromessi non si riparano da soli**: la policy agisce in **ingestione**, quindi vale per i titoli futuri. Il backfill dei visibili è `scripts/backfill-cjk-titles.js`: ~715 chiamate e ~3 minuti per i soli titoli che possono affiorare in vetrina.
 
 ---
 

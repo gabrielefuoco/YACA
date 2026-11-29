@@ -20,11 +20,6 @@ Componenti:
 * [src/ricerca/registry.js](../src/ricerca/registry.js): il registro delle fonti; la ricerca e i
   cataloghi scritti delegano qui.
 
-> [!NOTE]
-> La generazione dei cataloghi personalizzati (*True Blend*, *Smart AND*, *Top Genres*) non richiede
-> chiamate esterne: è eseguita dal motore SQL in-memory **DuckDB** e dal calcolatore bayesiano
-> **VSM** ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js)).
-
 ---
 
 ## 0. La sintassi (l'unico modo per chiedere)

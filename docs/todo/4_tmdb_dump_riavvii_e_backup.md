@@ -5,7 +5,7 @@ Due fragilità emerse durante il cold start del 22/09/2026 (server nuovo, DB vuo
 ## 1. Un riavvio di `yaca-app` a metà dump può distruggere il dump
 
 Fatti verificati:
-- `coldStart()` (`src/utils/tmdbDumpDaemon.js:54-58`) scrive `master_{movies,tv}.jsonl` e poi lancia `scripts/convert_to_parquet.js` → `.parquet` → hot reload di DuckDB. Il cursore è in `/data/tmdb/cursor.json` (`mediaType`, `index`, `completed`) e il resume funziona (verificato: `resuming at 358666/558707`);
+- `coldStart()` (`services/tmdb-daemon/tmdbDumpDaemon.js:171`) scrive `master_{movies,tv}.jsonl` e poi lancia `scripts/convert_to_parquet.js` → `.parquet` → hot reload di DuckDB. Il cursore è in `/data/tmdb/cursor.json` (`mediaType`, `index`, `completed`) e il resume funziona (verificato: `resuming at 358666/558707`);
 - osservato il 22/09: `master_tv.jsonl` e `tv.parquet` **non esistevano** perché il cold start — atto volontario su un server nuovo con DB vuoto — era ancora alla fase `movies` (`coldStart()` fa `['movies','tv']`). Per tutta la sua durata **tutti i cataloghi serie sono vuoti**: non un guasto, ma un buco di copertura da conoscere. Il rischio da coprire è che un'interruzione *durante la scrittura* lasci il volume senza un file buono: il cursore e il resume mitigano, non eliminano;
 - **Watchtower riavvia `yaca-app` ogni ora se su GHCR c'è un'immagine nuova** (`WATCHTOWER_POLL_INTERVAL=3600`, label sul servizio `app`), e **qualsiasi push su `main` ricostruisce l'immagine** (`deploy.yml` non ha filtro `paths`), anche per modifiche che con l'app non c'entrano. Quindi un normale `git push` può uccidere un dump in corso. Misurato il 22/09: ~15,4 titoli/s → 8 ore per movies+tv.
 

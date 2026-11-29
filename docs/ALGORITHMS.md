@@ -3,13 +3,12 @@
 Questo documento illustra nel dettaglio gli algoritmi, i modelli matematici e le logiche di fusione implementate in YACA per la generazione e la personalizzazione dei cataloghi.
 
 Le logiche di calcolo e raccomandazione si trovano principalmente in:
-*   [src/profile/ProfileScorer.js](../src/profile/ProfileScorer.js): Core engine di scoring per l'affinità dei contenuti (vettoriale, bayesiano e penalità di rotazione).
-*   [src/profile/ProfileBuilder.js](../src/profile/ProfileBuilder.js): Gestore del ciclo di vita dei profili e aggiornamento incrementale dei vettori.
-*   [src/profile/dnaEngine.js](../src/profile/dnaEngine.js): il motore matematico del DNA — estrazione (statica + attiva), rarità, saturazione, clustering, scoring VSM e fusione. Non fa I/O. I vecchi path in utils sono stati rimossi e unificati in questo modulo (ticket 42).
-*   [src/engines/hybrid/scoringEngine.js](../src/engines/hybrid/scoringEngine.js): Score ibrido per co-occorrenza (semi-seed del *Seed Network*) ed estrazione dei top-N generi/keyword dal vettore. **Non** è l'orchestratore Two-Tier: vedi §2.
-*   [src/engines/hybrid/catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js): Strategie di compilazione per i cataloghi speciali (*True Blend*, *Hidden Gems*, ecc.) e i cap di diversità degli hero.
-*   [src/infra/resultMerger.js](../src/infra/resultMerger.js): Algoritmi di Interleaving e Consensus Scoring.
-*   Rarità dolce, saturazione logaritmica e decadimento temporale vivono nello stesso motore (vedi sopra).
+*   [src/profile/ProfileScorer.js](../src/profile/ProfileScorer.js): Core engine di scoring per l'affinità dei contenuti (vettoriale, bayesiano e cap di diversità).
+*   [src/profile/ProfileBuilder.js](../src/profile/ProfileBuilder.js): Sincronizzazione della cronologia (`WatchHistory`) e stato di sync dei profili.
+*   [src/profile/vectorElements.js](../src/profile/vectorElements.js): Estrazione dei top-N generi/keyword da `TasteProfile.compiledVectors.V_final`.
+*   [src/pool/index.js](../src/pool/index.js) e [src/pool/composer.js](../src/pool/composer.js): Composizione dei pool hero tramite il servizio a grafo (`services/graph/`) e fallback popolari (i vecchi moduli `engines/` e `dnaEngine` sono stati rimossi).
+*   [src/pool/impressioni.js](../src/pool/impressioni.js) e [src/profile/impressions.js](../src/profile/impressions.js): Lettura delle impressioni recenti e decadimento dei titoli già mostrati.
+*   [src/infra/resultMerger.js](../src/infra/resultMerger.js): Consensus Scoring per liste multiple (`applyConsensusScoring`).
 *   [src/anime/politica.js](../src/anime/politica.js): Risoluzione della politica anime e relativi moltiplicatori di score.
 *   [src/anime/identita.js](../src/anime/identita.js): Regola canonica di identità anime (unico default del marker `_isAnime`).
 *   [src/indice/compiler.js](../src/indice/compiler.js): Compilazione delle query DuckDB: paginazione deterministica, ordinamenti e FTS.
@@ -22,43 +21,20 @@ Le logiche di calcolo e raccomandazione si trovano principalmente in:
 YACA modella l'identità cinematografica dell'utente usando un approccio basato sul **Vector Space Model (VSM)**. Le preferenze dell'utente sono rappresentate da un vettore multidimensionale i cui elementi sono coppie chiavi-valore del tipo `prefisso:valore` (es. `g:28` per il genere Action, `k:12984` per la keyword *time travel*, `o:JP` per il Giappone, `L2:t_272` per un topos del grafo gerarchico).
 
 > [!NOTE]
-> **Il motore matematico vive in un modulo solo**: [src/profile/dnaEngine.js](../src/profile/dnaEngine.js) (ticket 22, consolidato in ticket 42). Contiene estrazione statica e attiva, rarità, saturazione, clustering, scoring VSM e la fusione `computeFinalDNA`; **non fa I/O** — niente Mongo, niente DuckDB, niente HTTP. I vecchi percorsi in utils sono stati rimossi.
+> **Rimozione del motore DNA (09/11/2026)**: il calcolo e l'estrazione del DNA (`dnaEngine`, `globalDfCache`, endpoint DNA e pannelli UI) sono stati rimossi dal codice perché le raccomandazioni del feed nascono dai semi della cronologia diffusi sul grafo (`services/graph/`).
 >
-> Due cose da non rompere se si tocca il modulo:
-> - **`globalDfCache` è una variabile di modulo**, iniettata all'avvio da `src/db/duckDbStore.js:361`. Se il modulo ne istanziasse una propria copia non sincronizzata, la rarità ricadrebbe **in silenzio** sui fallback stimati, alterando i pesi senza errori né log. C'è un test che la verifica per identità.
-> - **Le convenzioni di normalizzazione sono TRE, e sono diverse di proposito**: `sanitizeDnaVector` (`keywordIds.js`) porta la **somma a 100** ed è la scala *persistita* su Mongo; `normalizeVector` (nel motore) porta la **somma a 1** ed è un passaggio algebrico **interno** a `computeFinalDNA`, per fondere distribuzioni unitarie; `sparseUnitNormalize` (nel motore) porta la **norma euclidea a 1** e serve al coseno — la sua somma può essere qualunque cosa (per `{a:3, b:4}` è **1.4**, non 1). Unificarle è un errore: non sono lo stesso standard visto da più lati, e un vettore da 1 riletto come se fosse da 100 vale un centesimo.
->
-> **Il difetto corretto dal ticket 22**: `V_active` veniva scritto in **due scale** — `ProfileBuilder` salvava la saturazione per chiave (somma libera, ~1472), mentre l'endpoint `POST /api/profiles/:id/dna` rinormalizzava la somma a 100. Due percorsi, due significati dello stesso vettore. Ora entrambi usano `computeActiveDNA` (saturazione + normalizzazione a 100), con `V_final` invariato (max|Δ| = 3.55e-15) e i characterization test a fissarlo.
->
-> Che i due percorsi restino **consistenti** e che le tre convenzioni restino **distinte** lo difende `tests/dnaScalesInvariant.test.js`: verifica l'idempotenza di `sanitizeDnaVector` sull'uscita di `computeActiveDNA` (cioè che la rotta REST non ri-normalizzi ciò che il builder ha già normalizzato) e che le scale non convergano. È la voce che mancava: chi un giorno le unifica "per pulizia" prende un rosso con la spiegazione, invece di rompere i pesi dei profili salvati in silenzio.
+> Resta attivo lo **scorer VSM** in [src/profile/ProfileScorer.js](../src/profile/ProfileScorer.js) (usato su candidati con `TasteProfile.compiledVectors.V_final` quando presenti; su un profilo freddo `V_final` è `{}` e lo score ricade sulla qualità bayesiana) insieme a `sanitizeDnaVector` in [src/indice/keywordIds.js](../src/indice/keywordIds.js), che normalizza un vettore a somma 100 e scarta le chiavi persona (`d:`, `a:`).
 
 > [!IMPORTANT]
-> **Le persone non fanno parte del DNA.** Le chiavi `d:` (crew/registi) e `a:` (cast) vengono scartate sia in generazione sia in lettura: `isPersonDnaKey()` le riconosce e `stripPersonKeys()` le rimuove dentro `normalizeVector()` ([dnaEngine.js](../src/profile/dnaEngine.js)). Un `V_final` salvato prima di questa decisione viene ripulito al momento in cui viene riletto, senza migrazione. Motivo dichiarato nel codice: le persone rendevano il DNA troppo restrittivo. **Non esistono quindi assi autoriali nello score**: vedi §2.
+> **Le persone non fanno parte dello score.** Le chiavi `d:` (crew/registi) e `a:` (cast) vengono scartate in lettura da `sanitizeDnaVector()` e [ProfileScorer.js](../src/profile/ProfileScorer.js#L204-L209) dichiara esplicitamente che **non esistono assi autoriali**: vedi §2.
 
-Il DNA finale dell'utente (`V_final`) è il risultato della fusione dinamica di due componenti vettoriali:
+I due vettori previsti nello schema `TasteProfile` ([TasteProfile.js](../src/models/TasteProfile.js)) sono:
 
-### Vettore Statico (`V_static`)
-Rappresenta le intenzioni dichiarate dall'utente durante la configurazione o derivanti dai preset del catalogo ([dnaEngine.js](../src/profile/dnaEngine.js)): generi, keyword gerarchiche e paese d'origine, ciascuno con peso fisso `100`.
-
-*   **Rosetta Dictionary per Kitsu — percorso di retrocompatibilità, non più attivabile dall'utente**: il codice di traduzione esiste ancora in `extractStaticDNAFromQueries()` (`provider === 'kitsu'` → `g:16` + `o:JP` + keyword testuali come `k:isekai`), ma chi salva un catalogo con `provider: 'kitsu'` oggi lo normalizza a `'tmdb'` prima che arrivi al DNA ([validators.js](../src/api/configure/validators.js#L124-L160)). Kitsu resta solo come **formato di ID** degli item anime (`idPrefixes`, `animeIdMode`), non come sorgente selezionabile.
-
-### Vettore Attivo (`V_active`)
-Rappresenta le abitudini reali di consumo registrate tramite la cronologia di visione (`WatchHistory`). Viene arricchito in tempo reale ad ogni visione o ad ogni sincronizzazione incrementale da Trakt o Stremio. Ciascun elemento visto incrementa la forza dei rispettivi generi, keyword e paesi dell'opera. Ogni segnale è moltiplicato per un **decadimento esponenziale con emivita di 24 mesi** (`computeTimeDecay`, [dnaEngine.js](../src/profile/dnaEngine.js)): un interesse del 2020 pesa metà del suo valore nominale.
-
-### Algoritmo di Fusione (`computeFinalDNA`)
-La fusione è in [dnaEngine.js](../src/profile/dnaEngine.js) — `computeFinalDNA` e avviene in quattro passi:
-
-1.  **Rarità dolce**: `applySoftRarity()` moltiplica ogni chiave per un fattore in $[1.0, 1.80]$ prima di ogni altra operazione, così un genere onnipresente (`df` alto) non schiaccia le keyword di nicchia. Le chiavi sotto la soglia `df = 15` non ricevono alcun bonus.
-2.  **Normalizzazione a $1.0$**: `normalizeVector()` scarta le chiavi persona e porta la somma dei pesi a $1.0$.
-3.  **Curva di apprendimento** sul numero di interazioni pesate dell'utente ($T$): il peso del vettore attivo cresce con una **iperbole saturante**, non linearmente:
-    $$W_{active} = \frac{0.85 \cdot T}{T + 50} \qquad W_{static} = 1 - W_{active}$$
-    Al raggiungimento di $T = 50$ il peso attivo è $0.425$ (non $0.85$); $0.85$ è un tetto asintotico mai raggiunto.
-4.  **Fusione e rinormalizzazione**: $V_{final}[i] = (V_{static}[i] \cdot W_{static} + V_{active}[i] \cdot W_{active}) \cdot 100$, seguita da una rinormalizzazione che riporta la somma a esattamente $100$. In scrittura `V_final` è quindi sempre un vettore di massa 100.
+### Vettore Statico (`V_static`) e Vettore Attivo (`V_active`)
+`V_static`, `V_active` e `V_final` restano nello schema Mongoose `TasteProfile`, ma l'estrazione automatica (`extractStaticDNAFromQueries`, `computeActiveDNA`, `computeFinalDNA`) è stata rimossa insieme a `dnaEngine.js`. [ProfileBuilder.js](../src/profile/ProfileBuilder.js) aggiorna `WatchHistory` e `syncStatus` senza più compilare vettori DNA; il peso dei semi per la raccomandazione vive in [src/library/seeds.js](../src/library/seeds.js) (`semiDi`, decadimento esponenziale con emivita di 60 giorni e floor `0.20`).
 
 > [!NOTE]
-> **Casi degenere**: se uno solo dei due vettori è non vuoto, quello prende il peso $1.0$ e l'altro $0$; se sono entrambi vuoti `V_final` è `{}`. Un profilo con `V_final` vuoto è un profilo *freddo*: non è un errore, cambia il comportamento di scoring (§2) e va trattato come tale nei test.
-
-> ~~Curva lineare $W_{active} = \min(T/50, 1)\cdot 0.85$~~ — **non corrisponde al codice**. Il codice applica la curva $0.85\,T/(T+50)$; la formula lineare è stata sostituita insieme alla rimozione degli assi autoriali. Se la trovi altrove (wiki, appunti, ticket), è superata.
+> **Profilo freddo**: se `V_final` è vuoto o assente, `ProfileScorer` imposta `profileMatch = null`, azzera `traktWeight` e usa il solo rating bayesiano (§2–§3).
 
 ---
 
@@ -67,7 +43,7 @@ La fusione è in [dnaEngine.js](../src/profile/dnaEngine.js) — `computeFinalDN
 Per ovviare ai limiti di latenza imposti dalle API esterne di TMDB durante la scansione di centinaia di titoli candidati, YACA realizza lo scoring in due passi di costo molto diverso: un passaggio *in RAM* su tutto il pool, e solo per i sopravvissuti un arricchimento e uno score completo.
 
 > [!IMPORTANT]
-> **Dove vive la pipeline.** I due livelli sono metodi di [src/profile/ProfileScorer.js](../src/profile/ProfileScorer.js): `calculateLightScore()` (Tier 1) e `calculateItemMatch()` (Tier 2). [scoringEngine.js](../src/engines/hybrid/scoringEngine.js) contiene solo il *punteggio ibrido di co-occorrenza* usato dal *Seed Network* e l'estrazione dei top-N generi/keyword: non orchestra nessun tier e non gestisce cache di scoring. Ogni strategia di catalogo chiama direttamente i due metodi ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L791)).
+> **Dove vive la pipeline.** I due livelli sono metodi di [src/profile/ProfileScorer.js](../src/profile/ProfileScorer.js): `calculateLightScore()` (Tier 1) e `calculateItemMatch()` (Tier 2), consumati da [src/indice/candidati.js](../src/indice/candidati.js). I vecchi moduli `scoringEngine.js` e `catalogStrategies.js` sono stati rimossi (l'estrazione dei top-N elementi vive in [src/profile/vectorElements.js](../src/profile/vectorElements.js)).
 
 ```mermaid
 graph TD
@@ -85,7 +61,7 @@ Viene eseguito sul pool totale di candidati recuperati in massa (spesso 200-300 
 *   **Nessuna chiamata API**: usa solo i dati base dell'item (ID, generi, voto e conteggio voti).
 *   **Formula generale**: `genreScore * 0.7 + bayesianScore * 0.3`, il tutto moltiplicato per il `genreAlignmentMultiplier` (§2.1) e troncato a $[0, 10]$.
 *   **Formula Hidden Gems / niche**: `(thematicScore * 0.8 + nicheVoteBonus * 0.2) * credibilityMultiplier`, dove `thematicScore = genreScore + keywordScore * 0.35 + nicheGenreBonus` ([ProfileScorer.js](../src/profile/ProfileScorer.js#L427-L435)).
-*   **Taglio**: il tetto non è un numero fisso globale ma **per strategia**, applicato *prima* delle chiamate TMDB di dettaglio perché i cap di diversità non vengano poi neutralizzati dal cutoff. Esempio: il *Seed Network* pre-diversifica il pool a 120 candidati con `finalizeHeroQualityCandidates()` ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L239-L277)).
+*   **Taglio**: non esiste un taglio globale fisso; ogni percorso applica il proprio limite ai candidati (mentre le strategie `catalogStrategies.js` e `finalizeHeroQualityCandidates()` sono state rimosse col passaggio al grafo).
 
 > [!WARNING]
 > ~~"Passa solo la metà migliore del pool, con un tetto massimo di 80"~~ — **non corrisponde più al codice**. Non esiste un taglio globale "metà con tetto 80": ogni strategia dichiara il proprio `targetSize` e il proprio set di cap (§5.C). La soglia 80 sopravvive solo come *fetch* di 80 simili per ogni seed, che è un'altra cosa.
@@ -109,7 +85,7 @@ Viene applicato solo ai sopravvissuti del Tier 1.
 > [!WARNING]
 > **I light meta di DuckDB vanno *idratati*, non alleggeriti.** `mapDuckDbRowToMeta` ([DuckDbProvider.js](../src/indice/duckDbProvider.js#L223)) è il punto in cui una riga del parquet diventa il `rawTMDB` che il Tier 2 riceve: il Tier 1 regge la selezione, ma il Tier 2 usa `keywords`, `credits` e `vote_count`. Se quei tre campi non vengono copiati il ranking non «peggiora per poco», si distrugge in silenzio: la quota tematica e quella autoriale valgono 0, il bayesiano collassa alla costante `C` (il `vote_average` non entra più) e `voteCount < 1000` è sempre vero, quindi **ogni** titolo — blockbuster compresi — incassa il +25% da indie fino a saturare a 10.
 >
-> Misurato il 20/09/2026 su `movies.parquet` con un profilo Sci-Fi (topos *time travel*): con i campi completi *Ritorno al futuro* 9.660 e *Spider-Man 3* 8.285; con i light meta **entrambi 10.000**, e il primo piano del catalogo diventa l'ordine di estrazione della query. Il parquet contiene già tutto (`keywords`, `cast`, `directors`, `vote_count`): la perdita era solo nel mapper. Il contratto è [diag.recommender.h1.lightMeta.test.js](../tests/diag.recommender.h1.lightMeta.test.js).
+> Misurato il 20/09/2026 su `movies.parquet` con un profilo Sci-Fi (topos *time travel*): con i campi completi *Ritorno al futuro* 9.660 e *Spider-Man 3* 8.285; con i light meta **entrambi 10.000**, e il primo piano del catalogo diventa l'ordine di estrazione della query. Il parquet contiene già tutto (`keywords`, `cast`, `directors`, `vote_count`): la perdita era solo nel mapper.
 2.  **Calcolo Affinità Completa** (`ProfileScorer.calculateItemMatch`), in quest'ordine:
     *   **Score tematico con curva logaritmica** (soft-cap): la somma grezza dei pesi di generi e keyword viene passata da $S$ a $S_{scored}$ con $$S_{scored} = 10.0 \cdot \left(1 - e^{-S/20}\right)$$, così il punteggio satura verso 10 senza che un solo tema dominante lo faccia esplodere. Se il profilo ha dei **cluster** (`V_clusters`), lo score è il massimo pesato per massa fra i cluster ([ProfileScorer.js](../src/profile/ProfileScorer.js#L190-L208)).
     *   ~~Asi Tematici (98%) + Asi Autoriali (2%)~~ → **non esistono più assi autoriali**: registi e cast non entrano nel DNA (§1) e il codice lo dichiara esplicitamente ([ProfileScorer.js](../src/profile/ProfileScorer.js#L232-L233)). Il genre/keyword è l'unico segnale del profilo.
@@ -149,11 +125,12 @@ Per evitare che i caroselli di raccomandazione del frontend rimangano congelati 
 
 *   Ad ogni caricamento della prima pagina del catalogo, l'addon registra la data odierna per ciascun titolo mostrato nella collezione `RecommendationImpression` (`seenDates`, un array di date univoche per utente + profilo + catalogo).
 *   In fase di scoring, viene letto il **numero di giorni distinti** in cui il titolo è apparso a schermo ($D$, non il numero di impression).
-*   Se un consiglio è apparso per almeno 3 giorni ($D \ge 3$), viene applicata una penalità di obsolescenza moltiplicativa:
-    $$Penalty = \max\left(0.2, 1.0 - (D - 2) \cdot 0.2\right)$$
-*   Il punteggio finale viene moltiplicato per questa penalità, spingendo progressivamente i contenuti vecchi verso il basso per fare spazio a nuove scoperte.
+*   Se un titolo mai visto è apparso in pagina 1 per almeno 3 giorni ($D \ge 3$) dentro una finestra di 14 giorni, viene applicato un decadimento moltiplicativo sul punteggio:
+    $$Penalty = 0.85^D$$
+    (con un fattore giornaliero deterministico $\alpha \in [0.95, 1.05]$ e reset del decadimento se il titolo non compare in home da 4 giorni).
+*   Il punteggio finale viene moltiplicato per questo fattore, spingendo progressivamente i contenuti vecchi verso il basso per fare spazio a nuove scoperte senza mai cancellarli.
 
-La funzione è `calculateImpressionPenalty(seenDays)` ([dataFetchers.js](../src/engines/hybrid/dataFetchers.js#L384-L389)) ed è applicata in tre punti delle strategie hero, durante la valutazione dei candidati e **prima** che questi vengano scelti per il catalogo: moltiplicare solo alla fine non serve a niente, perché un titolo già escluso dal pool non ha punteggio da penalizzare.
+La lettura delle impressioni vive in `leggiImpressioniRecenti` ([src/profile/impressions.js](../src/profile/impressions.js)) e il decadimento è applicato da `applicaDecadimento` ([src/pool/impressioni.js](../src/pool/impressioni.js)) sugli scaffali del grafo a valle della cache delle righe (la vecchia `calculateImpressionPenalty` in `dataFetchers.js` è stata rimossa).
 
 > [!NOTE]
 > La penalità è **volutamente dipendente dal tempo** e rende i cataloghi non riproducibili bit-per-bit a distanza di giorni. I test di scoring devono fissare `seenDates` o disattivare la lettura delle impressioni: un test che fallisce solo "domani" è un test sul tempo, non sullo score.
@@ -187,7 +164,7 @@ Tre dettagli che cambiano il risultato e non sono ovvi:
 3.  **Gli hero usano cap molto più stretti** dei default (`HERO_DIVERSITY_CAPS = { genre: 3, highMatchGenreCap: 6, director: 1, strand: 3 }`) e aggiungono un **cap di collezione/franchise pari a 1**: al massimo un film per saga. I default 10/3/3 valgono per i cataloghi non-hero.
 
 > [!TIP]
-> `applyDiversityCaps` **non riempie**: restituisce solo ciò che passa. Se il cap butta fuori 40 candidati su 100, la pagina accorcia. Per questo gli hero chiamano prima `finalizeHeroQualityCandidates()`, che ricompia il pool scegliendo a mano il candidato con il minor overflow invece di fermarsi ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L239-L277)).
+> `applyDiversityCaps` **non riempie**: restituisce solo ciò che passa. Se il cap butta fuori 40 candidati su 100, la lista si accorcia (la vecchia `finalizeHeroQualityCandidates()` in `catalogStrategies.js` è stata rimossa; oggi le righe hero sono composte dal grafo in `services/graph/` tramite [src/pool/index.js](../src/pool/index.js)).
 
 ---
 
@@ -212,25 +189,25 @@ ORDER BY <esatto prima di tutto> ASC, match_bm25(...) DESC, id ASC
 Da qui le due proprietà osservate: il titolo cercato esattamente è **#1**, e una stringa senza senso dà **0 risultati** invece di una pagina di falsi positivi. Una stringa vuota viene cortata a `1=0`.
 
 ### 6.5 Gli hero: disgiunzione e cache
-I quattro hero (*True Blend*, *Seed Network*, *Hidden Gems*, *Trakt Filtered*) condividono una cache di gruppo con chiave
+Le righe hero del feed condividono una cache di gruppo gestita da [src/pool/index.js](../src/pool/index.js) e servita da [src/stremio/hybridServing.js](../src/stremio/hybridServing.js):
 ```
-{userId}_{context}_heroes_v1_{movie|series}[_kids][_a_{politicaAnime}]
+{userId}_{context}_heroes_v17_{movie|series}[_kids][_a_{politicaAnime}]
 ```
 Contratti da non violare:
 
-*   **Disgiunzione per priorità**: i candidati vengono assegnati ai quattro blocchi nell'ordine fisso `true_blend → seed_network → hidden_gems → trakt_filtered`, ogni ID può essere preso una volta sola ([hybridRecommendations.js](../src/engines/hybridRecommendations.js#L73-L84), `:131-L152`). L'ordine dei blocchi è un requisito, non l'ordine delle richieste HTTP.
-*   **Validazione all'ingressa dalla cache**: un blocco in cache non viene servito se contiene lo stesso ID in due hero. Il numero di schema garantisce la *forma* del payload, non la sua *correttezza*: uno snapshot allocato da una versione precedente può essere ben formato e sbagliato, e viene scartato ([hybridRecommendations.js](../src/engines/hybridRecommendations.js#L156-L172)). Oggi `HERO_CACHE_SCHEMA_VERSION = 6` — alzare il numero è l'interruttore manuale per invalidare tutto.
-*   **La chiave non contiene `configVersion`**, di proposito. Metterlo significherebbe orfanare l'intera cache hero a ogni salvataggio di configurazione: misurato in produzione il 2026-10-02, 18 chiavi su 23 erano orfane e la stessa terna utente+profilo+tipo veniva ricostruita 9 volte, 21-42 s ciascuna. A proteggere la cache bastano `context`, `kidsMode`, `typeSelectors` e la **versione della chiave** — oggi `v2`, alzata dal ticket 17 perché i pool cambiano composizione (senza il bump i risultati vecchi sarebbero rimasti in cache per tutto il TTL di 7 giorni).
+*   **Disgiunzione per priorità**: i candidati vengono assegnati ai blocchi nell'ordine di `HERO_PRIORITY` ([src/pool/index.js](../src/pool/index.js#L248-L267)), ogni ID può essere preso una volta sola. L'ordine dei blocchi è un requisito, non l'ordine delle richieste HTTP.
+*   **Validazione all'ingresso dalla cache**: una voce di gruppo in cache viene scartata da `isSharedHeroCacheEntry` se non rispetta la versione di schema o il formato atteso ([src/pool/index.js](../src/pool/index.js#L269-L282)). Oggi `HERO_CACHE_SCHEMA_VERSION = 8` — alzare il numero è l'interruttore manuale per invalidare tutto.
+*   **La chiave non contiene `configVersion`**, di proposito. Metterlo significherebbe orfanare l'intera cache hero a ogni salvataggio di configurazione: misurato in produzione il 2026-10-02, 18 chiavi su 23 erano orfane e la stessa terna utente+profilo+tipo veniva ricostruita 9 volte, 21-42 s ciascuna. A proteggere la cache bastano `context`, `kidsMode`, `typeSelectors`, le versioni dell'artefatto/ricetta del grafo e **`HERO_CACHE_KEY_VERSION`** — oggi `v17` in [src/pool/index.js](../src/pool/index.js#L39).
 *   **Build concorrente unificata**: due richieste simultanee dello stesso gruppo condividono la stessa promise (`activeHeroGroupBuilds`).
-*   **Degrade dichiarato**: senza token Trakt l'hero `trakt_filtered` cade sul fallback popolare; se il fallback restituisce meno di 10 item il catalogo viene **nascosto** (`metas: []`) invece di servire una lista corta che sembrerebbe una scelta editoriale.
+*   **Degrade dichiarato**: se il grafo o il pool non producono righe, il fallback popolare usa `fetchPopularFallbackIds` ([src/pool/composer.js](../src/pool/composer.js)); per i cataloghi non-hero, se il fallback restituisce meno di 10 item il catalogo viene **nascosto** (`metas: []`) invece di servire una lista corta che sembrerebbe una scelta editoriale.
 
 ### 6.6 Due trappole che restano (cache e determinismo)
 
-**Il fallback finisce in cache come se fosse una raccomandazione.** Se un builder hero solleva, `runPoolBuilder` ([hybridRecommendations.js](../src/engines/hybridRecommendations.js#L183)) ci mette dentro i «più popolari» e il gruppo così costruito viene scritto nella cache di gruppo con TTL **7 giorni** (`RECOMMENDATIONS_CACHE_TTL_MS` in [config.js](../src/config.js)); non c'è finestra SWR, quindi il fallback resta finché il TTL non scade; lo stesso accade nel percorso non-hero, dove gli ID del fallback vengono scritti sotto la **chiave personalizzata** dell'utente ([hybridRecommendations.js](../src/engines/hybridRecommendations.js#L392-L396)). Effetto per l'utente: profilo freddo o DuckDB non pronto ⇒ «Scelti per Te» = «Film Popolari» per giorni, e nulla lo libera prima della scadenza. Il degrado è visibile solo nei log (`fallbackUsed=true`, `hiddenForInsufficientFallback`). Se un giorno si vuole chiudere il buco: il fallback va in una chiave separata, o con TTL breve e un flag che gli impedisca di sostituire il ranking vero.
+**Il fallback può finire in cache come se fosse una raccomandazione.** Nel gruppo hero, se `graphClient.scaffali` fallisce (`graphCallFailed = true`), [src/pool/index.js](../src/pool/index.js) limita il TTL di cache a 60 secondi; tuttavia nel percorso non-hero ([hybridServing.js](../src/stremio/hybridServing.js)) il fallback popolare può ancora essere scritto nella cache con TTL **7 giorni** (`RECOMMENDATIONS_CACHE_TTL_MS` in [config.js](../src/config.js)) senza finestra SWR. Effetto per l'utente: profilo freddo o DuckDB non pronto ⇒ fallback popolare servito per giorni finché il TTL non scade (visibile nei log con `fallbackUsed=true`).
 
-**Il grafo dei generi non è casuale, e non deve tornarlo.** `getKeywordsForNodes` ([HierarchicalGraph.js](../src/engines/keywords/HierarchicalGraph.js#L195-L199)) raccoglie le keyword dei figli L1 e, se sono più di 30, le **ordina alfabeticamente e tiene le prime 30**: deterministico per costruzione. La versione precedente campionava 30 keyword a caso (`sort(random).slice(0,30)`) e lo stesso nodo restituiva set diversi a ogni chiamata — misurato su 25 dei 469 nodi L2, quello con più keyword ne ha 57: pool diverso a ogni cache miss, ranking irreproducibile, cache che non colpisce. Il taglio deterministico è il contratto di [diag.recommender.h8.determinism.test.js](../tests/diag.recommender.h8.determinism.test.js).
+**Il grafo dei generi non è casuale, e non deve tornarlo.** `getKeywordsForNodes` ([HierarchicalGraph.js](../src/indice/HierarchicalGraph.js#L188-L237)) raccoglie le keyword dei figli L1 e, se sono più di 30, le **ordina alfabeticamente e tiene le prime 30**: deterministico per costruzione. La versione precedente campionava 30 keyword a caso (`sort(random).slice(0,30)`) e lo stesso nodo restituiva set diversi a ogni chiamata — misurato su 25 dei 469 nodi L2, quello con più keyword ne ha 57: pool diverso a ogni cache miss, ranking irreproducibile, cache che non colpisce. Il taglio deterministico è il contratto di [diag.recommender.h8.determinism.test.js](../tests/diag.recommender.h8.determinism.test.js).
 
-> La suite `tests/diag.recommender.*` è nata come contratto rosso-capace della diagnosi del motore (20/09/2026): ogni file fissa un invariante scoperto in quel debugging e deve restare verde. L'inventario è in [TESTING_UTILITIES.md §1](TESTING_UTILITIES.md#la-suite-di-contratto-diagrecommender).
+> La suite `tests/diag.recommender.*` è nata come contratto rosso-capace della diagnosi del motore (20/09/2026): oggi restano `h5.pagination` e `h8.determinism` (vedi [TESTING_UTILITIES.md §1](TESTING_UTILITIES.md#la-suite-di-contratto-diagrecommender)).
 
 ---
 
@@ -260,7 +237,7 @@ La regola canonica è in [identita.js](../src/anime/identita.js#L1-L16): un cont
 | `neutral` | 1.00 | 1.00 |
 | `exclude` | 0.40 | 1.00 |
 
-Il moltiplicatore è applicato al punteggio VSM **e** al punteggio ibrido dei seed ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L1269-L1273)).
+Il moltiplicatore è applicato al punteggio VSM in `ProfileScorer.calculateItemMatch` ([ProfileScorer.js](../src/profile/ProfileScorer.js#L257-L285)).
 
 > [!IMPORTANT]
 > Sotto `favored` il non-anime scende a **0.85** (ticket 17). Prima restava a 1.00, quindi la «preferenza» era un vantaggio del 15% che il fattore qualità bayesiano e il cap di diversità cancellavano senza sforzo: misurato, un profilo con DNA anime riceveva ~10% di anime nei hero — la stessa quota di un profilo dichiaratamente non-anime.
@@ -275,11 +252,6 @@ Gli stessi `typeSelectors` filtrano i **cataloghi**, non solo i punteggi: `isCat
 
 ### 7.4 Come la politica anime governa i pool dei hero
 
-Quattro innesti, tutti a **costo zero di chiamate TMDB** (le sorgenti sono DuckDB), aggiunti dal ticket 17 senza toccare gli algoritmi dei quattro builder:
+La politica anime (`resolveAnimePolicy`) continua a governare il filtro dei semi e i parametri passati al grafo in [src/pool/index.js](../src/pool/index.js), oltre ai sotto-filoni anime (`strand:anime:<genere>`) e al cap dedicato `animeStrand` in [ProfileScorer.js](../src/profile/ProfileScorer.js#L433-L541). I vecchi quattro innesti su `catalogStrategies.js` sono stati superati con la rimozione delle strategie ibride legacy; rimane il moltiplicatore simmetrico (§7.2) in `ProfileScorer`.
 
-1.  **Clausola anime nel canale Generi Primari** ([catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L686-L691)): vale anche sotto `favored`, non solo sotto `only`. Prima, con `favored`, quel canale pescava 200 titoli di qualità e 200 di popolarità **senza alcun filtro anime**: fino a 400 blockbuster live-action nel pool a monte.
-2.  **Sotto-filoni anime** ([ProfileScorer.js](../src/profile/ProfileScorer.js#L465-L472)): gli anime non collidono più tutti su un unico `strand:anime`, ma su `strand:anime:<genere>` con un cap dedicato (`animeStrand`, [catalogStrategies.js](../src/engines/hybrid/catalogStrategies.js#L58)). Prima il cap rigido a 3 si saturava subito e l'overflow (`strandOverflow * 200`, `:215`) faceva vincere i non-anime nel refill.
-3.  **Moltiplicatore simmetrico**: vedi la tabella in §7.2.
-4.  **I due fallback di `buildFilteredCatalog`** (`:765`, `:811`) ricevono `effectiveTypeSelectors` invece dei `typeSelectors` grezzi: prima, in caso di svuotamento, la fallback chain perdeva l'intento anime del profilo.
-
-Effetto misurato su un profilo con DNA anime: la quota anime in pagina 1 passa dal **15% al 100%** (soglia di accettazione ≥ 80%). La misura è stata fatta sui dati locali; la conferma in produzione è la verifica end-to-end dopo il deploy.
+Effetto misurato sul profilo con DNA anime (prima della migrazione al grafo): la quota anime in pagina 1 passava dal **15% al 100%** (soglia di accettazione ≥ 80%). La misura era stata fatta sui dati locali.

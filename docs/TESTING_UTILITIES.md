@@ -36,8 +36,6 @@ I file all'interno di [tests/](../tests) coprono diverse aree critiche:
 
 4. **Altri test significativi**:
    - `addonConfigCatalogSchema.test.js`: Verifica l'integrità dello schema di configurazione dell'addon e dei cataloghi memorizzati. Copre anche la **tolleranza legacy**: un profilo salvato con catalogo `source: 'merged'` o `presentation_strategy: 'interleave'` (funzionalità rimosse) si carica senza errori.
-   - `dnaExtractor.test.js`: Controlla l'estrazione del DNA (interessi e preferenze) dell'utente dai suoi metadati di visione.
-   - `catalogStrategies.test.js`: Verifica le strategie di generazione dei cataloghi con DuckDB e filtri SQL nativi.
    - `retireTmdbScoringData.test.js`: Certifica il pensionamento del modello `TmdbScoringData` in favore del database locale Parquet.
 
 **Suite nate dalla tornata del 06/10/2026** (ognuna difende un invariante scoperto lavorando, non solo un comportamento):
@@ -51,23 +49,16 @@ I file all'interno di [tests/](../tests) coprono diverse aree critiche:
 | `libraryWatchedService.test.js` · `libraryWatchedEndpoint.test.js` | Che anteprima ed esecuzione contino la **stessa cosa**, e che il tombstone abbia `_mtime` fresco. |
 | `libraryReorder.test.js` | Che il riordino scriva `libraryOrder` **senza toccare** `_ctime`/`_mtime` e senza push a Stremio. |
 | `heroAnimeFavoredSeam.test.js` | Le quattro leve anime dei hero, con la quota attesa ≥ 80% in pagina 1. |
-| `dnaCharacterization.test.js` · `dnaEngineExtraction.test.js` (in `tests/characterization/`) | Il comportamento del motore DNA **congelato prima dell'estrazione** (40 test golden master) e la **purezza** del modulo, `globalDfCache` per identità compresa. Sono l'unica suite in una sottocartella: stanno lì perché il loro contratto è «il motore si è mosso senza cambiare», non «questa funzione fa X». |
-| `dnaScalesInvariant.test.js` | Che le **tre convenzioni di normalizzazione** del DNA restino distinte (somma 100 = persistita, somma 1 = interna, norma euclidea 1 = coseno) e che i **due percorsi di scrittura** di `V_active` restino consistenti. Non verifica cosa fa una funzione: verifica che nessuno le unifichi «per pulizia» rompendo i pesi dei profili salvati. |
 | `ticket14TitlePolicy.test.js` | La policy `IT → EN → JA` in ingestione e la lettura dei parquet vecchi senza le colonne nuove. |
 
 ### La suite di contratto `diag.recommender.*`
 
-Sette file con prefisso `diag.recommender.` ([tests/](../tests)) sono nati il **20/09/2026** dalla diagnosi statica del motore di raccomandazione. Non sono test di regressione "prima/dopo": sono **contratti scritti prima della fix, quando fallivano**. Oggi devono restare verdi e valgono come documentazione eseguibile — se uno diventa rosso senza che il comportamento sia cambiato di proposito, il bug è tornato.
+Due file con prefisso `diag.recommender.` ([tests/](../tests)) sopravvivono dalla diagnosi statica del 20/09/2026 (gli altri sono stati rimossi con il vecchio motore DNA e le strategie ibride):
 
 | File | Invariante che fissa |
 |---|---|
-| `diag.recommender.h1.lightMeta.test.js` | Gli item che arrivano a `calculateItemMatch` portano `keywords`, `credits` e `vote_count`: i light-meta non possono essere alleggeriti ([ALGORITHMS.md §2](ALGORITHMS.md#2-il-ciclo-del-two-tier-scoring)). |
-| `diag.recommender.h2.activeVectorSource.test.js` | Il DNA che alimenta `V_active` viene dal parquet DuckDB, non dalla collection `TmdbScoringData` (pensionata: zero insert dal 02/06/2026, zero update dal 21/07/2026). |
 | `diag.recommender.h5.pagination.test.js` | `skip=0` e `skip=20` restituiscono insiemi di ID **disgiunti** sulle pipeline multi-query: le pagine non si ripetono e non si saltano. |
-| `diag.recommender.h6.scoringMix.test.js` | Nel *Seed Network* il punteggio ibrido è normalizzato sulla scala 0–10 del VSM: il VSM resta il primo criterio di ordinamento. |
 | `diag.recommender.h8.determinism.test.js` | Due chiamate a `getKeywordsForNodes` sullo stesso nodo (>30 keyword) restituiscono lo stesso set. |
-| `diag.recommender.h9.injectProfile.test.js` | `with_genres: '35,18'` resta un AND: iniettare i generi del profilo non deve trasformarlo in OR. |
-| `diag.recommender.h11.diversity.test.js` | Il top-k non collassa su un solo genere e i cap di diversità vengono applicati davvero. |
 
 Esecuzione: `npx jest tests/diag.recommender`.
 
@@ -93,7 +84,7 @@ ispezione e svuotamento cache si fanno dalle rotte admin (`GET /api/admin/metric
 
 ### [push-diff-in-coda.js](../scripts/push-diff-in-coda.js)
 Legge `ita_annotations.diff.json` (l'artefatto del diff di doppiaggio scritto da
-`services/doppiaggi-source`) e spinge ogni cambiamento nella **coda degli eventi** (`src/cache/codaEventi.js`):
+`services/doppiaggi-source`) e spinge ogni cambiamento nella **coda degli eventi** (`src/posters/codaEventi.js`):
 i poster composti di un titolo che è diventato (o ha smesso di essere) doppiato vanno rifatti.
 La deduplica è della coda, quindi rilanciare lo script sullo stesso artefatto non raddoppia nulla.
 Un file assente, illeggibile o malformato è una condizione attesa: lo dice e esce con 0 (gira in un timer).

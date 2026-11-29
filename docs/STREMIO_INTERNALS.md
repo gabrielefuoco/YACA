@@ -68,8 +68,8 @@ Invece di lente chiamate HTTP live verso API esterne, l'app non scarica nulla in
 2. **Fribb (`anime-list-mini`)**: Mapping incrociato diretto per Kitsu ID, AniDB, AniList, MAL e TMDB (inclusi film).
 3. **Lookup O(1) e Indici RAM**: Lo store popola un `Set` di TMDB ID anime per lookup a tempo costante (`isAnimeTmdbId(tmdbId)`) e aggiorna la tabella in-memory `anime_mappings` di DuckDB per consentire filtri nativi zero-latency (`F.anime`).
 
-#### 3. Idratazione Episodica e Consensus Voting in `metaHandler`
-All'interno di [metaHandler.js](../src/handlers/metaHandler.js):
+#### 3. Idratazione Episodica e Consensus Voting in `src/stremio/meta.js`
+All'interno di [meta.js](../src/stremio/meta.js):
 - Per le serie TV anime, YACA scarica la griglia episodi da TMDB (`resolveAnimeEpisodes`) e poi applica `applyKitsuMappingToMeta`:
 - Ogni episodio TMDB viene risolto tramite `animeMappingStore.resolveKitsu(tmdbId, season, episode)` applicando un algoritmo di **consensus voting** ponderato tra i provider.
 - Se risolto con successo, l'ID dell'episodio per Stremio diventa `kitsu:{kitsuId}:{kitsuEpisode}` (compatibile con i tracker Torrentio/Anime Kitsu). In caso di collisione o assenza di mapping, viene mantenuto l'ID TMDB nativo come fallback di sicurezza.
@@ -102,7 +102,7 @@ Per evitare leak del token dell'utente (UUID) nei log o nei referral del browser
 
 ### C. Il tetto di 8 KB del manifest — l'unico limite che YACA non presidia
 
-Il protocollo ha un tetto rigido: **il manifest serializzato non può superare 8192 byte**. L'SDK ufficiale (`stremio-addon-sdk/src/builder.js`) lo controlla e *lancia* un errore. Il tetto esiste anche lato backend Stremio, ed è quello che morde davvero: `updateStremioAddonCollection` chiama `POST /api/addonCollectionSet` ([src/utils/stremioAddon.js](../src/utils/stremioAddon.js#L124)) e se il descriptor eccede la quota riceve `{"error":"Max descriptor size reached"}` — l'addon semplicemente **non viene salvato** nell'account, senza alcun messaggio utile lato YACA.
+Il protocollo ha un tetto rigido: **il manifest serializzato non può superare 8192 byte**. L'SDK ufficiale (`stremio-addon-sdk/src/builder.js`) lo controlla e *lancia* un errore. Il tetto esiste anche lato backend Stremio, ed è quello che morde davvero: `updateStremioAddonCollection` chiama `POST /api/addonCollectionSet` ([src/stremio/collection.js](../src/stremio/collection.js#L121)) e se il descriptor eccede la quota riceve `{"error":"Max descriptor size reached"}` — l'addon semplicemente **non viene salvato** nell'account, senza alcun messaggio utile lato YACA.
 
 YACA non usa l'SDK (Express nativo), quindi **non esiste nessun guard**: oggi il tetto si scopre solo quando il sync dell'account fallisce. I pesi reali misurati il 20/09/2026 (`JSON.stringify` + `Buffer.byteLength` sul manifest simulato di `src/api/stremio.js`):
 
@@ -128,7 +128,7 @@ La regola operativa: **oltre ~25 preset selezionati il manifest va tenuto sotto 
 
 Un catalogo, un meta o uno stream senza risultati si rispondono **sempre con 200** e il payload vuoto (`{metas: []}`, `{meta: null}`, `{streams: []}`). Un 4xx/5xx viene interpretato dal client come *addon rotto* e mostra un banner rosso, disaccoppiando l'addon per qualche tempo.
 
-YACA è conforme: `handle` sconosciuto, contenuto assente ed eccezione runtime producono tutti 200 con payload vuoto ([stremio.js](../src/api/stremio.js#L365), `:399`, `:436`, e i `catch` a `:391`, `:430`). L'unica risposta non-200 del protocollo è il **manifest** con handle sconosciuto (400, `src/api/stremio.js:341`).
+YACA è conforme: `handle` sconosciuto, contenuto assente ed eccezione runtime producono tutti 200 con payload vuoto (in [stremio.js](../src/api/stremio.js): manifest radice con 200 su handle sconosciuto, `{ metas: [] }`, `{ meta: null }`, `{ streams: [] }`).
 
 Lo stesso vale per la cache: i valori di `Cache-Control` sono in **secondi** (`max-age=60` = un minuto), e `stale-while-revalidate` / `stale-if-error` **non vengono mai emessi**: lo SWR di YACA è interamente interno (L1 RAM + L2 Redis), il client e i proxy davanti non lo vedono.
 

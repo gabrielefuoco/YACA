@@ -36,7 +36,7 @@ A partire dalla ristrutturazione architetturale di ottobre 2026, il calcolo dell
 |  [services/graph/servizio.py] (HTTPServer nativo, single worker)              |
 |          |                                                                    |
 |          v                                                                    |
-|  [services/graph/motore.py] + [camminata.py] + [bubbles.py]                   |
+|  [services/graph/runtime/engine.py] + [interessi.py] + [camminata.py]          |
 |          |                                                                    |
 |          v                                                                    |
 |  Volume read-only: /app/services/graph/data (:ro)                             |
@@ -158,7 +158,7 @@ In [src/pool/index.js:156](../src/pool/index.js#L156):
 - Le 4 strategie storiche (`true_blend`, `seed_network`, `hidden_gems`, `trakt_filtered`) sono state **completamente ritirate** (Ticket 46).
 - `HERO_STRATEGIES` contiene oggi un'unica strategia attiva: **`graph_rows`**, con `additive: true`. Essa
   estrae i semi dalla libreria (`semiDi` da `src/library/`, che dal ticket 17 consegna anche il **tipo** di
-  ogni seme), interroga il servizio Python via `graphClient.raccomanda`
+  ogni seme), interroga il servizio Python via `graphClient.scaffali`
   ([src/clients/graphClient.js](../src/clients/graphClient.js)), e assegna i titoli calcolati alle **dieci**
   famiglie hero (venti cataloghi, uno per medium): `yaca_mondi`, `yaca_passo_fuori`, `yaca_uscite_nuove`,
   `yaca_nicchia_di_qualita`, `yaca_classici`, `yaca_ultime_visioni`, `yaca_punti_incontro`,
@@ -202,7 +202,7 @@ Cinque trappole insidiose sono state scoperte e pagate durante lo sviluppo. Sono
 - **La soluzione**:
   1. `HERO_CACHE_KEY_VERSION` è stata alzata a **`v15`** ([src/pool/index.js:32](../src/pool/index.js#L32)).
   2. La chiave di cache incorpora l'hash restituito da `GET /health` (`_art_<sha>_ric_<sha>`).
-  3. Se `graphClient.raccomanda` fallisce (timeout, 503 o connessione rifiutata), il pool assegna righe vuote ma imposta `graphCallFailed = true`. In tal caso, [src/pool/index.js:433-437](../src/pool/index.js#L433-L437) salva la cache con un **TTL transitorio di soli 60 secondi**, prevenendo l'avvelenamento a lungo termine.
+  3. Se `graphClient.scaffali` fallisce (timeout, 503 o connessione rifiutata), il pool assegna righe vuote ma imposta `graphCallFailed = true`. In tal caso, [src/pool/index.js:433-437](../src/pool/index.js#L433-L437) salva la cache con un **TTL transitorio di soli 60 secondi**, prevenendo l'avvelenamento a lungo termine.
 
 ### Trappola 2: Il Cap Prima o Dopo i Filtri (`anime: exclude`)
 - **Il problema (Ticket 38)**: Il feed eseguiva `.slice(0, 20)` sui candidati *prima* dell'idratazione e dell'applicazione dei filtri di tipo. Per un profilo con selettore `anime: 'exclude'`, se 18 dei primi 20 titoli del pool erano anime, il filtro post-fetch scartava i 18 anime lasciando solo **2 serie** nella riga di Stremio.
@@ -223,12 +223,12 @@ Cinque trappole insidiose sono state scoperte e pagate durante lo sviluppo. Sono
 
 ---
 
-## 🚧 7. Superficie Client / Frontend (*In Movimento*)
+## 🚧 7. Superficie Client / Frontend
 
 > [!NOTE]
-> La superficie API esposta al frontend web è attualmente **in movimento** (Ticket 10 e Ticket 11 della mappa confini).
-> - Il client dismette le chiamate infrastrutturali dirette (`/api/tmdb/*`, `/api/sync/*`, `/api/clear-cache`).
-> - La comunicazione migra verso risorse pure di dominio: `GET /api/dashboard`, `POST /api/dashboard/save`, `POST /api/mondi`, protette da autenticazione cookie-session ([src/api/middleware/sessione.js](../src/api/middleware/sessione.js)) con blocco delle vulnerabilità IDOR riscontrate sui vecchi parametri `userId`.
+> La superficie API esposta al frontend web usa esclusivamente le risorse pure di dominio (Ticket 10 e Ticket 11):
+> - Il client ha dismesso le chiamate infrastrutturali dirette (`/api/tmdb/*`, `/api/sync/*`, `/api/clear-cache`).
+> - Tutte le chiamate passano dalle rotte di dominio `/api/profilo/*`, `/api/configurazione/*`, `/api/ricerca` e `/api/auth/*`, protette da autenticazione cookie-session ([src/api/middleware/sessione.js](../src/api/middleware/sessione.js)) senza parametri `userId` dal client.
 
 ---
 
@@ -244,7 +244,7 @@ Cinque trappole insidiose sono state scoperte e pagate durante lo sviluppo. Sono
 > `yaca_mondi_*` · `yaca_passo_fuori_*` · `yaca_uscite_nuove_*` · `yaca_nicchia_di_qualita_*` ·
 > `yaca_classici_*` · `yaca_ultime_visioni_*` · `yaca_punti_incontro_*` · `yaca_micro_cluster_1_*` ·
 > `yaca_micro_cluster_2_*` · `yaca_micro_cluster_3_*`.
-> Il comando che lo prova: `node -e "console.log(require('./src/catalog/registry').getHeroPoolSpec().heroPriority)"`.
+> Il comando che lo prova: `node -e "console.log(require('./src/catalog/registry.js').getHeroPoolSpec().heroPriority)"`.
 >
 > **Due cose sono dichiaratamente spente in produzione** (e lo dicono nel payload):
 > i **filtri a monte** (ticket 12) e l'**anti-monopolio saga/regista** (ticket 04) aspettano un artefatto
@@ -255,8 +255,8 @@ Cinque trappole insidiose sono state scoperte e pagate durante lo sviluppo. Sono
 1. **Bacino appiattito ("Il tuo mondo")**: Unione delle prime *K* bolle accese (≥80% della massa) e dei loro vicini in un set unico, con pavimento di qualità adattivo (`VAVE >= 6.4`, voti parametrati sul canone del profilo) e ranking combinato attivazione/voto bayesiano.
 2. **Gemme nascoste relative al profilo**: Soglie di popolarità e voti non più fisse per tutti, ma relative al baricentro del bacino dell'utente, normalizzate sulla media voto della bolla.
 3. **Classici imperdibili del tuo mondo**: High-consensus ad alta attivazione nel bacino dell'utente (70% attivazione, 30% voto bayesiano).
-4. **Recenza come selezione ("Sul filo delle ultime visioni")**: Seconda diffusione con PageRank dedicato sui soli semi recenti (`>= 3`, `ULTIME_VISIONI_MIN_SEMI`) e bacino appiattito dalle bolle accese da **quella** camminata (max 4), stesso pavimento e stesso ranking di «il tuo mondo». **Esiste nel motore** dal ticket 07 (contratto: campo `semi[].recente`, risposta: lista `ultime_visioni`, `semi.recenti`); la riga **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_ultime_visioni_movies`/`_series`), anche se spenta di default (vedi la nota qui sopra e il ticket 20); le rotte `/api/mondi` e `/api/bolle` la restituiscono vuota perché non mandano flag di recenza. Con meno di 3 semi recenti la riga si dichiara vuota col motivo, invece di sparire.
-5. **Micro-cluster dei filoni**: Partizionamento dei semi in cluster indipendenti con diffusioni separate, per non schiacciare i gusti minoritari sotto il filone dominante. **Esiste nel motore** dal ticket 08 (righe `micro_cluster_1..3`, con `cluster_id`, `titoli_seme` e `quota_peso`): una diffusione per filone, bacino appiattito e stesso pavimento. il contratto porta `cluster_id`, `titoli_seme` e `quota_peso`; la riga è nel payload delle rotte `/api/mondi` e `/api/bolle` e **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_micro_cluster_{1,2,3}_movies`/`_series`: tre slot fissi, un filone assente lascia lo slot vuoto). Con meno di 3 semi o del 10% del peso un filone si scarta (e lo dichiara nei log); con un solo filone esce **una** riga, non tre inventate.
+4. **Recenza come selezione ("Sul filo delle ultime visioni")**: Seconda diffusione con PageRank dedicato sui soli semi recenti (`>= 3`, `ULTIME_VISIONI_MIN_SEMI`) e bacino appiattito dalle bolle accese da **quella** camminata (max 4), stesso pavimento e stesso ranking di «il tuo mondo». **Esiste nel motore** dal ticket 07 (contratto: campo `semi[].recente`, risposta: lista `ultime_visioni`, `semi.recenti`); la riga **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_ultime_visioni_movies`/`_series`), anche se spenta di default (vedi la nota qui sopra e il ticket 20). Con meno di 3 semi recenti la riga si dichiara vuota col motivo, invece di sparire.
+5. **Micro-cluster dei filoni**: Partizionamento dei semi in cluster indipendenti con diffusioni separate, per non schiacciare i gusti minoritari sotto il filone dominante. **Esiste nel motore** dal ticket 08 (righe `micro_cluster_1..3`, con `cluster_id`, `titoli_seme` e `quota_peso`): una diffusione per filone, bacino appiattito e stesso pavimento; il contratto porta `cluster_id`, `titoli_seme` e `quota_peso`, e la riga **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_micro_cluster_{1,2,3}_movies`/`_series`: tre slot fissi, un filone assente lascia lo slot vuoto). Con meno di 3 semi o del 10% del peso un filone si scarta (e lo dichiara nei log); con un solo filone esce **una** riga, non tre inventate.
 6. **Punti d'incontro (Crossover)**: Media geometrica dell'attivazione tra filoni distinti per far emergere titoli ponte. **Esiste nel motore** dal ticket 09 (`punti_incontro_1..3`, `coppia_id`, `fallback`): le camminate sono quelle dei micro-cluster, quindi zero PageRank in più; con un filone solo, i due mondi più lontani che hanno semi, e se non ci sono due sponde la riga si dichiara vuota col motivo. Arriva ai cataloghi Stremio dal ticket 13, in **un solo** catalogo (`yaca_punti_incontro_movies`/`_series`): le tre coppie si uniscono senza doppioni.
 7. **Riparazione Nuove Uscite**: Collocazione offline delle uscite recenti (`collocator.py`) in cache `uscite-collocate.npz` per eliminare il vuoto sistematico e la soppressione silenziosa. **Esiste nel motore** dal ticket 10. La cache si genera con `python -m graph.uscite` (Parquet TMDB + collocatore; `vote_count >= 30`, `vote_average >= 6.2`, anno `>= USCITE_NUOVE_DAL`) **dove ci sono i Parquet e gli artefatti dei centroidi** — cioè sul mate, con `/srv/yaca/.cache/tmdb` presente — e il file prodotto va depositato in `/srv/yaca/services/graph/data/`: quel mount è **read-only** nel container, quindi il servizio non può generarlo da solo, e finché non c'è la riga degrada dichiarandolo (`fonte: canone`). A runtime `score = attivazione del mondo × confidenza × qualità bayesiana`; l'imbuto include i **vicini** dei mondi accesi. La riga è già servita da Stremio (`yaca_uscite_nuove_movies`/`_series`): con la cache si riempie di uscite vere, senza cache arriva vuota ma dichiarata.
    - `fonte` (`collocate`/`canone`), `candidati` (cache: le uscite del medium; canone: quelle recenti nel bacino), `nel_bacino`, `gia_visti`, `senza_attivazione`, `scartati_pavimento` (scarti del builder, dal suo `meta`) e `motivo` (anche a riga piena, se la fonte è il canone).

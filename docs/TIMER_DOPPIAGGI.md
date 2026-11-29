@@ -125,7 +125,7 @@ cat /var/lib/docker/volumes/yaca_tmdb/_data/ita_annotations.diff.json
 ```
 
 Dal lato dell'app, `scripts/push-diff-in-coda.js` legge quell'artefatto e mette in coda
-(`src/cache/codaEventi.js`) un evento per ogni cambiamento, così i poster vengono ricomposti senza
+(`src/posters/codaEventi.js`) un evento per ogni cambiamento, così i poster vengono ricomposti senza
 aspettare il TTL.
 
 **Dal 04/10/2026 la push è dentro il giro** (`ops/yaca-doppiaggi.sh`, passo 8), non più un comando a

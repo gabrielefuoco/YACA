@@ -6,7 +6,7 @@ mai stata applicata. Contesto completo: `.scratch/qc-cataloghi/ricerche/05-segna
 
 ## Il problema, misurato
 
-In `src/engines/hybrid/catalogStrategies.js:82`:
+In `src/library/seeds.js:14` (originariamente in `catalogStrategies.js:82`):
 
 ```javascript
 const SEED_SIGNAL_LIMITS = Object.freeze({ loved: 20, liked: 15, watched: 15, library: 15 });

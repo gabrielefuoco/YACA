@@ -187,7 +187,7 @@ cambierebbe ogni giorno lo stesso.
 
 ### Il meccanismo
 
-`src/handlers/catalogHandler.js:138-164`:
+`src/catalog/catalogDefinition.js:11-33,86-140`:
 
 ```js
 /**
@@ -206,7 +206,7 @@ function chiaveCache(catalogMeta) {   // equivalente attuale: cache.deriva(build
 }
 ```
 
-e `src/handlers/catalogHandler.js:445-447`:
+e `src/stremio/catalogHandler.js:116-129`:
 
 ```js
 // Check Full CACHE Request. La chiave nasce DOPO la risoluzione del catalogo,
