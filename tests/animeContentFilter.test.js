@@ -419,3 +419,45 @@ describe('TICKET 13: Filtro dei contenuti anime dentro i cataloghi', () => {
     });
 });
 
+
+describe('watchlist e selettore anime (decisione del 29/11/2026)', () => {
+    it('la watchlist serie non compare su un profilo anime, la watchlist anime sì', () => {
+        const { buildManifest } = require('../src/stremio');
+        const config = {
+            userId: 'u-wl',
+            addonUuid: 'u-wl',
+            activeProfileId: 'anime',
+            profiles: [{
+                id: 'anime',
+                name: 'Anime',
+                settings: { typeSelectors: { film: false, serie: false, anime: 'only' }, selectedPresets: [] },
+                catalogs: []
+            }],
+            customCatalogs: []
+        };
+        const manifest = buildManifest(config, 'http://localhost:7000', 'u-wl', { shelves: [] });
+        const ids = manifest.catalogs.map(c => c.id);
+        expect(ids).toContain('yaca_watchlist_anime');
+        expect(ids).not.toContain('yaca_watchlist_series');
+        expect(ids).not.toContain('yaca_watchlist_movies');
+    });
+
+    it('su un profilo «No Anime» la watchlist anime sparisce e quella serie resta', () => {
+        const { buildManifest } = require('../src/stremio');
+        const config = {
+            userId: 'u-wl2',
+            addonUuid: 'u-wl2',
+            activeProfileId: 'noanime',
+            profiles: [{
+                id: 'noanime',
+                name: 'No Anime',
+                settings: { typeSelectors: { film: true, serie: true, anime: 'exclude' }, selectedPresets: [] },
+                catalogs: []
+            }],
+            customCatalogs: []
+        };
+        const ids = buildManifest(config, 'http://localhost:7000', 'u-wl2', { shelves: [] }).catalogs.map(c => c.id);
+        expect(ids).toContain('yaca_watchlist_series');
+        expect(ids).not.toContain('yaca_watchlist_anime');
+    });
+});

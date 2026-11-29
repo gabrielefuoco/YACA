@@ -3,7 +3,10 @@ const {
     SORT_MAP,
     getSortByValue
 } = require('../catalog/catalogSorting');
-const { isCatalogConformant } = require('../catalog/catalogKind');
+const { isCatalogConformant, getCatalogKind } = require('../catalog/catalogKind');
+
+/** I cataloghi della libreria personale: sono gli unici che seguono il selettore anime. */
+const WATCHLIST_IDS = new Set(['yaca_watchlist_movies', 'yaca_watchlist_series', 'yaca_watchlist_anime']);
 const { catalogDefinitionsFromShelves } = require('../catalog/registry');
 
 const defaultExtra = [{ name: 'skip' }];
@@ -144,9 +147,21 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
     const typeSelectors = leve ? selettoriDaLeve(leve) : profile?.settings?.typeSelectors;
     // Un solo predicato di conformità per tutto il manifest: con il flag acceso
     // è la modalità (anime + medium), altrimenti sono i selettori del profilo.
-    const conforme = (catalogo) => (leve
-        ? conformeAlModo(catalogo, leve)
-        : isCatalogConformant(catalogo, typeSelectors));
+    const conforme = (catalogo) => {
+        if (leve) return conformeAlModo(catalogo, leve);
+        const id = typeof catalogo === 'string' ? catalogo : catalogo?.id;
+        // La **watchlist** rispetta il selettore anime (decisione del 29/11/2026): «Le serie della
+        // tua watchlist» non compare su un profilo anime, e la watchlist anime non compare su un
+        // profilo «No Anime». Le altre utility e le ricerche restano sempre visibili: il loro
+        // `isAlwaysVisible` e' una regola dei ticket 13/14 e non si tocca.
+        if (WATCHLIST_IDS.has(id)) {
+            const anime = typeSelectors?.anime;
+            const kind = getCatalogKind(id);
+            if (anime === 'only' && kind.anime !== 'yes') return false;
+            if (anime === 'exclude' && kind.anime !== 'no') return false;
+        }
+        return isCatalogConformant(catalogo, typeSelectors);
+    };
 
     // Filter: only show hero catalogs if they are enabled in the active profile's selectedPresets
     // and conformant to typeSelectors.
@@ -179,7 +194,18 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
             // Una sola ricerca. Il nome porta la sintassi: in Stremio è l'unico posto visibile.
             { id: 'yaca_search_standard', type: 'movie', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
             { id: 'yaca_search_standard', type: 'series', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
-            ...WATCHLIST_CATALOGS.map(c => ({ ...c })),
+            // La watchlist segue il selettore anime: la riga serie non compare su un profilo anime
+            // e la riga anime non compare su un profilo «No Anime». Le altre restano sempre.
+            ...WATCHLIST_CATALOGS
+                .filter(c => {
+                    const anime = typeSelectors?.anime;
+                    if (!anime) return true;
+                    const kind = getCatalogKind(c.id);
+                    if (anime === 'only') return kind.anime === 'yes';
+                    if (anime === 'exclude') return kind.anime === 'no';
+                    return true;
+                })
+                .map(c => ({ ...c })),
             ...activeHeroCatalogs
         ];
 
