@@ -19,6 +19,9 @@
  * rispetto al meta esistente, **non si sovrascrive** e si restituisce `reason: 'guard'`. È una regola del
  * *file* (l'ultimo valido resta valido); il **merge** nel catalogo ha invece scelto di non bloccare mai
  * il dump — sono due posti diversi, con due decisioni diverse.
+ *
+ * SEMANTICA DEL FLAG: `ita` = «disponibile in italiano» (doppiaggio documentato da Antonio Genna /
+ * AnimeUnity / resolver TMDB oppure `original_language = 'it'`). Badge, poster e filtro leggono lo stesso flag.
  */
 
 const fs = require('fs');
@@ -132,7 +135,8 @@ async function writeAnnotations(annotations, opts = {}) {
         generatedAt: new Date().toISOString(),
         source: opts.source || 'antoniogenna.net/doppiaggio',
         file: path.basename(outputPath),
-        counts
+        counts,
+        ...(opts.extraMeta && typeof opts.extraMeta === 'object' ? opts.extraMeta : {})
     };
     fs.writeFileSync(metaPath, `${JSON.stringify(meta, null, 1)}\n`, 'utf8');
 

@@ -43,7 +43,9 @@ const DEFAULT_FILENAME = 'ita_annotations.diff.json';
  * 5.000 poster da rifare in un colpo non è un lavoro, è un incidente. Non blocchiamo (il numero
  * vero resta nel file e nel log: nasconderlo sarebbe peggio), ma gridiamo.
  */
-const CAP_CAMBI = 5000;
+// Il primo giro dopo la correzione dell'animazione e la regola sugli originali italiani
+// produce migliaia di cambi legittimi: un tetto a 5.000 troncherebbe proprio quel report.
+const CAP_CAMBI = 20000;
 
 /** Il badge che il core mette sulla card di un titolo doppiato (`StremioFormatter`: `ITA` secca). */
 const BADGE_ITA = 'ITA';

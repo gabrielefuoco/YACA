@@ -91,7 +91,52 @@ test('parse.js - Estrazione da fixture HTML e filtro cartelle escluse', () => {
 test('parse.js - Mappatura zone -> tipo', () => {
     assert.equal(zoneToType('film'), 'movie');
     assert.equal(zoneToType('film-1'), 'movie');
+    assert.equal(zoneToType('film-corti'), 'movie');
+    assert.equal(zoneToType('film-mini'), null);
+    assert.equal(zoneToType('anim-film-1.htm'), 'movie');
     assert.equal(zoneToType('telefilm'), 'series');
     assert.equal(zoneToType('anim'), 'series');
     assert.equal(zoneToType('soap'), 'series');
+});
+
+test('parse.js - anim-film, qualificatore generico, ordine (YYYY)/(The) e parseDetailMeta delimitato', () => {
+    const { parseDetailMeta } = require('../src/parse');
+    const html = '<a href="film/pinocchio.htm">Pinocchio (Disney)</a><a href="film1/frozen.htm">Frozen - Il regno di ghiaccio</a>';
+    const entries = parseIndexPage(html, 'anim-film-2.htm');
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].type, 'movie');
+    assert.equal(entries[0].isAnimZone, true);
+    assert.equal(entries[0].key, 'pinocchio disney');
+    assert.equal(entries[0].baseKey, 'pinocchio');
+    assert.equal(entries[0].qualifierHint, 'disney');
+    assert.equal(entries[1].zone, 'anim-film');
+    assert.equal(entries[1].type, 'movie');
+
+    // (YYYY) prima di (The) e prima di (Disney)
+    const oldGuardOrder = normalizeAgTitle('Old Guard (2020) (The)');
+    assert.equal(oldGuardOrder.year, 2020);
+    assert.equal(oldGuardOrder.cleanTitle, 'The Old Guard');
+    assert.equal(oldGuardOrder.key, 'the old guard');
+
+    const pinocchioOrder = normalizeAgTitle('Pinocchio (1940) (Disney)');
+    assert.equal(pinocchioOrder.year, 1940);
+    assert.equal(pinocchioOrder.baseKey, 'pinocchio');
+    assert.equal(pinocchioOrder.qualifierHint, 'disney');
+
+    // parseDetailMeta normale
+    const detailHtml = '<h1>"Aladdin"</h1><p>REGIA: Ron Clements, John Musker<br>PRODUZIONE: USA 1992</p>';
+    const meta = parseDetailMeta(detailHtml);
+    assert.equal(meta.year, 1992);
+    assert.equal(meta.directors, 'Ron Clements, John Musker');
+
+    // parseDetailMeta con PRODUZIONE senza anno e anno successivo nel corpo pagina: non deve catturare 2019 dal corpo
+    const noYearProdHtml = '<h1>"Test"</h1><p>REGIA: Mario Rossi CAST: ... PRODUZIONE: USA DURATA: 90 min VOCI: doppiato nel 2019</p>';
+    const metaNoYear = parseDetailMeta(noYearProdHtml);
+    assert.equal(metaNoYear.year, null);
+    assert.equal(metaNoYear.directors, 'Mario Rossi');
+    // parseDetailMeta con doppia etichetta PRODUZIONE: (prima studio senza anno, poi paese + anno)
+    const doubleProdHtml = '<h1>"Brema"</h1><p>PRODUZIONE: Bioskop Film<br>REGIA: Michale Coldewey<br>PRODUZIONE: GERMANIA / USA 1997<br>DURATA: 89 min</p>';
+    const metaDouble = parseDetailMeta(doubleProdHtml);
+    assert.equal(metaDouble.year, 1997);
+    assert.equal(metaDouble.directors, 'Michale Coldewey');
 });

@@ -2,8 +2,9 @@
 /**
  * cli.js
  * CLI per il servizio doppiaggi-source di YACA.
- * Scraping di antoniogenna.net/doppiaggio/, lettura anime_airing_state (AnimeUnity)
- * e matching/unione con il catalogo YACA.
+ * Scraping di antoniogenna.net/doppiaggio/, lettura anime_airing_state (AnimeUnity),
+ * originali italiani (original_language='it') e matching/unione con il catalogo YACA.
+ * Semantica del flag prodotto: `ita` = «disponibile in italiano».
  *
  * Uso:
  *   node cli.js --dry-run
@@ -17,9 +18,9 @@
 const fs = require('fs');
 const { leggiIdentitaRisolte, aggiungiIdentitaRisolte } = require('./src/resolvedIdentities');
 const path = require('path');
-const { fetchAllIndices } = require('./src/indici');
-const { parseIndexPage } = require('./src/parse');
-const { loadCatalogFromJsonl, matchCatalog } = require('./src/match');
+const { fetchAllIndices, fetchDetailPage } = require('./src/indici');
+const { parseIndexPage, parseDetailMeta } = require('./src/parse');
+const { loadCatalogFromJsonl, loadCatalogFromParquet, extractItalianOriginalRows, matchCatalog } = require('./src/match');
 const { toRows, splitId, DEFAULT_FILENAME } = require('./src/writer');
 const { scriviConDiff } = require('./src/giro');
 const { mergeAnnotationRows, inspectMerge, readAnnotationRows } = require('./src/annotations');
@@ -48,8 +49,11 @@ const DEFAULT_TMP_DIR = resolveFallbackFile(
     path.resolve(WORKSPACE_DIR, '.scratch', 'doppiaggio-ita', 'tmp'),
     path.resolve(MAIN_REPO_DIR, '.scratch', 'doppiaggio-ita', 'tmp')
 );
-const DEFAULT_OUTPUT_PATH = path.join(path.dirname(DEFAULT_MOVIES_PATH), DEFAULT_FILENAME);const HEARTBEAT_FILE = 'last-run.json';
+const DEFAULT_OUTPUT_PATH = path.join(path.dirname(DEFAULT_MOVIES_PATH), DEFAULT_FILENAME);
+const HEARTBEAT_FILE = 'last-run.json';
 const MAX_HEALTH_AGE_MS = 24 * 60 * 60 * 1000; // 24 ore
+const DEFAULT_DETAIL_LIMIT = 50;
+const DEFAULT_DETAIL_ZONES = ['anim-film'];
 
 function findMongoUri() {
     if (process.env.MONGODB_URI) return process.env.MONGODB_URI;
@@ -87,13 +91,18 @@ function parseArgs(args) {
         tmdbCacheDir: null,
         delay: 120,
         cacheDir: DEFAULT_CACHE_DIR,
-        fallbackDirs: fallbackDirsList,        moviesPath: DEFAULT_MOVIES_PATH,
+        fallbackDirs: fallbackDirsList,
+        moviesPath: DEFAULT_MOVIES_PATH,
         tvPath: DEFAULT_TV_PATH,
         outputPath: null,
         limitCatalog: null,
+        detailLimit: DEFAULT_DETAIL_LIMIT,
+        detailZones: [...DEFAULT_DETAIL_ZONES],
         forceRefresh: false,
         mongoUri: findMongoUri(),
         disableAnime: false,
+        ignoreGuard: false,
+        guardReason: null,
         help: false
     };
 
@@ -129,10 +138,19 @@ function parseArgs(args) {
         } else if (arg === '--limit-catalog' && i + 1 < args.length) {
             const lim = parseInt(args[++i], 10);
             if (!isNaN(lim) && lim > 0) opts.limitCatalog = lim;
+        } else if (arg === '--detail-limit' && i + 1 < args.length) {
+            const dlim = parseInt(args[++i], 10);
+            if (!isNaN(dlim) && dlim >= 0) opts.detailLimit = dlim;
+        } else if (arg === '--detail-zones' && i + 1 < args.length) {
+            opts.detailZones = args[++i].split(',').map((z) => z.trim().toLowerCase()).filter(Boolean);
         } else if (arg === '--mongo-uri' && i + 1 < args.length) {
             opts.mongoUri = args[++i];
         } else if (arg === '--no-anime' || arg === '--disable-anime') {
             opts.disableAnime = true;
+        } else if (arg === '--ignore-guard') {
+            opts.ignoreGuard = true;
+        } else if (arg === '--guard-reason' && i + 1 < args.length) {
+            opts.guardReason = args[++i];
         } else if (arg === '--help' || arg === '-h') {
             opts.help = true;
         }
@@ -162,6 +180,8 @@ Opzioni base:
   --limit-catalog <n>   Tetto massimo di titoli catalogo da caricare (per debug rapido)
   --mongo-uri <uri>     URI MongoDB per la collezione anime_airing_state (default: env MONGODB_URI)
   --no-anime            Disattiva l'unione anime (produce unicamente le annotazioni Antonio Genna)
+  --ignore-guard        Disattiva la guardia sul calo >2% dei true (solo per cali intenzionali)
+  --guard-reason <txt>  Motivo loggato quando si usa --ignore-guard
   --help, -h            Mostra questa guida
 
 Opzioni risoluzione TMDB ID (--resolve-ids):
@@ -241,40 +261,53 @@ async function main(customOpts = null) {
 
     // 1. Download / caricamento indici Antonio Genna
     console.log('[Indici] Recupero pagine d\'indice (4 zone utili)...');
-    const indexPages = await fetchAllIndices({
-        cacheDir: opts.cacheDir,
-        fallbackDirs: opts.fallbackDirs,
-        forceRefresh: opts.forceRefresh,
-        onProgress: ({ page, index, total, fromCache }) => {
-            if (index === 1 || index % 20 === 0 || index === total) {
-                console.log(`  [Indici] [${index}/${total}] ${page} ${fromCache ? '(da cache)' : '(scaricato)'}`);
+    const indexPages = Array.isArray(opts.indexPages)
+        ? opts.indexPages
+        : await fetchAllIndices({
+            cacheDir: opts.cacheDir,
+            fallbackDirs: opts.fallbackDirs,
+            forceRefresh: opts.forceRefresh,
+            onProgress: ({ page, index, total, fromCache }) => {
+                if (index === 1 || index % 20 === 0 || index === total) {
+                    console.log(`  [Indici] [${index}/${total}] ${page} ${fromCache ? '(da cache)' : '(scaricato)'}`);
+                }
             }
-        }
-    });
+        });
 
     if (indexPages.length === 0) {
         console.error('[Indici] Errore critico: Nessuna pagina d\'indice disponibile.');
         process.exit(1);
     }
 
-    // 2. Parsing dei titoli Antonio Genna
+    // 2. Parsing dei titoli Antonio Genna (deduplica per scheda+titolo+anno+tipo+zona per preservare isAnimZone sugli overlap film/anim-film)
     console.log('\n[Parse] Estrazione titoli e normalizzazione...');
-    const agMapByHref = new Map();
+    const agMapByKey = new Map();
     for (const page of indexPages) {
         const entries = parseIndexPage(page.html, page.page);
         for (const entry of entries) {
-            if (!agMapByHref.has(entry.href)) {
-                agMapByHref.set(entry.href, entry);
+            const dedupKey = `${entry.href}|${entry.key}|${entry.year ?? ''}|${entry.type ?? ''}|${entry.zone ?? ''}`;
+            if (!agMapByKey.has(dedupKey)) {
+                agMapByKey.set(dedupKey, entry);
             }
         }
     }
 
-    const agEntries = Array.from(agMapByHref.values());
+    const agEntries = Array.from(agMapByKey.values());
     console.log(`[Parse] Schede uniche estratte: ${agEntries.length} su ${indexPages.length} pagine analizzate.`);
 
-    // 3. Caricamento catalogo YACA
+    // 3. Caricamento catalogo YACA (JSONL primario; fallback automatico su Parquet/DuckDB se i JSONL non sono presenti)
     console.log('\n[Catalogo] Caricamento catalogo YACA (master_movies + master_tv)...');
-    const catalogRecords = await loadCatalogFromJsonl(opts.moviesPath, opts.tvPath, opts.limitCatalog);
+    let catalogRecords = Array.isArray(opts.catalogRecords)
+        ? opts.catalogRecords
+        : await loadCatalogFromJsonl(opts.moviesPath, opts.tvPath, opts.limitCatalog);
+    if (!Array.isArray(opts.catalogRecords) && catalogRecords.length === 0) {
+        const dataDir = path.dirname(opts.moviesPath);
+        const fromParquet = await loadCatalogFromParquet(dataDir, opts.limitCatalog);
+        if (fromParquet.length > 0) {
+            catalogRecords = fromParquet;
+            console.log(`[Catalogo] JSONL assenti: caricati ${catalogRecords.length} record da Parquet/DuckDB in ${dataDir}.`);
+        }
+    }
     console.log(`[Catalogo] Record caricati: ${catalogRecords.length} (film: ${catalogRecords.filter((r) => r.type === 'movie').length}, serie: ${catalogRecords.filter((r) => r.type === 'series').length})`);
 
     if (catalogRecords.length === 0) {
@@ -292,7 +325,50 @@ async function main(customOpts = null) {
 
     // 4. Riconciliazione (Scala di match) Antonio Genna
     console.log('\n[Match] Esecuzione scala di match Antonio Genna...');
-    const matchResult = matchCatalog(catalogRecords, agEntries);
+    let matchResult = matchCatalog(catalogRecords, agEntries);
+
+    // 4b. Disambiguazione omonimi delle zone configurate (default: anim-film) tramite anno e regia da scheda AG.
+    // Deduplica per href prima di fetchDetailPage così un URL condiviso o fallito si tenta una sola volta.
+    const detailZonesSet = new Set(Array.isArray(opts.detailZones) ? opts.detailZones : DEFAULT_DETAIL_ZONES);
+    const detailLimit = typeof opts.detailLimit === 'number' ? opts.detailLimit : DEFAULT_DETAIL_LIMIT;
+    const homonymEntriesByHref = new Map();
+    for (const r of matchResult.agResults) {
+        if (r.reason !== 'R4_unresolved_homonym') continue;
+        if (!detailZonesSet.has(r.agEntry.zone) || r.agEntry.year !== null) continue;
+        if (!homonymEntriesByHref.has(r.agEntry.href)) {
+            if (homonymEntriesByHref.size >= detailLimit) continue;
+            homonymEntriesByHref.set(r.agEntry.href, []);
+        }
+        homonymEntriesByHref.get(r.agEntry.href).push(r.agEntry);
+    }
+
+    if (homonymEntriesByHref.size > 0) {
+        let enriched = 0;
+        for (const [href, entriesForHref] of homonymEntriesByHref.entries()) {
+            const detail = await fetchDetailPage(href, {
+                cacheDir: opts.cacheDir,
+                fallbackDirs: opts.fallbackDirs,
+                forceRefresh: opts.forceRefresh,
+                fetch: opts.detailFetch,
+                delayMs: opts.detailDelayMs,
+                offline: opts.offlineDetails
+            });
+            if (!detail || !detail.html) continue;
+            const meta = parseDetailMeta(detail.html);
+            if (meta.year !== null || meta.directors) {
+                for (const entry of entriesForHref) {
+                    if (meta.year !== null) entry.year = meta.year;
+                    if (meta.directors) entry.directors = meta.directors;
+                }
+                enriched += entriesForHref.length;
+            }
+        }
+        if (enriched > 0) {
+            console.log(`[Match] Arricchiti ${enriched} omonimi (${homonymEntriesByHref.size} schede AG uniche); rieseguo match...`);
+            matchResult = matchCatalog(catalogRecords, agEntries);
+        }
+    }
+
     const agRows = toRows(matchResult.annotations);
 
     // 5. Unione Anime (anime_airing_state da MongoDB)
@@ -306,6 +382,7 @@ async function main(customOpts = null) {
     } else {
         console.log('\n[Anime] Recupero anime doppiati da collezione MongoDB anime_airing_state...');
         const animeRes = await loadAnimeDubbedRows({
+            docs: opts.animeDocs,
             mongoUri: opts.mongoUri,
             tvIds,
             movieIds
@@ -328,26 +405,42 @@ async function main(customOpts = null) {
     const identitaRisolte = leggiIdentitaRisolte(path.dirname(opts.moviesPath));
 
     // 6. Fusione multi-fonte con precedenza true > null > assente
+    const italianOriginalRows = extractItalianOriginalRows(catalogRecords);
     let finalRows = agRows;
     if (animeRows.length > 0) {
-        finalRows = mergeAnnotationRows(agRows, animeRows);
-        mergeStats = inspectMerge(agRows, animeRows);
+        mergeStats = inspectMerge(finalRows, animeRows);
+        finalRows = mergeAnnotationRows(finalRows, animeRows);
         console.log('\n[Anime] Unione AG ∪ AnimeUnity completata:');
         console.log(`  - Righe aggiunte (nuove da AnimeUnity): ${mergeStats.addedRows}`);
         console.log(`  - Righe promosse (da null AG a true):    ${mergeStats.promotedRows}`);
         console.log(`  - Righe già true in entrambe le fonti:  ${mergeStats.alreadyTrue}`);
         console.log(`  - Totale righe risultanti:              ${finalRows.length} (true: ${mergeStats.mergedTrue} · null: ${mergeStats.mergedNull})`);
     } else {
-        // L'unione NON è avvenuta e nessuno lo diceva. Non è un errore: può essere `--no-anime`
-        // o una collezione vuota. Ma il badge ITA degli anime sparirà dai cataloghi finché
-        // l'unione non torna a produrre righe, e senza questa riga il giro sembrava riuscito.
-        // Il file meta è già onesto (`source` senza `∪ anime_airing_state`): questa è la riga
-        // che lo rende visibile nel log del timer, dove si guarda davvero.
         console.warn('[Anime] ATTENZIONE: unione saltata — 0 righe da anime_airing_state.');
         console.warn('[Anime] Il file conterrà SOLO le annotazioni Antonio Genna: il badge ITA degli anime');
         console.warn('[Anime] resterà assente dai cataloghi finché questa unione non produce righe.');
     }
 
+    let italianOriginalStats = null;
+    if (italianOriginalRows.length > 0) {
+        const itMerge = inspectMerge(finalRows, italianOriginalRows);
+        finalRows = mergeAnnotationRows(finalRows, italianOriginalRows);
+        italianOriginalStats = {
+            total: italianOriginalRows.length,
+            added: itMerge.addedRows,
+            promotedFromNull: itMerge.promotedRows,
+            alreadyTrue: itMerge.alreadyTrue
+        };
+        console.log(`[OriginalIt] Unione lingua originale 'it': ${italianOriginalStats.total} titoli (nuovi: ${italianOriginalStats.added}, promossi da null: ${italianOriginalStats.promotedFromNull}, già true: ${italianOriginalStats.alreadyTrue}).`);
+    }
+
+    if (identitaRisolte.length > 0) {
+        finalRows = mergeAnnotationRows(finalRows, identitaRisolte);
+        console.log(`[ResolveIDs] Identità provate riusate dal sidecar: ${identitaRisolte.length}`);
+    }
+
+    const finalTrueCount = finalRows.filter((r) => r.ita === true).length;
+    const finalNullCount = finalRows.filter((r) => r.ita === null).length;
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
 
     // Stampa report completo e numeri richiesti
@@ -359,9 +452,9 @@ async function main(customOpts = null) {
     console.log(`Voci AG estratte (schede uniche): ${agEntries.length}`);
     console.log('---------------------------------------------------------------');
     console.log('STATISTICHE SULLE VOCI ANTONIO GENNA:');
-    console.log(`  - Matched univoche (true):  ${matchResult.agStats.matchedTrue} (${((matchResult.agStats.matchedTrue / agEntries.length) * 100).toFixed(1)}%)`);
-    console.log(`  - Omonimi irrisolti (null): ${matchResult.agStats.ambiguousNull} (${((matchResult.agStats.ambiguousNull / agEntries.length) * 100).toFixed(1)}%)`);
-    console.log(`  - Non trovate nel DB:       ${matchResult.agStats.unmatchedZero} (${((matchResult.agStats.unmatchedZero / agEntries.length) * 100).toFixed(1)}%)`);
+    console.log(`  - Matched univoche (true):  ${matchResult.agStats.matchedTrue} (${agEntries.length ? ((matchResult.agStats.matchedTrue / agEntries.length) * 100).toFixed(1) : '0.0'}%)`);
+    console.log(`  - Omonimi irrisolti (null): ${matchResult.agStats.ambiguousNull} (${agEntries.length ? ((matchResult.agStats.ambiguousNull / agEntries.length) * 100).toFixed(1) : '0.0'}%)`);
+    console.log(`  - Non trovate nel DB:       ${matchResult.agStats.unmatchedZero} (${agEntries.length ? ((matchResult.agStats.unmatchedZero / agEntries.length) * 100).toFixed(1) : '0.0'}%)`);
     if (matchResult.agStats.byReason) {
         console.log('  Distribuzione motivi:');
         const reasons = matchResult.agStats.byReason;
@@ -395,12 +488,13 @@ async function main(customOpts = null) {
     console.log(`  - true  (doppiati certi):   ${matchResult.catalogStats.trueCount}`);
     console.log(`  - null  (indecisione omon.): ${matchResult.catalogStats.nullCount}`);
     console.log(`  - false (non toccati):      ${matchResult.catalogStats.falseCount}`);
-    if (mergeStats) {
-        console.log('---------------------------------------------------------------');
-        console.log('STATISTICHE FINALI CON UNIONE ANIMEUNITY:');
-        console.log(`  - Righe totali annotate:    ${finalRows.length}`);
-        console.log(`  - true totali:              ${mergeStats.mergedTrue} (+${mergeStats.addedRows + mergeStats.promotedRows} rispetto ad AG sola)`);
-        console.log(`  - null totali:              ${mergeStats.mergedNull} (-${mergeStats.promotedRows} promosse a true)`);
+    console.log('---------------------------------------------------------------');
+    console.log('STATISTICHE FINALI POST-FUSIONE:');
+    console.log(`  - Righe totali annotate:    ${finalRows.length}`);
+    console.log(`  - true totali:              ${finalTrueCount}`);
+    console.log(`  - null totali:              ${finalNullCount}`);
+    if (italianOriginalStats) {
+        console.log(`  - Originali IT ('it'):      ${italianOriginalStats.total} (aggiunti: ${italianOriginalStats.added}, promossi da null: ${italianOriginalStats.promotedFromNull}, già true: ${italianOriginalStats.alreadyTrue})`);
     }
     console.log('===============================================================\n');
 
@@ -422,8 +516,7 @@ async function main(customOpts = null) {
             baseRows = await readAnnotationRows(outputPath);
             console.log(`[ResolveIDs] Caricate ${baseRows.length} annotazioni preesistenti da: ${outputPath}`);
         } else {
-            const { toRows } = require('./src/writer');
-            baseRows = toRows(matchResult.annotations);
+            baseRows = mergeAnnotationRows(finalRows, identitaRisolte);
             console.log(`[ResolveIDs] File annotazioni non trovato. Usate ${baseRows.length} annotazioni base del match catalogo.`);
         }
 
@@ -484,11 +577,15 @@ async function main(customOpts = null) {
         // Unione delle nuove righe risolte con le annotazioni di base.
         // `scriviConDiff` = il writer più il diff agganciato (calcolato prima della scrittura:
         // è l'unico momento in cui su disco c'è ancora il giro precedente).
+        const respectGuard = !opts.ignoreGuard && opts.respectGuard !== false;
+        if (!respectGuard) {
+            console.warn(`[Writer] Guardia disattivata esplicitamente (--ignore-guard): ${opts.guardReason || 'override esplicito da CLI'}`);
+        }
         const finalRows = mergeAnnotationRows(baseRows, resolveRes.resolvedRows);
         const writeResult = await scriviConDiff(finalRows, {
             dryRun: false,
             outputPath,
-            respectGuard: true,
+            respectGuard,
             source: 'antoniogenna.net/doppiaggio+tmdb-resolved'
         });
 
@@ -510,23 +607,27 @@ async function main(customOpts = null) {
         return { matchResult, resolveResult: resolveRes, writeResult };
     }
 
-    if (identitaRisolte.length > 0) {
-        finalRows = mergeAnnotationRows(finalRows, identitaRisolte);
-        console.log(`[ResolveIDs] Identità provate riusate dal sidecar: ${identitaRisolte.length}`);
-    }
-
     // 7. Scrittura annotazioni: NDJSON accanto al parquet/dump
     const outputPath = opts.outputPath || path.join(path.dirname(opts.moviesPath), DEFAULT_FILENAME);
-    const sourceDesc = animeRows.length > 0
-        ? 'antoniogenna.net/doppiaggio ∪ anime_airing_state'
-        : 'antoniogenna.net/doppiaggio' + (animeDegraded ? ' (degradato: anime_airing_state assente)' : '');
+    const sourceParts = ['antoniogenna.net/doppiaggio'];
+    if (animeRows.length > 0) sourceParts.push('anime_airing_state');
+    if (italianOriginalRows.length > 0) sourceParts.push('original_language=it');
+    if (identitaRisolte.length > 0) sourceParts.push('tmdb-resolved');
+    const sourceDesc = sourceParts.join(' ∪ ') + (animeDegraded ? ' (degradato: anime_airing_state assente)' : '');
+
+    const respectGuard = !opts.ignoreGuard && opts.respectGuard !== false;
+    if (!respectGuard && !opts.dryRun) {
+        console.warn(`[Writer] Guardia disattivata esplicitamente (--ignore-guard): ${opts.guardReason || 'override esplicito da CLI'}`);
+    }
 
     // Il diff di doppiaggio è agganciato qui: calcolato **prima** della riscrittura (su disco c'è
     // ancora il giro precedente) e scritto solo se il giro ha scritto davvero.
     const writeResult = await scriviConDiff(finalRows, {
         dryRun: opts.dryRun,
         outputPath,
-        source: sourceDesc
+        respectGuard,
+        source: sourceDesc,
+        extraMeta: italianOriginalStats ? { italianOriginals: italianOriginalStats } : null
     });
 
     if (writeResult.written) {
@@ -557,13 +658,14 @@ async function main(customOpts = null) {
             mergeStats
         },
         counts: writeResult.counts,
+        italianOriginals: italianOriginalStats,
         // Il numero di cambi è ciò che l'operatore guarda dopo un giro: dentro il battito è
         // sopravvive al riavvio della finestra di log.
         diff: writeResult.diff
             ? {
                 path: writeResult.diff.path,
                 cambiati: writeResult.diff.cambiati,
-                diventatiDoppiati: writeResult.diventatiDoppiati,
+                diventatiDoppiati: writeResult.diff.diventatiDoppiati,
                 nonPiuDoppiati: writeResult.diff.nonPiuDoppiati,
                 primoGiro: writeResult.diff.primoGiro
             }
@@ -578,6 +680,7 @@ async function main(customOpts = null) {
         animeRows,
         finalRows,
         mergeStats,
+        italianOriginalStats,
         writeResult
     };
 }

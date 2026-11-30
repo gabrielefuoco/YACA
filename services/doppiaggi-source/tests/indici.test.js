@@ -38,20 +38,23 @@ test('indici.js - Estrazione pagine lettera escludendo news e css', () => {
     assert.equal(letters.includes('telefilmnews.htm'), false);
 });
 
-test('indici.js - KNOWN_PAGES contiene le 4 zone per un totale atteso di 79 pagine', () => {
+test('indici.js - KNOWN_PAGES contiene le 4 zone incluse anim-film-1..6 per un totale atteso di 87 pagine', () => {
     assert.ok(KNOWN_PAGES.film);
     assert.ok(KNOWN_PAGES.telefilm);
     assert.ok(KNOWN_PAGES.anim);
     assert.ok(KNOWN_PAGES.soap);
     assert.equal(KNOWN_PAGES.altro, undefined, 'La zona altro NON deve essere presente');
+    for (let i = 1; i <= 6; i++) {
+        assert.ok(KNOWN_PAGES.anim.includes(`anim-film-${i}.htm`), `anim-film-${i}.htm deve essere in KNOWN_PAGES.anim`);
+    }
 
     const totalPages =
         KNOWN_PAGES.film.length +
         KNOWN_PAGES.telefilm.length +
         KNOWN_PAGES.anim.length +
         KNOWN_PAGES.soap.length;
-    // 27 + 25 + 26 + 3 = 81 (o 79 pagine-lettera/zone)
-    assert.ok(totalPages >= 77 && totalPages <= 81);
+    // 27 + 25 + 32 + 3 = 87 pagine (anim-film.htm + anim-film-1..6.htm)
+    assert.equal(totalPages, 87);
 });
 
 test('indici.js - Rotazione: tre pagine, due scadute, maxRefreshPerRun: 1 -> scelta con mtime più vecchio', () => {
@@ -191,7 +194,7 @@ test('indici.js - Errore su assente -> il giro prosegue sulle altre', async () =
     }
 });
 
-test('indici.js - Cache di produzione (81 file scaduti di 44 giorni): ruota tutti i file entro 4 giri con budget ~21', async () => {
+test('indici.js - Cache di produzione (87 file scaduti di 44 giorni): ruota tutti i file entro 4 giri con budget ~22', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'indici-prod-bug-'));
     try {
         const fixtureHtml = fs.readFileSync(path.resolve(__dirname, 'fixtures', 'fixture-film.htm'));
@@ -206,7 +209,7 @@ test('indici.js - Cache di produzione (81 file scaduti di 44 giorni): ruota tutt
                 }
             }
         }
-        assert.equal(allPages.length, 81);
+        assert.equal(allPages.length, 87);
 
         for (const { page } of allPages) {
             const p = path.join(tmpDir, page);
@@ -239,12 +242,201 @@ test('indici.js - Cache di produzione (81 file scaduti di 44 giorni): ruota tutt
             runsDownloads.push(downloadedThisRun);
         }
 
-        assert.deepEqual(runsDownloads, [21, 21, 21, 18]);
-        assert.equal(refreshedSoFar.size, 81);
+        assert.deepEqual(runsDownloads, [22, 22, 22, 21]);
+        assert.equal(refreshedSoFar.size, 87);
 
         const planAfter4Runs = selectPagesForRefresh(allPages, tmpDir, [], 50);
         assert.equal(planAfter4Runs.totalStale, 0);
         assert.equal(planAfter4Runs.selectedStale.size, 0);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('indici.js - fetchDetailPage: cache su disco e ripiego offline', async () => {
+    const { fetchDetailPage } = require('../src/indici');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'indici-detail-'));
+    try {
+        const htmlBody = Buffer.from('<html><body>REGIA: Ron Clements<br>PRODUZIONE: USA 1992' + ' '.repeat(300) + '</body></html>');
+        let calls = 0;
+        const mockFetch = async () => {
+            calls++;
+            return {
+                ok: true,
+                arrayBuffer: async () => htmlBody.buffer.slice(htmlBody.byteOffset, htmlBody.byteOffset + htmlBody.byteLength)
+            };
+        };
+
+        const first = await fetchDetailPage('film/aladdin.htm', { cacheDir: tmpDir, delayMs: 0, fetch: mockFetch });
+        assert.ok(first);
+        assert.equal(first.fromCache, false);
+        assert.equal(calls, 1);
+
+        const second = await fetchDetailPage('film/aladdin.htm', { cacheDir: tmpDir, delayMs: 0, offline: true });
+        assert.ok(second);
+        assert.equal(second.fromCache, true);
+        assert.ok(second.html.includes('Ron Clements'));
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('indici.js - fetchDetailPage: !res.ok, payload < minBytes, network throw, fallbackDirs, cache negativa e forceRefresh', async () => {
+    const { fetchDetailPage } = require('../src/indici');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'indici-detail-neg-'));
+    const fallbackDir = fs.mkdtempSync(path.join(os.tmpdir(), 'indici-detail-fb-'));
+    try {
+        // 1. !res.ok -> cache negativa evita refetch entro TTL, forceRefresh ritenta
+        let calls404 = 0;
+        const r404 = await fetchDetailPage('film/missing404.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            quiet: true,
+            fetch: async () => {
+                calls404++;
+                return { ok: false, status: 404 };
+            }
+        });
+        assert.equal(r404, null);
+        assert.equal(calls404, 1);
+
+        const r404Cached = await fetchDetailPage('film/missing404.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            quiet: true,
+            fetch: async () => {
+                calls404++;
+                return { ok: false, status: 404 };
+            }
+        });
+        assert.equal(r404Cached, null);
+        assert.equal(calls404, 1, 'la cache negativa deve bloccare il secondo tentativo entro TTL');
+
+        const okBuf = Buffer.from('<html><body>PRODUZIONE: USA 1995' + ' '.repeat(300) + '</body></html>');
+        const rForced = await fetchDetailPage('film/missing404.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            quiet: true,
+            forceRefresh: true,
+            fetch: async () => {
+                calls404++;
+                return {
+                    ok: true,
+                    arrayBuffer: async () => okBuf.buffer.slice(okBuf.byteOffset, okBuf.byteOffset + okBuf.byteLength)
+                };
+            }
+        });
+        assert.ok(rForced && rForced.fromCache === false);
+        assert.equal(calls404, 2, 'forceRefresh deve bypassare la cache negativa');
+
+        // 2. payload < minBytes -> cache negativa
+        let callsShort = 0;
+        const shortBuf = Buffer.from('<html>tiny</html>');
+        const rShort = await fetchDetailPage('film/short.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            minBytes: 300,
+            quiet: true,
+            fetch: async () => {
+                callsShort++;
+                return {
+                    ok: true,
+                    arrayBuffer: async () => shortBuf.buffer.slice(shortBuf.byteOffset, shortBuf.byteOffset + shortBuf.byteLength)
+                };
+            }
+        });
+        assert.equal(rShort, null);
+        await fetchDetailPage('film/short.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            minBytes: 300,
+            quiet: true,
+            fetch: async () => {
+                callsShort++;
+                return { ok: false, status: 500 };
+            }
+        });
+        assert.equal(callsShort, 1, 'risposta < minBytes va in cache negativa');
+
+        // 3. network throw -> cache negativa
+        let callsErr = 0;
+        const rErr = await fetchDetailPage('film/neterr.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            quiet: true,
+            fetch: async () => {
+                callsErr++;
+                throw new Error('ECONNRESET');
+            }
+        });
+        assert.equal(rErr, null);
+        await fetchDetailPage('film/neterr.htm', {
+            cacheDir: tmpDir,
+            delayMs: 0,
+            quiet: true,
+            fetch: async () => {
+                callsErr++;
+                return { ok: true };
+            }
+        });
+        assert.equal(callsErr, 1, 'errore di rete va in cache negativa');
+
+        // 4. fallbackDirs
+        fs.mkdirSync(path.join(fallbackDir, 'details'), { recursive: true });
+        fs.writeFileSync(path.join(fallbackDir, 'details', 'film__fromfb.htm'), okBuf);
+        const rFb = await fetchDetailPage('film/fromfb.htm', {
+            cacheDir: tmpDir,
+            fallbackDirs: [fallbackDir],
+            delayMs: 0,
+            fetch: async () => {
+                throw new Error('non deve chiamare rete con fallbackDirs');
+            }
+        });
+        assert.ok(rFb && rFb.fromCache === true);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        fs.rmSync(fallbackDir, { recursive: true, force: true });
+    }
+});
+
+test('indici.js - Routing end-to-end hub anim-film.htm -> anim-film-1..7.htm + parseIndexPage', async () => {
+    const { parseIndexPage } = require('../src/parse');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'indici-hub-e2e-'));
+    try {
+        const hubHtml = Buffer.from(
+            '<html><body><a href="anim-film-1.htm">A-B</a><a href="anim-film-7.htm">Extra</a>' + ' '.repeat(500) + '</body></html>'
+        );
+        const sub1Html = Buffer.from(
+            '<html><body><a href="film/biancaneveeisettenani.htm">Biancaneve e i sette nani</a>' + ' '.repeat(500) + '</body></html>'
+        );
+        const sub7Html = Buffer.from(
+            '<html><body><a href="film1/nuovoanim.htm">Nuovo Film Animato</a>' + ' '.repeat(500) + '</body></html>'
+        );
+
+        const pages = await fetchAllIndices({
+            cacheDir: tmpDir,
+            fallbackDirs: [],
+            minBytes: 100,
+            delayMs: 0,
+            fetch: async (url) => {
+                const name = url.split('/').pop();
+                let buf = Buffer.from('<html><body>' + ' '.repeat(500) + '</body></html>');
+                if (name === 'anim-film.htm') buf = hubHtml;
+                else if (name === 'anim-film-1.htm') buf = sub1Html;
+                else if (name === 'anim-film-7.htm') buf = sub7Html;
+                return {
+                    ok: true,
+                    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+                };
+            }
+        });
+
+        assert.ok(pages.some((p) => p.page === 'anim-film-7.htm'), 'deve scoprire dinamicamente anim-film-7.htm dal hub');
+        const entries = pages.flatMap((p) => parseIndexPage(p.html, p.page));
+        const biancaneve = entries.find((e) => e.href === 'film/biancaneveeisettenani.htm');
+        const nuovo = entries.find((e) => e.href === 'film1/nuovoanim.htm');
+        assert.ok(biancaneve && biancaneve.type === 'movie' && biancaneve.isAnimZone === true);
+        assert.ok(nuovo && nuovo.type === 'movie' && nuovo.isAnimZone === true);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }

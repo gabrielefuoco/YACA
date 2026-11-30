@@ -6,8 +6,9 @@ const readline = require('readline');
  * Gestione delle annotazioni del doppiaggio e regole di unione multi-fonte.
  *
  * REGOLE DI MERGE (Ticket 04, D4 e Ticket 07):
- * Unione tra le annotazioni base (Il Mondo dei Doppiatori - Antonio Genna)
- * e le annotazioni addizionali (AnimeUnity via anime_airing_state).
+ * Unione tra le annotazioni base (Il Mondo dei Doppiatori - Antonio Genna),
+ * AnimeUnity (`anime_airing_state`) e gli originali italiani (`original_language = 'it'`).
+ * Semantica condivisa: `ita` = «disponibile in italiano».
  *
  * Contratto:
  *   mergeAnnotationRows(base, extra)

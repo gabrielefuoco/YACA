@@ -10,6 +10,7 @@
 
 const ARTICLES = "il|lo|la|l'|l’|i|gli|le|un|uno|una|un'|the|a|an";
 const ARTICLE_RE = new RegExp(`^(.*?)\\s*\\((${ARTICLES})\\)$`, 'i');
+const TRAILING_PAREN_RE = /^(.*?)\s*\(([^()]+)\)$/;
 const YEAR_RE = /\s*\((\d{4})\)\s*$/;
 
 // Cartelle che non rappresentano titoli di opere doppiate (speciali, memorabilia, videogiochi, etc.)
@@ -61,48 +62,105 @@ function normBase(s) {
  */
 function normalizeAgTitle(rawTitle) {
     if (!rawTitle) {
-        return { cleanTitle: '', key: '', year: null };
+        return { cleanTitle: '', key: '', year: null, baseKey: null, qualifierHint: null };
     }
 
-    // (c) Anno di disambiguazione finale: (1983)
     let s = rawTitle.trim();
     let year = null;
-    const yearMatch = s.match(YEAR_RE);
-    if (yearMatch) {
-        year = parseInt(yearMatch[1], 10);
-        s = s.replace(YEAR_RE, '').trim();
+    let article = null;
+    let qualifierRaw = null;
+
+    // Estrae anno finale (YYYY), articolo invertito e eventuale qualificatore finale in qualsiasi ordine
+    // es. "Old Guard (2020) (The)", "Pinocchio (1940) (Disney)", "Old Guard 2 (The) (2024)"
+    for (let pass = 0; pass < 3; pass++) {
+        if (year === null) {
+            const yearMatch = s.match(YEAR_RE);
+            if (yearMatch) {
+                year = parseInt(yearMatch[1], 10);
+                s = s.replace(YEAR_RE, '').trim();
+                continue;
+            }
+        }
+        if (article === null) {
+            const artMatch = s.match(ARTICLE_RE);
+            if (artMatch) {
+                s = artMatch[1].trim();
+                article = artMatch[2].trim();
+                continue;
+            }
+        }
+        if (qualifierRaw === null) {
+            const parenMatch = s.match(TRAILING_PAREN_RE);
+            if (parenMatch) {
+                const beforeParen = parenMatch[1].trim();
+                const hintRaw = parenMatch[2].trim();
+                if (beforeParen && normBase(hintRaw) && !/^\d{4}$/.test(hintRaw)) {
+                    s = beforeParen;
+                    qualifierRaw = hintRaw;
+                    continue;
+                }
+            }
+        }
+        break;
     }
 
-    // (b) Articolo invertito: "Titolo (Il)" o "Old Guard 2 (The)" o "Gadget (L')"
-    let cleanTitle = s;
-    const artMatch = s.match(ARTICLE_RE);
-    if (artMatch) {
-        const mainPart = artMatch[1].trim();
-        const article = artMatch[2].trim();
-        const capArticle = article.charAt(0).toUpperCase() + article.slice(1);
-        if (article.endsWith("'") || article.endsWith("’")) {
-            cleanTitle = `${capArticle} ${mainPart}`;
-        } else {
-            cleanTitle = `${capArticle} ${mainPart}`;
+    // Se c'era un qualificatore generico (es. "Pinocchio (Disney)"), la chiave primaria `key`
+    // lo conserva intero, mentre `baseKey` + `qualifierHint` servono solo come hint in fallback.
+    let baseKey = null;
+    let qualifierHint = null;
+    let sForKey = s;
+    if (qualifierRaw !== null) {
+        const normHint = normBase(qualifierRaw);
+        const baseForKey = article ? `${article} ${s}` : s;
+        const computedBaseKey = normBase(baseForKey);
+        if (computedBaseKey && normHint) {
+            baseKey = computedBaseKey;
+            qualifierHint = normHint;
         }
-        s = `${article} ${mainPart}`;
+        sForKey = `${s} (${qualifierRaw})`;
+    }
+
+    // (b) Articolo invertito: "Titolo (Il)" -> "Il Titolo"
+    let cleanTitle = sForKey;
+    if (article) {
+        const capArticle = article.charAt(0).toUpperCase() + article.slice(1);
+        cleanTitle = `${capArticle} ${sForKey}`;
+        sForKey = `${article} ${sForKey}`;
     }
 
     return {
         cleanTitle,
-        key: normBase(s),
-        year
+        key: normBase(sForKey),
+        year,
+        baseKey,
+        qualifierHint
     };
 }
 
 /**
- * Mappa la zona (o prefisso file) nel tipo catalogo YACA ('movie' o 'series').
- * @param {string} zone 
- * @returns {'movie'|'series'}
+ * Normalizza il nome della zona o del file indice di Antonio Genna.
+ * @param {string} zoneOrFile
+ * @returns {string}
+ */
+function normalizeZoneName(zoneOrFile) {
+    const raw = String(zoneOrFile || 'film').replace(/\.htm$/i, '').toLowerCase();
+    if (raw.startsWith('anim-film')) return 'anim-film';
+    if (raw.startsWith('film-mini')) return 'film-mini';
+    if (raw.startsWith('film-corti')) return 'film-corti';
+    return raw.split('-')[0];
+}
+
+/**
+ * Mappa la zona (o prefisso file) nel tipo catalogo YACA ('movie', 'series', o null se mista).
+ * `anim-film` (Zona Cinema d'Animazione) è `movie`; `film-mini` (Sceneggiati e miniserie TV)
+ * ospita sia miniserie TV sia film TV su TMDB, quindi è lasciata mista (`null`).
+ * @param {string} zone
+ * @returns {'movie'|'series'|null}
  */
 function zoneToType(zone) {
-    const z = String(zone || '').toLowerCase();
-    if (z.startsWith('film')) return 'movie';
+    const z = normalizeZoneName(zone);
+    if (z === 'film-mini') return null;
+    if (z === 'anim-film' || z.startsWith('film')) return 'movie';
     return 'series'; // telefilm, anim, soap
 }
 
@@ -110,13 +168,14 @@ function zoneToType(zone) {
  * Estrae tutte le voci di doppiaggio da una pagina HTML d'indice di Antonio Genna.
  * @param {string} html Contenuto HTML (decodificato windows-1252 o stringa)
  * @param {string} [zoneOrFile='film'] Nome della zona o del file per determinare il tipo
- * @returns {Array<{ href: string, rawTitle: string, cleanTitle: string, key: string, year: number|null, zone: string, type: 'movie'|'series' }>}
+ * @returns {Array<{ href: string, rawTitle: string, cleanTitle: string, key: string, year: number|null, studioHint: string|null, zone: string, type: 'movie'|'series'|null, isAnimZone: boolean }>}
  */
 function parseIndexPage(html, zoneOrFile = 'film') {
     if (!html) return [];
 
-    const zone = zoneOrFile.split('-')[0].replace(/\.htm$/i, '').toLowerCase();
+    const zone = normalizeZoneName(zoneOrFile);
     const type = zoneToType(zone);
+    const isAnimZone = zone === 'anim' || zone === 'anim-film';
 
     const re = /<a[^>]*href\s*=\s*["']?([^"'\s>]+)["']?[^>]*>([\s\S]*?)<\/a>/gi;
     const entries = [];
@@ -136,7 +195,7 @@ function parseIndexPage(html, zoneOrFile = 'film') {
         const rawTitle = stripTags(m[2]);
         if (!rawTitle) continue;
 
-        const { cleanTitle, key, year } = normalizeAgTitle(rawTitle);
+        const { cleanTitle, key, year, baseKey, qualifierHint } = normalizeAgTitle(rawTitle);
         if (!key) continue;
 
         entries.push({
@@ -145,20 +204,54 @@ function parseIndexPage(html, zoneOrFile = 'film') {
             cleanTitle,
             key,
             year,
+            baseKey,
+            qualifierHint,
             zone,
-            type
+            type,
+            isAnimZone
         });
     }
 
     return entries;
 }
 
+const META_END_LABELS = 'REGIA|SOGGETTO|SCENEGGIATURA|MUSICHE|PRODUZIONE|DURATA|DISTRIBUZIONE|BASATO|DA UN|PERSONAGGI|ANIMAZIONE|VOCI|CAST|DOPPIAGGIO|ANNO|GENERE';
+
+/**
+ * Estrae anno di produzione e regia dalla scheda HTML di dettaglio di Antonio Genna.
+ * Delimitata alle sole etichette di intestazione per non catturare anni o testi dal corpo della pagina.
+ * @param {string} html
+ * @returns {{ year: number|null, directors: string }}
+ */
+function parseDetailMeta(html) {
+    if (!html) return { year: null, directors: '' };
+    const txt = stripTags(html);
+    const endBound = `(?=\\s*(?:${META_END_LABELS}):|$)`;
+
+    let year = null;
+    const prodRe = new RegExp(`PRODUZIONE:\\s*([^]*?)${endBound}`, 'g');
+    for (const m of txt.matchAll(prodRe)) {
+        const prodText = m[1].slice(0, 120);
+        const prodYear = prodText.match(/\b(19\d{2}|20\d{2})\b/);
+        if (prodYear) {
+            year = parseInt(prodYear[1], 10);
+            break;
+        }
+    }
+
+    const dirMatch = txt.match(new RegExp(`REGIA:\\s*([^]*?)${endBound}`));
+    const directors = dirMatch ? dirMatch[1].trim().slice(0, 300) : '';
+    return { year: Number.isFinite(year) ? year : null, directors };
+}
+
 module.exports = {
     stripTags,
     normBase,
     normalizeAgTitle,
+    normalizeZoneName,
     zoneToType,
     parseIndexPage,
+    parseDetailMeta,
     ARTICLES,
     EXCLUDED_DIRS
 };

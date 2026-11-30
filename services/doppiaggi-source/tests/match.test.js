@@ -437,3 +437,301 @@ test('match.js - Regressione: le tre index fixtures in tests/fixtures/ producono
     const result = matchCatalog(catalog, allEntries);
     assert.equal(result.catalogStats.trueCount, 5);
 });
+
+test('match.js - Impedisce match cross-tipo (serie/soap non deve matchare un film omonimo)', () => {
+    const catalog = [
+        {
+            id: 'tmdb:movie:1907',
+            type: 'movie',
+            title: 'The Beach',
+            year: 2000,
+            key: normBase('The Beach'),
+            toks: extractTokens(normBase('The Beach'))
+        }
+    ];
+    const agEntries = [
+        {
+            href: 'novelas/thebeach.htm',
+            rawTitle: 'The Beach',
+            cleanTitle: 'The Beach',
+            key: normBase('The Beach'),
+            year: null,
+            zone: 'soap',
+            type: 'series',
+            isAnimZone: false
+        }
+    ];
+
+    const result = matchCatalog(catalog, agEntries);
+    assert.equal(result.catalogStats.trueCount, 0);
+    assert.equal(result.annotations[0].ita, false);
+});
+
+test('match.js - Zona anim-film disambigua omonimi tramite genere animazione, prefisso sottotitolo, suffisso 3D e regia', () => {
+    const catalog = [
+        {
+            id: 'tmdb:movie:10191',
+            type: 'movie',
+            title: 'Dragon Trainer',
+            year: 2010,
+            key: normBase('Dragon Trainer'),
+            toks: extractTokens(normBase('Dragon Trainer')),
+            isAnim: true
+        },
+        {
+            id: 'tmdb:movie:1087192',
+            type: 'movie',
+            title: 'Dragon Trainer',
+            year: 2025,
+            key: normBase('Dragon Trainer'),
+            toks: extractTokens(normBase('Dragon Trainer')),
+            isAnim: false
+        },
+        {
+            id: 'tmdb:movie:9806',
+            type: 'movie',
+            title: 'Gli Incredibili - Una "normale" famiglia di supereroi',
+            year: 2004,
+            key: normBase('Gli Incredibili - Una "normale" famiglia di supereroi'),
+            toks: extractTokens(normBase('Gli Incredibili - Una "normale" famiglia di supereroi')),
+            isAnim: true
+        },
+        {
+            id: 'tmdb:movie:38055',
+            type: 'movie',
+            title: 'Megamind',
+            year: 2010,
+            key: normBase('Megamind'),
+            toks: extractTokens(normBase('Megamind')),
+            isAnim: true
+        },
+        {
+            id: 'tmdb:movie:812',
+            type: 'movie',
+            title: 'Aladdin',
+            year: 1992,
+            key: normBase('Aladdin'),
+            toks: extractTokens(normBase('Aladdin')),
+            isAnim: true,
+            directors: 'Ron Clements, John Musker'
+        },
+        {
+            id: 'tmdb:movie:343693',
+            type: 'movie',
+            title: 'Aladdin',
+            year: 1992,
+            key: normBase('Aladdin'),
+            toks: extractTokens(normBase('Aladdin')),
+            isAnim: true,
+            directors: 'Other Director'
+        }
+    ];
+
+    const agEntries = [
+        { href: 'film1/dragontrainer.htm', rawTitle: 'Dragon Trainer', key: 'dragon trainer', year: null, zone: 'anim-film', type: 'movie', isAnimZone: true },
+        { href: 'film/gliincredibili.htm', rawTitle: 'Incredibili (Gli)', key: 'gli incredibili', year: null, zone: 'anim-film', type: 'movie', isAnimZone: true },
+        { href: 'film1/megamind3d.htm', rawTitle: 'Megamind 3D', key: 'megamind 3d', year: null, zone: 'anim-film', type: 'movie', isAnimZone: true },
+        { href: 'film/aladdin.htm', rawTitle: 'Aladdin', key: 'aladdin', year: 1992, directors: 'Ron Clements, John Musker', zone: 'anim-film', type: 'movie', isAnimZone: true }
+    ];
+
+    const result = matchCatalog(catalog, agEntries);
+    const byId = new Map(result.annotations.map((a) => [a.id, a.ita]));
+    assert.equal(byId.get('tmdb:movie:10191'), true);
+    assert.equal(byId.get('tmdb:movie:1087192'), false);
+    assert.equal(byId.get('tmdb:movie:9806'), true);
+    assert.equal(byId.get('tmdb:movie:38055'), true);
+    assert.equal(byId.get('tmdb:movie:812'), true);
+    assert.equal(byId.get('tmdb:movie:343693'), false);
+});
+
+test('match.js - extractItalianOriginalRows: marca original_language="it" per movie e tv', () => {
+    const { extractItalianOriginalRows } = require('../src/match');
+    const rows = extractItalianOriginalRows([
+        { id: 'tmdb:movie:10', numId: 10, type: 'movie', original_language: 'it' },
+        { id: 'tmdb:tv:20', numId: 20, type: 'series', original_language: 'it' },
+        { id: 'tmdb:movie:30', numId: 30, type: 'movie', original_language: 'en' }
+    ]);
+    assert.deepEqual(rows, [
+        { t: 'movie', id: 10, ita: true },
+        { t: 'tv', id: 20, ita: true }
+    ]);
+});
+
+test('match.js - Regressione I musicanti di Brema (1997): year_mismatch su omonimi vecchi non blocca fuzzy_strict', () => {
+    const catalog = [
+        {
+            id: 'tmdb:movie:33108',
+            type: 'movie',
+            title: 'I musicanti di Brema',
+            year: 1969,
+            key: normBase('I musicanti di Brema'),
+            toks: extractTokens(normBase('I musicanti di Brema')),
+            isAnim: true,
+            directors: 'Инесса Ковалевская'
+        },
+        {
+            id: 'tmdb:movie:154482',
+            type: 'movie',
+            title: 'I musicanti di Brema',
+            year: 1922,
+            key: normBase('I musicanti di Brema'),
+            toks: extractTokens(normBase('I musicanti di Brema')),
+            isAnim: true,
+            directors: 'Walt Disney'
+        },
+        {
+            id: 'tmdb:movie:78694',
+            type: 'movie',
+            title: 'La banda del rock - I musicanti di Brema',
+            year: 1997,
+            key: normBase('La banda del rock - I musicanti di Brema'),
+            toks: extractTokens(normBase('La banda del rock - I musicanti di Brema')),
+            isAnim: true,
+            directors: JSON.stringify([{ name: 'Eberhard Junkersdorf' }, { name: 'Jürgen Richter' }, { name: 'Michael Coldewey' }])
+        }
+    ];
+    const agEntries = [
+        {
+            href: 'film/imusicantidibrema.htm',
+            rawTitle: 'Musicanti di Brema (I)',
+            key: 'i musicanti di brema',
+            year: 1997,
+            directors: 'Michale Coldewey, Eberhard Junkersdorf, Juergen Richter',
+            zone: 'anim-film',
+            type: 'movie',
+            isAnimZone: true
+        }
+    ];
+
+    const res = matchCatalog(catalog, agEntries);
+    const byId = new Map(res.annotations.map((a) => [a.id, a.ita]));
+    assert.equal(byId.get('tmdb:movie:78694'), true, 'deve trovare La banda del rock - I musicanti di Brema (1997)');
+    assert.equal(byId.get('tmdb:movie:33108'), false);
+    assert.equal(byId.get('tmdb:movie:154482'), false);
+});
+
+test('match.js - qualifierHint generico, registi non latini, 3 omonimi con nome proprio/sottostringa e parseIsAnim delimitato', () => {
+    const { parseIsAnim } = require('../src/match');
+    assert.equal(parseIsAnim('[{"id":160,"name":"Other"}]'), false, 'id 160 non deve attivare genere 16');
+    assert.equal(parseIsAnim('[{"id":16,"name":"Animation"}]'), true);
+
+    const catalog = [
+        // 1) Pinocchio con qualifierHint (Disney) vs altri
+        {
+            id: 'tmdb:movie:10895',
+            type: 'movie',
+            title: 'Pinocchio',
+            year: 1940,
+            key: 'pinocchio',
+            toks: ['pinocchio'],
+            isAnim: true,
+            companies: JSON.stringify([{ name: 'Walt Disney Productions' }])
+        },
+        {
+            id: 'tmdb:movie:136619',
+            type: 'movie',
+            title: 'Pinocchio',
+            year: 2012,
+            key: 'pinocchio',
+            toks: ['pinocchio'],
+            isAnim: true,
+            companies: JSON.stringify([{ name: 'Comet Film' }])
+        },
+        // 2) Regista non latino su TMDB (Blame!): resta null senza esplodere
+        {
+            id: 'tmdb:movie:409421',
+            type: 'movie',
+            title: 'Blame!',
+            year: 2017,
+            key: 'blame',
+            toks: ['blame'],
+            isAnim: true,
+            directors: JSON.stringify([{ name: '瀬下寛之' }])
+        },
+        {
+            id: 'tmdb:movie:276903',
+            type: 'movie',
+            title: 'Blame!',
+            year: 2017,
+            key: 'blame',
+            toks: ['blame'],
+            isAnim: true,
+            directors: JSON.stringify([{ name: 'Other' }])
+        },
+        // 3) Tre omonimi: "Luca" non deve fare substring match con "Lucas"; "John" non deve scegliere per nome proprio
+        {
+            id: 'tmdb:movie:701',
+            type: 'movie',
+            title: 'Tre Omonimi',
+            year: 2010,
+            key: 'tre omonimi',
+            toks: ['tre', 'omonimi'],
+            isAnim: true,
+            directors: JSON.stringify([{ name: 'John Lucas' }])
+        },
+        {
+            id: 'tmdb:movie:702',
+            type: 'movie',
+            title: 'Tre Omonimi',
+            year: 2010,
+            key: 'tre omonimi',
+            toks: ['tre', 'omonimi'],
+            isAnim: true,
+            directors: JSON.stringify([{ name: 'John Smith' }])
+        },
+        {
+            id: 'tmdb:movie:703',
+            type: 'movie',
+            title: 'Tre Omonimi',
+            year: 2010,
+            key: 'tre omonimi',
+            toks: ['tre', 'omonimi'],
+            isAnim: true,
+            directors: JSON.stringify([{ name: 'Mark Brown' }])
+        }
+    ];
+
+    const agEntries = [
+        {
+            href: 'film/pinocchio.htm',
+            rawTitle: 'Pinocchio (Disney)',
+            key: 'pinocchio disney',
+            baseKey: 'pinocchio',
+            qualifierHint: 'disney',
+            year: null,
+            zone: 'anim-film',
+            type: 'movie',
+            isAnimZone: true
+        },
+        {
+            href: 'film1/blame.htm',
+            rawTitle: 'Blame!',
+            key: 'blame',
+            year: 2017,
+            directors: 'Hiroyuki Seshita',
+            zone: 'anim-film',
+            type: 'movie',
+            isAnimZone: true
+        },
+        {
+            href: 'film1/treomonimi.htm',
+            rawTitle: 'Tre Omonimi',
+            key: 'tre omonimi',
+            year: 2010,
+            directors: 'Luca Bianchi',
+            zone: 'anim-film',
+            type: 'movie',
+            isAnimZone: true
+        }
+    ];
+
+    const res = matchCatalog(catalog, agEntries);
+    const byId = new Map(res.annotations.map((a) => [a.id, a.ita]));
+    assert.equal(byId.get('tmdb:movie:10895'), true, 'Pinocchio (Disney) deve risolversi via qualifierHint');
+    assert.equal(byId.get('tmdb:movie:136619'), false);
+    assert.equal(byId.get('tmdb:movie:409421'), null, 'regista non latino su TMDB lascia omonimia irrisolta (null)');
+    assert.equal(byId.get('tmdb:movie:276903'), null);
+    assert.equal(byId.get('tmdb:movie:701'), null, 'Luca non deve fare substring match con John Lucas');
+    assert.equal(byId.get('tmdb:movie:702'), null);
+    assert.equal(byId.get('tmdb:movie:703'), null);
+});

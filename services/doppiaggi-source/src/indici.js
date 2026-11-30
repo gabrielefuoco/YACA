@@ -20,7 +20,7 @@ const DEFAULT_DELAY_MS = 800;
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
 const ZONES = ['film', 'telefilm', 'anim', 'soap'];
 
-// Pagine d'indice e lettera note (79 pagine totali del catalogo)
+// Pagine d'indice e lettera note (87 pagine totali del catalogo: anim-film.htm è un indice intermedio verso anim-film-1..6.htm)
 const KNOWN_PAGES = {
     film: [
         'film.htm',
@@ -35,7 +35,8 @@ const KNOWN_PAGES = {
     anim: [
         'anim.htm',
         ...Array.from({ length: 24 }, (_, i) => `anim-${i + 1}.htm`),
-        'anim-film.htm'
+        'anim-film.htm',
+        ...Array.from({ length: 6 }, (_, i) => `anim-film-${i + 1}.htm`)
     ],
     soap: [
         'soap.htm',
@@ -272,6 +273,7 @@ async function fetchAllIndices(options = {}) {
     }
 
     const results = [];
+    const seenPages = new Set(allPagesToFetch.map((x) => x.page));
     for (let i = 0; i < allPagesToFetch.length; i++) {
         const item = allPagesToFetch[i];
         try {
@@ -283,6 +285,16 @@ async function fetchAllIndices(options = {}) {
                 filePath: pageData.filePath,
                 fromCache: pageData.fromCache
             });
+            // Se viene caricato un hub intermedio (es. anim-film.htm), scopre eventuali sottopagine nuove (es. anim-film-7.htm)
+            if (item.page === 'anim-film.htm' && !Array.isArray(options.pages)) {
+                const discovered = extractLetterPages(pageData.html, 'anim-film');
+                for (const subPage of discovered) {
+                    if (!seenPages.has(subPage)) {
+                        seenPages.add(subPage);
+                        allPagesToFetch.push({ page: subPage, zone: item.zone });
+                    }
+                }
+            }
             onProgress({
                 page: item.page,
                 index: i + 1,
@@ -298,6 +310,100 @@ async function fetchAllIndices(options = {}) {
     return results;
 }
 
+/**
+ * Scarica o legge dalla cache una scheda di dettaglio (es. `film/aladdin.htm`),
+ * rispettando TTL, `forceRefresh` e cache negativa per 404 / risposte troppo brevi / errori di rete.
+ * @param {string} href
+ * @param {object} [options]
+ * @returns {Promise<{ html: string, fromCache: boolean }|null>}
+ */
+async function fetchDetailPage(href, options = {}) {
+    if (!href) return null;
+    const cacheDir = options.cacheDir || path.resolve(__dirname, '..', '.cache', 'indici');
+    const detailDir = path.join(cacheDir, 'details');
+    const delayMs = typeof options.delayMs === 'number' ? options.delayMs : DEFAULT_DELAY_MS;
+    const userAgent = options.userAgent || DEFAULT_UA;
+    const minBytes = typeof options.minBytes === 'number' ? options.minBytes : 300;
+    const ttlMs = typeof options.ttlMs === 'number' ? options.ttlMs : DEFAULT_TTL_MS;
+    const forceRefresh = Boolean(options.forceRefresh);
+    const nowMs = typeof options.now === 'number' ? options.now : Date.now();
+    const fetchImpl = options.fetch || globalThis.fetch;
+
+    const safeName = String(href).replace(/[^\w.-]/g, '__');
+    const missName = `${safeName}.miss.json`;
+    const candidateDirs = [detailDir, ...(options.fallbackDirs || []).map((d) => path.join(d, 'details'))];
+
+    if (!forceRefresh) {
+        for (const dir of candidateDirs) {
+            const cached = path.join(dir, safeName);
+            if (fs.existsSync(cached)) {
+                try {
+                    const stat = fs.statSync(cached);
+                    if (stat.size >= minBytes && (ttlMs <= 0 || (nowMs - stat.mtimeMs) < ttlMs)) {
+                        return { html: readHtmlFile(cached), fromCache: true };
+                    }
+                } catch (err) {
+                    if (!options.quiet) console.warn(`[Indici] Avviso lettura cache dettaglio ${href}: ${err.message}`);
+                }
+            }
+            const missPath = path.join(dir, missName);
+            if (fs.existsSync(missPath)) {
+                try {
+                    const miss = JSON.parse(fs.readFileSync(missPath, 'utf8'));
+                    if (miss && typeof miss.at === 'number' && (ttlMs <= 0 || (nowMs - miss.at) < ttlMs)) {
+                        return null;
+                    }
+                } catch (_) {
+                    // marker corrotto: riprova
+                }
+            }
+        }
+    }
+
+    if (options.offline || typeof fetchImpl !== 'function') return null;
+
+    fs.mkdirSync(detailDir, { recursive: true });
+    const url = BASE_URL + href;
+    const writeNegativeCache = (reason) => {
+        try {
+            scriviAtomicoSync(path.join(detailDir, missName), JSON.stringify({ href, reason, at: nowMs }));
+        } catch (err) {
+            if (!options.quiet) console.warn(`[Indici] Avviso scrittura cache negativa ${href}: ${err.message}`);
+        }
+    };
+
+    try {
+        const res = await fetchImpl(url, {
+            headers: {
+                'User-Agent': userAgent,
+                'Accept': 'text/html,application/xhtml+xml'
+            }
+        });
+        if (!res.ok) {
+            if (!options.quiet) console.warn(`[Indici] Dettaglio ${href} HTTP ${res.status} — memorizzato in cache negativa`);
+            writeNegativeCache(`http_${res.status}`);
+            return null;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < minBytes) {
+            if (!options.quiet) console.warn(`[Indici] Dettaglio ${href} troppo breve (${buf.length}b < ${minBytes}b) — memorizzato in cache negativa`);
+            writeNegativeCache(`short_${buf.length}`);
+            return null;
+        }
+        scriviAtomicoSync(path.join(detailDir, safeName), buf);
+        const staleMiss = path.join(detailDir, missName);
+        if (fs.existsSync(staleMiss)) {
+            try { fs.unlinkSync(staleMiss); } catch (_) {}
+        }
+        if (delayMs > 0) await sleep(delayMs);
+        return { html: decodeHtml(buf), fromCache: false };
+    } catch (err) {
+        if (!options.quiet) console.warn(`[Indici] Errore rete dettaglio ${href}: ${err.message}`);
+        writeNegativeCache(`error_${err.message}`);
+        return null;
+    }
+}
+
 module.exports = {
     BASE_URL,
     DEFAULT_UA,
@@ -310,5 +416,6 @@ module.exports = {
     decodeHtml,
     extractLetterPages,
     selectPagesForRefresh,
-    fetchAllIndices
+    fetchAllIndices,
+    fetchDetailPage
 };

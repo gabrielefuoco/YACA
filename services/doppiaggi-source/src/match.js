@@ -13,6 +13,7 @@
  */
 
 const fs = require('fs');
+const path = require('path');
 const readline = require('readline');
 const { normBase } = require('./parse');
 
@@ -29,12 +30,136 @@ const STOPWORDS = new Set([
 
 /**
  * Estrae i token significativi per il fuzzy containment.
+ * Conserva anche le cifre singole (es. "2", "3", "0", "9") per non perdere i sequel numerati.
  * @param {string} key 
  * @returns {string[]}
  */
 function extractTokens(key) {
     if (!key) return [];
-    return key.split(' ').filter((t) => t && t.length > 1 && !STOPWORDS.has(t));
+    return key.split(' ').filter((t) => t && (t.length > 1 || /^\d$/.test(t)) && !STOPWORDS.has(t));
+}
+
+/**
+ * Estrae la chiave del titolo principale prima di un sottotitolo (" - ", " – ", " — ", ": ").
+ * @param {string} title
+ * @returns {string}
+ */
+function getMainTitleKey(title) {
+    if (!title) return '';
+    const m = String(title).match(/^(.+?)(?:\s+[-–—]\s+|:\s+)(.+)$/);
+    if (!m) return '';
+    const sub = m[2].trim();
+    if (/^(?:part|parte|vol|volume|season|stagione|ep|episodio|chapter|capitolo)\s*(?:\d+|[ivx]+)\b/i.test(sub) || /^\d+\b/.test(sub)) {
+        return '';
+    }
+    return normBase(m[1]);
+}
+
+/**
+ * Verifica se il campo genres TMDB (JSON string o array) contiene il genere Animazione (id 16).
+ * @param {string|Array|null|undefined} genres
+ * @returns {boolean|undefined}
+ */
+function parseIsAnim(genres) {
+    if (genres === undefined || genres === null || genres === '') return undefined;
+    if (Array.isArray(genres)) {
+        return genres.some((g) => Number(g && g.id) === 16);
+    }
+    return /"id"\s*:\s*16\b/.test(String(genres));
+}
+
+/**
+ * Estrae i nomi normalizzati dei registi da stringa AG o campo TMDB (JSON o testo).
+ * @param {string} raw
+ * @returns {string[]}
+ */
+function parseDirectorNames(raw) {
+    if (!raw) return [];
+    const s = String(raw).trim();
+    if (!s) return [];
+    if (s.startsWith('[')) {
+        try {
+            const arr = JSON.parse(s);
+            if (Array.isArray(arr)) {
+                return arr.map((x) => normBase(x && (x.name || x))).filter(Boolean);
+            }
+        } catch (_) {}
+    }
+    return s
+        .split(/(?:,|\s+e\s+|\s+and\s+|\s*&\s*)/i)
+        .map((part) => normBase(part))
+        .filter(Boolean);
+}
+
+/**
+ * Confronta i registi estratti da AG con quelli del candidato TMDB a livello di cognome/nome intero
+ * (evitando sottostringhe o match sul solo nome proprio come "john" o "luca" in "lucas").
+ * @param {string} agDirectors
+ * @param {string} recDirectors
+ * @returns {boolean}
+ */
+function directorsMatch(agDirectors, recDirectors) {
+    const agNames = parseDirectorNames(agDirectors);
+    const recNames = parseDirectorNames(recDirectors);
+    if (agNames.length === 0 || recNames.length === 0) return false;
+
+    for (const a of agNames) {
+        const aToks = a.split(' ').filter(Boolean);
+        for (const r of recNames) {
+            if (a === r) return true;
+            const rToks = r.split(' ').filter(Boolean);
+            if (aToks.length >= 2 && rToks.length >= 2) {
+                const aLast = aToks[aToks.length - 1];
+                const rLast = rToks[rToks.length - 1];
+                if (aLast.length >= 3 && aLast === rLast && aToks[0][0] === rToks[0][0]) {
+                    return true;
+                }
+            } else if ((aToks.length === 1 && aToks[0].length >= 4 && rToks.includes(aToks[0]))
+                || (rToks.length === 1 && rToks[0].length >= 4 && aToks.includes(rToks[0]))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Verifica se un qualificatore generico fra parentesi (es. "disney", "komasa 2025")
+ * trova riscontro a parola intera in `companies`, `directors` o `year` del candidato.
+ * @param {string} hint
+ * @param {object} cand
+ * @returns {boolean}
+ */
+function qualifierMatchesCandidate(hint, cand) {
+    if (!hint || !cand) return false;
+    const toks = hint.split(' ').filter((t) => t.length >= 3);
+    if (toks.length === 0) return false;
+
+    const hayParts = [];
+    if (cand.companies) {
+        try {
+            const arr = cand.companies.startsWith('[') ? JSON.parse(cand.companies) : null;
+            if (Array.isArray(arr)) {
+                for (const c of arr) {
+                    const name = normBase(c && c.name);
+                    if (name) hayParts.push(name);
+                }
+            } else {
+                hayParts.push(normBase(cand.companies));
+            }
+        } catch (_) {
+            hayParts.push(normBase(cand.companies));
+        }
+    }
+    if (cand.directors) {
+        hayParts.push(...parseDirectorNames(cand.directors));
+    }
+    if (cand.year) {
+        hayParts.push(String(cand.year));
+    }
+
+    const hayTokens = new Set(hayParts.join(' ').split(' ').filter(Boolean));
+    return toks.every((t) => hayTokens.has(t));
 }
 
 /**
@@ -92,8 +217,9 @@ function resolveByYearWithMargin(candidates, agYear, agType) {
     }
 
     // 2. Tolleranza ±1 anno solo se il tipo coincide e non c'è nessun candidato a distanza 2-4 anni
-    if (!agType) return null;
-    const sameType = candidates.filter((c) => c.type === agType && typeof c.year === 'number' && !isNaN(c.year));
+    const sameType = agType
+        ? candidates.filter((c) => c.type === agType && typeof c.year === 'number' && !isNaN(c.year))
+        : candidates.filter((c) => typeof c.year === 'number' && !isNaN(c.year));
     const near = sameType.filter((c) => Math.abs(c.year - numYear) === 1);
     const othersNear = sameType.filter((c) => {
         const dist = Math.abs(c.year - numYear);
@@ -107,17 +233,50 @@ function resolveByYearWithMargin(candidates, agYear, agType) {
 }
 
 /**
+ * Costruisce un record normalizzato di catalogo a partire da un oggetto TMDB grezzo.
+ * @param {object} o
+ * @param {'movie'|'series'} type
+ * @returns {object|null}
+ */
+function buildCatalogRecord(o, type) {
+    if (!o || o.id === undefined || o.id === null) return null;
+    const title = type === 'movie' ? o.title : o.name;
+    if (!title) return null;
+
+    const dateStr = type === 'movie' ? o.release_date : o.first_air_date;
+    const year = dateStr ? parseInt(String(dateStr).slice(0, 4), 10) : null;
+    const key = normBase(title);
+    const isAnim = parseIsAnim(o.genres);
+
+    return {
+        id: `tmdb:${type === 'movie' ? 'movie' : 'tv'}:${o.id}`,
+        numId: Number(o.id),
+        type,
+        title,
+        original_language: o.original_language || null,
+        year: isNaN(year) ? null : year,
+        key,
+        mainKey: getMainTitleKey(title),
+        toks: extractTokens(key),
+        isAnim,
+        directors: o.directors ? String(o.directors) : '',
+        companies: o.production_companies ? String(o.production_companies).toLowerCase() : ''
+    };
+}
+
+/**
  * Carica e normalizza i record di catalogo da file JSONL (stream per efficienza memoria).
+ * Conserva eventuali originali italiani (`original_language === 'it'`) anche se il titolo è non latino.
  * @param {string} moviesPath 
  * @param {string} tvPath 
  * @param {number} [limit] 
- * @returns {Promise<Array<{ id: string, type: 'movie'|'series', title: string, year: number|null, key: string, toks: string[] }>>}
+ * @returns {Promise<Array<object>>}
  */
 async function loadCatalogFromJsonl(moviesPath, tvPath, limit = null) {
     const records = [];
 
     async function processFile(filePath, type) {
-        if (!fs.existsSync(filePath)) return;
+        if (!filePath || !fs.existsSync(filePath)) return;
         const fileStream = fs.createReadStream(filePath);
         const rl = readline.createInterface({
             input: fileStream,
@@ -131,22 +290,10 @@ async function loadCatalogFromJsonl(moviesPath, tvPath, limit = null) {
 
             try {
                 const o = JSON.parse(trimmed);
-                const title = type === 'movie' ? o.title : o.name;
-                if (!title) continue;
-
-                const dateStr = type === 'movie' ? o.release_date : o.first_air_date;
-                const year = dateStr ? parseInt(String(dateStr).slice(0, 4), 10) : null;
-                const key = normBase(title);
-                if (!key) continue;
-
-                records.push({
-                    id: `tmdb:${type === 'movie' ? 'movie' : 'tv'}:${o.id}`,
-                    type,
-                    title,
-                    year: isNaN(year) ? null : year,
-                    key,
-                    toks: extractTokens(key)
-                });
+                const rec = buildCatalogRecord(o, type);
+                if (!rec) continue;
+                if (!rec.key && rec.original_language !== 'it') continue;
+                records.push(rec);
             } catch (_) {
                 // ignora riga corrotta
             }
@@ -157,6 +304,124 @@ async function loadCatalogFromJsonl(moviesPath, tvPath, limit = null) {
     if (tvPath) await processFile(tvPath, 'series');
 
     return records;
+}
+
+/**
+ * Risolve il modulo `duckdb` dal repo principale se disponibile (usato solo in dev quando i JSONL mancano).
+ */
+function tryRequireDuckdb() {
+    const candidates = ['duckdb', path.resolve(__dirname, '../../../node_modules/duckdb')];
+    for (const cand of candidates) {
+        try {
+            return require(cand);
+        } catch (_) {}
+    }
+    return null;
+}
+
+/**
+ * Carica il catalogo da Parquet (`movies.parquet` / `tv.parquet`) o `catalog.duckdb` quando i JSONL mancano.
+ * @param {string} dataDir
+ * @param {number|null} [limit=null]
+ * @returns {Promise<Array<object>>}
+ */
+async function loadCatalogFromParquet(dataDir, limit = null) {
+    const duckdb = tryRequireDuckdb();
+    if (!duckdb || !dataDir) return [];
+
+    const moviesParquet = path.join(dataDir, 'movies.parquet');
+    const tvParquet = path.join(dataDir, 'tv.parquet');
+    const duckdbPath = path.join(dataDir, 'catalog.duckdb');
+    const hasParquet = fs.existsSync(moviesParquet) || fs.existsSync(tvParquet);
+    if (!hasParquet && !fs.existsSync(duckdbPath)) return [];
+
+    const sqlPath = (p) => `'${p.replace(/\\/g, '/').replace(/'/g, "''")}'`;
+    const dbFile = hasParquet ? ':memory:' : duckdbPath;
+
+    return new Promise((resolve, reject) => {
+        const db = new duckdb.Database(dbFile, hasParquet ? {} : { access_mode: 'READ_ONLY' }, (openErr) => {
+            if (openErr) return reject(openErr);
+            const con = db.connect();
+            const queryAll = (sql) => new Promise((res, rej) => con.all(sql, (e, rows) => (e ? rej(e) : res(rows || []))));
+
+            (async () => {
+                try {
+                    const records = [];
+                    const limClause = limit && limit > 0 ? ` LIMIT ${Number(limit)}` : '';
+
+                    const loadTable = async (sourceExpr, type, titleCol, dateCol) => {
+                        const dirCol = type === 'movie' ? 'directors' : 'created_by AS directors';
+                        const rows = await queryAll(
+                            `SELECT id, ${titleCol} AS title_val, ${dateCol} AS date_val, original_language, genres, ${dirCol}, production_companies FROM ${sourceExpr}${limClause}`
+                        );
+                        for (const row of rows) {
+                            if (limit && records.length >= limit) break;
+                            const mapped = {
+                                id: row.id,
+                                original_language: row.original_language,
+                                genres: row.genres,
+                                directors: row.directors,
+                                production_companies: row.production_companies
+                            };
+                            if (type === 'movie') {
+                                mapped.title = row.title_val;
+                                mapped.release_date = row.date_val;
+                            } else {
+                                mapped.name = row.title_val;
+                                mapped.first_air_date = row.date_val;
+                            }
+                            const rec = buildCatalogRecord(mapped, type);
+                            if (!rec) continue;
+                            if (!rec.key && rec.original_language !== 'it') continue;
+                            records.push(rec);
+                        }
+                    };
+
+                    if (hasParquet) {
+                        if (fs.existsSync(moviesParquet)) {
+                            await loadTable(`read_parquet(${sqlPath(moviesParquet)})`, 'movie', 'title', 'release_date');
+                        }
+                        if (fs.existsSync(tvParquet) && (!limit || records.length < limit)) {
+                            await loadTable(`read_parquet(${sqlPath(tvParquet)})`, 'series', 'name', 'first_air_date');
+                        }
+                    } else {
+                        await loadTable('movies', 'movie', 'title', 'release_date');
+                        if (!limit || records.length < limit) {
+                            await loadTable('tv', 'series', 'name', 'first_air_date');
+                        }
+                    }
+
+                    con.close(() => db.close(() => resolve(records)));
+                } catch (err) {
+                    con.close(() => db.close(() => reject(err)));
+                }
+            })();
+        });
+    });
+}
+
+/**
+ * Estrae le righe `ita: true` per tutti i titoli la cui lingua originale è l'italiano (`original_language === 'it'`).
+ * Semantica condivisa del file: `ita: true` = «disponibile in italiano» (doppiaggio documentato oppure `original_language = 'it'`).
+ * @param {Array<object>} catalogRecords
+ * @returns {Array<{ t: 'movie'|'tv', id: number, ita: true }>}
+ */
+function extractItalianOriginalRows(catalogRecords) {
+    const out = [];
+    const seen = new Set();
+
+    for (const r of catalogRecords || []) {
+        if (!r || r.original_language !== 'it') continue;
+        const t = r.type === 'movie' ? 'movie' : 'tv';
+        const numId = Number.isFinite(r.numId) ? r.numId : Number(String(r.id || '').split(':').pop());
+        if (!Number.isFinite(numId)) continue;
+        const k = `${t}:${numId}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ t, id: numId, ita: true });
+    }
+
+    return out;
 }
 
 /**
@@ -171,16 +436,27 @@ async function loadCatalogFromJsonl(moviesPath, tvPath, limit = null) {
  * }}
  */
 function matchCatalog(catalogRecords, agEntries) {
-    // 1. Indicizzazione del catalogo per titolo normalizzato e token fuzzy
+    // 1. Indicizzazione del catalogo per titolo normalizzato, titolo principale e token fuzzy
     const byKey = new Map();
+    const byMainKey = new Map();
     const byToken = new Map();
+    const hasGenreMeta = catalogRecords.some((r) => typeof r.isAnim === 'boolean');
 
     for (let i = 0; i < catalogRecords.length; i++) {
         const rec = catalogRecords[i];
+        if (!rec || !rec.key) continue;
         if (!byKey.has(rec.key)) {
             byKey.set(rec.key, []);
         }
         byKey.get(rec.key).push(rec);
+
+        const mainKey = rec.mainKey !== undefined ? rec.mainKey : getMainTitleKey(rec.title);
+        if (mainKey && mainKey !== rec.key) {
+            if (!byMainKey.has(mainKey)) {
+                byMainKey.set(mainKey, []);
+            }
+            byMainKey.get(mainKey).push(rec);
+        }
 
         const uniqueToks = new Set(rec.toks);
         for (const t of uniqueToks) {
@@ -193,6 +469,92 @@ function matchCatalog(catalogRecords, agEntries) {
 
     const df = (t) => (byToken.get(t) || []).length;
 
+    const filterCandidates = (cands, ag) => {
+        let pool = cands;
+        // R3 preventiva: esclude candidati di tipo incompatibile quando la zona ha tipo certo ('movie'|'series').
+        if (ag.type === 'movie' || ag.type === 'series') {
+            pool = pool.filter((c) => c.type === ag.type);
+        }
+        // Zona anim/anim-film: quando il catalogo porta i generi TMDB, accetta solo opere con genere Animazione (id 16),
+        // preservando eventuali record con isAnim === undefined in cataloghi misti.
+        if (ag.isAnimZone && hasGenreMeta) {
+            pool = pool.filter((c) => c.isAnim !== false);
+        }
+        return pool;
+    };
+
+    const disambiguatePool = (cands, ag, prefix) => {
+        if (cands.length === 1) {
+            return { hit: cands[0], reason: prefix === 'R' ? 'R1_single_candidate' : `${prefix}_single` };
+        }
+
+        let pool = cands;
+        let yearConflict = false;
+        const hint = ag.qualifierHint || ag.studioHint || null;
+
+        if (ag.year !== null && ag.year !== undefined) {
+            const exactYear = pool.filter((c) => c.year === ag.year);
+            if (exactYear.length === 1) {
+                return {
+                    hit: exactYear[0],
+                    reason: prefix === 'R' ? 'R2_exact_year' : `${prefix}_year`
+                };
+            }
+            if (exactYear.length > 1) {
+                pool = exactYear;
+            } else {
+                const yearRes = resolveByYearWithMargin(pool, ag.year, ag.type);
+                if (yearRes && (!ag.directors || !yearRes.hit.directors || directorsMatch(ag.directors, yearRes.hit.directors))) {
+                    return {
+                        hit: yearRes.hit,
+                        reason: prefix === 'R' ? yearRes.reason : `${prefix}_year`
+                    };
+                }
+                if (pool.some((c) => typeof c.year === 'number' && !isNaN(c.year))) {
+                    yearConflict = true;
+                }
+            }
+        }
+
+        if (pool.length > 1 && hint) {
+            const hintMatches = pool.filter((c) => qualifierMatchesCandidate(hint, c));
+            if (hintMatches.length === 1 && !yearConflict) {
+                return { hit: hintMatches[0], reason: `${prefix}_qualifier_hint` };
+            }
+            if (hintMatches.length > 0) pool = hintMatches;
+        }
+
+        if (pool.length > 1 && ag.directors) {
+            const dirMatches = pool.filter((c) => directorsMatch(ag.directors, c.directors));
+            if (dirMatches.length === 1) {
+                return { hit: dirMatches[0], reason: `${prefix}_director` };
+            }
+            if (dirMatches.length > 0) pool = dirMatches;
+        }
+
+        if (yearConflict) {
+            // Tutti i candidati avevano anno incompatibile e né hint né regia li hanno confermati:
+            // segnala year_mismatch così matchCatalog può tentare byMainKey / fuzzy_strict.
+            return { hit: null, pool: [], reason: 'year_mismatch' };
+        }
+
+        if (pool.length > 1 && ag.type) {
+            const typeMatches = pool.filter((c) => c.type === ag.type);
+            if (typeMatches.length === 1) {
+                return {
+                    hit: typeMatches[0],
+                    reason: prefix === 'R' ? 'R3_zone_type' : `${prefix}_type`
+                };
+            }
+        }
+
+        return {
+            hit: null,
+            pool,
+            reason: prefix === 'R' ? 'R4_unresolved_homonym' : `${prefix}_ambiguous`
+        };
+    };
+
     // Tracciamento decisioni
     const matchedRecordIds = new Set();
     const ambiguousRecordIds = new Set();
@@ -204,55 +566,76 @@ function matchCatalog(catalogRecords, agEntries) {
 
     // 2. Scala di match per ciascuna voce AG
     for (const ag of agEntries) {
-        const cands = byKey.get(ag.key) || [];
+        let cands = filterCandidates(byKey.get(ag.key) || [], ag);
+        let lookupKey = ag.key;
 
-        // R1: Titolo normalizzato ha UN SOLO candidato nel catalogo
-        if (cands.length === 1) {
-            const hit = cands[0];
-            matchedRecordIds.add(hit.id);
-            agMatchedTrue++;
-            agResults.push({ agEntry: ag, status: true, matchedId: hit.id, reason: 'R1_single_candidate' });
-            continue;
+        // Ripiego suffisso "3D" (es. "Megamind 3D" -> "Megamind") solo se nessuna corrispondenza esatta
+        if (cands.length === 0 && /\s+3d$/i.test(ag.key)) {
+            const no3d = ag.key.replace(/\s+3d$/i, '').trim();
+            if (extractTokens(no3d).length > 0) {
+                const no3dCands = filterCandidates(byKey.get(no3d) || [], ag);
+                if (no3dCands.length > 0) {
+                    cands = no3dCands;
+                    lookupKey = no3d;
+                }
+            }
         }
 
-        // Se ci sono più candidati (omonimia)
-        if (cands.length > 1) {
-            let resolved = null;
-            let reason = null;
-
-            // R2: Anno esatto o tolleranza ±1 con margine >= 5 anni rispetto agli altri omonimi dello stesso tipo
-            if (ag.year !== null) {
-                const yearRes = resolveByYearWithMargin(cands, ag.year, ag.type);
-                if (yearRes) {
-                    resolved = yearRes.hit;
-                    reason = yearRes.reason;
+        // Ripiego qualificatore generico fra parentesi (es. "Pinocchio (Disney)" o "Good Boy (Komasa, 2025)")
+        if (cands.length === 0 && ag.baseKey && ag.qualifierHint) {
+            const baseCands = filterCandidates(byKey.get(ag.baseKey) || [], ag);
+            if (baseCands.length === 1) {
+                if (qualifierMatchesCandidate(ag.qualifierHint, baseCands[0])) {
+                    cands = baseCands;
+                    lookupKey = ag.baseKey;
+                }
+            } else if (baseCands.length > 1) {
+                const hinted = baseCands.filter((c) => qualifierMatchesCandidate(ag.qualifierHint, c));
+                if (hinted.length > 0) {
+                    cands = hinted;
+                    lookupKey = ag.baseKey;
+                } else {
+                    cands = baseCands;
+                    lookupKey = ag.baseKey;
                 }
             }
+        }
 
-            // R3: La zona->tipo ne lascia uno solo fra più omonimi
-            if (!resolved) {
-                const typeMatches = cands.filter((c) => c.type === ag.type);
-                if (typeMatches.length === 1) {
-                    resolved = typeMatches[0];
-                    reason = 'R3_zone_type';
-                }
-            }
-
-            if (resolved) {
-                matchedRecordIds.add(resolved.id);
+        if (cands.length > 0) {
+            const res = disambiguatePool(cands, ag, 'R');
+            if (res.hit) {
+                matchedRecordIds.add(res.hit.id);
                 agMatchedTrue++;
-                agResults.push({ agEntry: ag, status: true, matchedId: resolved.id, reason });
-            } else {
-                // R4: Omonimo non risolvibile: indecisione -> null su TUTTI i candidati
-                cands.forEach((c) => ambiguousRecordIds.add(c.id));
+                agResults.push({ agEntry: ag, status: true, matchedId: res.hit.id, reason: res.reason });
+                continue;
+            } else if (res.pool && res.pool.length > 1) {
+                res.pool.forEach((c) => ambiguousRecordIds.add(c.id));
                 agAmbiguousNull++;
-                agResults.push({ agEntry: ag, status: null, matchedId: null, reason: 'R4_unresolved_homonym' });
+                agResults.push({ agEntry: ag, status: null, matchedId: null, reason: res.reason });
+                continue;
             }
-            continue;
+            // Se res.reason === 'year_mismatch', non tronca prima di tentare byMainKey e fuzzy_strict
         }
 
-        // cands.length === 0: Voci senza candidato -> tentiamo il fuzzy stretto
-        const cardToks = extractTokens(ag.key);
+        // Match esatto sul titolo principale prima del sottotitolo (" - ", ": "), es. "Gli Incredibili"
+        const mainCands = filterCandidates(byMainKey.get(lookupKey) || [], ag);
+        if (mainCands.length > 0) {
+            const res = disambiguatePool(mainCands, ag, 'main_prefix');
+            if (res.hit) {
+                matchedRecordIds.add(res.hit.id);
+                agMatchedTrue++;
+                agResults.push({ agEntry: ag, status: true, matchedId: res.hit.id, reason: res.reason });
+                continue;
+            } else if (res.pool && res.pool.length > 1) {
+                res.pool.forEach((c) => ambiguousRecordIds.add(c.id));
+                agAmbiguousNull++;
+                agResults.push({ agEntry: ag, status: null, matchedId: null, reason: res.reason });
+                continue;
+            }
+        }
+
+        // cands.length === 0 (o year_mismatch): tentiamo il fuzzy stretto
+        const cardToks = extractTokens(lookupKey);
         let fuzzyResolved = null;
         let fuzzyReason = null;
 
@@ -262,33 +645,20 @@ function matchCatalog(catalogRecords, agEntries) {
             const rareTok = sortedByDf[0];
             const postings = byToken.get(rareTok) || [];
 
-            const hits = postings
-                .map((idx) => catalogRecords[idx])
-                .filter((r) => isStrictContainment(cardToks, r.toks, df));
+            const hits = filterCandidates(
+                postings
+                    .map((idx) => catalogRecords[idx])
+                    .filter((r) => isStrictContainment(cardToks, r.toks, df)),
+                ag
+            );
 
-            if (hits.length === 1) {
-                fuzzyResolved = hits[0];
-                fuzzyReason = 'fuzzy_strict_single';
-            } else if (hits.length > 1) {
-                // Se il fuzzy trova più candidati, proviamo con anno e tipo
-                if (ag.year !== null) {
-                    const yMatches = hits.filter((c) => c.year === ag.year);
-                    if (yMatches.length === 1) {
-                        fuzzyResolved = yMatches[0];
-                        fuzzyReason = 'fuzzy_strict_year';
-                    }
-                }
-                if (!fuzzyResolved) {
-                    const tMatches = hits.filter((c) => c.type === ag.type);
-                    if (tMatches.length === 1) {
-                        fuzzyResolved = tMatches[0];
-                        fuzzyReason = 'fuzzy_strict_type';
-                    }
-                }
-
-                if (!fuzzyResolved) {
-                    // Indecisione fra candidati fuzzy
-                    hits.forEach((c) => ambiguousRecordIds.add(c.id));
+            if (hits.length > 0) {
+                const res = disambiguatePool(hits, ag, 'fuzzy_strict');
+                if (res.hit) {
+                    fuzzyResolved = res.hit;
+                    fuzzyReason = res.reason;
+                } else if (res.pool && res.pool.length > 1) {
+                    res.pool.forEach((c) => ambiguousRecordIds.add(c.id));
                     agAmbiguousNull++;
                     agResults.push({ agEntry: ag, status: null, matchedId: null, reason: 'fuzzy_strict_ambiguous' });
                     continue;
@@ -369,8 +739,16 @@ function matchCatalog(catalogRecords, agEntries) {
 module.exports = {
     STOPWORDS,
     extractTokens,
+    getMainTitleKey,
+    parseIsAnim,
+    parseDirectorNames,
+    directorsMatch,
+    qualifierMatchesCandidate,
     isStrictContainment,
     resolveByYearWithMargin,
+    buildCatalogRecord,
     loadCatalogFromJsonl,
+    loadCatalogFromParquet,
+    extractItalianOriginalRows,
     matchCatalog
 };
