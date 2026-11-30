@@ -13,7 +13,7 @@ describe('Preset Donghua Dedicato (Ticket 45)', () => {
         const donghua = presets.find(p => p.id === 'preset_donghua');
 
         expect(donghua).toBeDefined();
-        expect(donghua.name).toBe('Donghua (Animazione Cinese)');
+        expect(donghua.name).toBe('Donghua');
         expect(donghua.type).toBe('series');
         expect(donghua.category).toBe('🏮 Solo Anime');
         expect(donghua.emoji).toBe('🇨🇳');

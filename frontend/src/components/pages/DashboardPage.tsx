@@ -35,7 +35,6 @@ interface DashboardPageProps {
   onSaveMyList?: (list: MyList) => void;
   onRemoveMyList?: (id: string) => void;
   onUpdateProfile: (id: string, updates: Partial<Profile>) => void;
-  onTemplateApplied?: (profileId: string, selectedPresets: string[], template?: any) => Promise<void> | void;
   syncStatus: any;
   userId?: string;
   onConfigChanged?: (configVersion: string) => void;
@@ -175,6 +174,21 @@ export function DashboardPage({
   const currentModoConfig = DEFAULT_MODI.find((m) => m.modo === selectedModo) || DEFAULT_MODI[0];
   const currentApiModo = modi.find((m) => m.modo === selectedModo);
   const isCurrentAttivo = activeModo === selectedModo;
+  const targetProfile =
+    profiles.find((p) => p.modo === selectedModo) ||
+    profiles.find((p) => p.id === `modo_${selectedModo}`) ||
+    activeProfile;
+  const onlyItaEnabled = Boolean(targetProfile?.settings?.onlyIta);
+
+  const handleOnlyItaToggle = (checked: boolean) => {
+    if (!targetProfile) return;
+    onUpdateProfile(targetProfile.id, {
+      settings: {
+        ...(targetProfile.settings || {}),
+        onlyIta: checked,
+      },
+    });
+  };
 
   return (
     <div className="flex flex-col w-full gap-6 sm:gap-8 min-w-0">
@@ -373,6 +387,52 @@ export function DashboardPage({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Filtro lingua italiana per il profilo */}
+            <div className="space-y-2 p-3.5 sm:p-4 rounded-xl bg-white/40 border border-marrow-light/10">
+              <label
+                htmlFor="only-ita-toggle"
+                className="flex items-start gap-2.5 cursor-pointer select-none"
+              >
+                <input
+                  id="only-ita-toggle"
+                  type="checkbox"
+                  checked={onlyItaEnabled}
+                  onChange={(e) => handleOnlyItaToggle(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-marrow-light/40 text-primary focus:ring-primary accent-primary shrink-0"
+                />
+                <div className="space-y-0.5 min-w-0">
+                  <span className="block text-xs font-black uppercase tracking-wider text-marrow-deep">
+                    Solo contenuti in italiano
+                  </span>
+                  <span className="block text-xs text-marrow-light font-medium">
+                    Filtra i cataloghi sui titoli disponibili in italiano; vale per i cataloghi, non per le righe suggerite.
+                  </span>
+                </div>
+              </label>
+
+              <details className="pl-6 text-xs text-marrow-light">
+                <summary className="cursor-pointer font-bold text-amber-800 hover:underline select-none">
+                  {onlyItaEnabled
+                    ? 'Attenzione: alcuni cataloghi scendono sotto i 20 titoli (dettagli)'
+                    : 'Nota su copertura e cataloghi con pochi titoli'}
+                </summary>
+                <div className="mt-2 space-y-1.5 rounded-lg bg-amber-50/70 border border-amber-200/80 p-2.5 text-marrow-deep">
+                  <p className="font-semibold">
+                    Con il filtro attivo alcuni cataloghi scendono sotto una pagina (20 titoli):
+                  </p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    <li><strong>K-drama: romantici</strong> — 9 su 222</li>
+                    <li><strong>Bollywood &amp; cinema indiano</strong> — 12 su 604</li>
+                    <li><strong>Docuserie</strong> (es. true crime) — 0-1 su 64</li>
+                    <li><strong>Nordic noir</strong> — 28 su 112 (vicino alla soglia)</li>
+                  </ul>
+                  <p className="text-[11px] text-marrow-light">
+                    Vale per i cataloghi, non per le righe suggerite (Hero), la watchlist, la ricerca o gli anime simulcast.
+                  </p>
+                </div>
+              </details>
             </div>
 
             {/* Riepilogo e gestione cataloghi */}

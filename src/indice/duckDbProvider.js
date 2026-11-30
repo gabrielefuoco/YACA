@@ -71,6 +71,8 @@ function buildPresetFromFilters(q, type = 'movie', options = {}) {
     if (c0(q['vote_average.gte'])) where.push(F.minScore(q['vote_average.gte']));
     if (c0(q['vote_average.lte'])) where.push(F.maxScore(q['vote_average.lte']));
     if (q['popularity.lte']) where.push(F.maxPopularity(q['popularity.lte']));
+    // Solo film: `revenue` non esiste nella tabella `tv`.
+    if (!isTv && c0(q['revenue.gte'])) where.push(F.minRevenue(q['revenue.gte']));
     if (c0(q['with_runtime.gte'])) where.push(F.minRuntime(q['with_runtime.gte']));
     if (c0(q['with_runtime.lte'])) where.push(F.maxRuntime(q['with_runtime.lte']));
     if (q.with_status) where.push(F.status(q.with_status));
@@ -98,6 +100,14 @@ function buildPresetFromFilters(q, type = 'movie', options = {}) {
                 : countries.length === 1 ? F.country(countries[0])
                     : F.any(...countries.map(code => F.country(code)))
         );
+    }
+
+    if (q.without_origin_country) {
+        const notCountries = String(q.without_origin_country)
+            .split('|')
+            .map(code => code.trim())
+            .filter(Boolean);
+        if (notCountries.length > 0) where.push(F.notCountry(...notCountries));
     }
 
     if (q.with_genres) {

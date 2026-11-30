@@ -31,6 +31,7 @@ export interface ProfileSettings {
   fastRefresh?: boolean;
   tmdbKey?: string;
   kidsMode?: boolean;
+  onlyIta?: boolean;
   animeIdMode?: 'kitsu' | 'imdb';
   erdbConfig?: string;
   typeSelectors?: TypeSelectors;
@@ -173,6 +174,7 @@ export interface Profile {
   name: string;
   /** Emoji scelta dall'utente, separata dal nome: sopravvive al rename. */
   emoji?: string;
+  modo?: ModoId;
   raw_ui_state: {
     selectedPresets: string[];
     newPrompts: string[];
@@ -199,14 +201,6 @@ export interface Preset {
   description?: string;
   isAnime?: boolean;
   kind?: CatalogKind;
-}
-
-export interface ProfileTemplate {
-  id: string;
-  name: string;
-  description: string;
-  presets: string[];
-  typeSelectors?: TypeSelectors;
 }
 
 export interface PosterItem {

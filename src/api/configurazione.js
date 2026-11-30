@@ -7,7 +7,7 @@ router.use(richiedeSessione);
 
 const UserConfig = require('../models/UserConfig');
 const configureRoute = require('./configure/index');
-const { getPresets, profileTemplates } = require('../catalog/presets');
+const { getPresets } = require('../catalog/presets');
 const { getCatalogKind } = require('../catalog/catalogKind');
 const { getHeroUiGroups } = require('../catalog/registry');
 const { formatPreviewResponse } = require('../catalog/previewContract');
@@ -349,7 +349,6 @@ router.get('/preset', (req, res) => {
 
         return res.json({
             presets: presetsWithKind,
-            profileTemplates,
             hasGlobalErdb: Boolean(process.env.ERDB_CONFIG),
             heroCatalogs: getHeroUiGroups()
         });

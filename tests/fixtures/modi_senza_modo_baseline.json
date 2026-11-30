@@ -60,10 +60,10 @@
     ],
     "customCatalogs": []
   },
-  "fingerprint": "ce711eb9a73805abcbb8cc5098a86bd0698afe60eb58d68013c5c567b18ee0bd",
+  "fingerprint": "23cba58c11a1d6665b54b93ccacd4fb5226dff4cd53fa30a70294220697f6b9d",
   "manifest": {
     "id": "org.stremio.yaca.catalog",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "name": "YACA 🇮🇹 (Yet Another Catalog Addon)",
     "description": "Catalogo Intelligente Potenziato da AI",
     "logo": "http://localhost:7000/fiamma_yaca.png",
@@ -149,6 +149,14 @@
               "Voto Medio",
               "Data di Uscita",
               "Incassi"
+            ]
+          },
+          {
+            "name": "lingua",
+            "isRequired": false,
+            "options": [
+              "Tutte",
+              "Solo italiano"
             ]
           },
           {

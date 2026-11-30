@@ -13,7 +13,7 @@ import { LoginPage } from '@/components/pages/LoginPage';
 import { DashboardPage } from '@/components/pages/DashboardPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
-import { MyList, StremioAuth, Profile, Catalog, ProfileTemplate, DEFAULT_ENGINE_SLIDERS } from '@/types';
+import { MyList, StremioAuth, Profile, Catalog, DEFAULT_ENGINE_SLIDERS } from '@/types';
 import { LOCAL_STORAGE_KEYS, SESSION_STORAGE_KEYS, DEFAULT_PRESET_IDS, HERO_PRESET_IDS } from '@/lib/constants';
 import { api } from '@/lib/api';
 import { usePathname } from 'next/navigation';
@@ -35,6 +35,7 @@ function createDefaultProfiles(): Profile[] {
       sliders: { ...DEFAULT_ENGINE_SLIDERS },
       settings: {
         fastRefresh: false,
+        onlyIta: false,
         typeSelectors: { anime: null },
         sliders: { ...DEFAULT_ENGINE_SLIDERS },
       },
@@ -187,7 +188,7 @@ export default function Home() {
     syncStatus,
   } = useProfiles(initialProfiles, initialActiveProfileId);
 
-  const { presets, profileTemplates, categories } = usePresets();
+  const { presets, categories } = usePresets();
 
   const {
     modi,
@@ -462,53 +463,6 @@ export default function Home() {
     }
   };
 
-  const handleTemplateApplied = async (profileId: string, selectedPresets: string[], template?: ProfileTemplate) => {
-    const nextProfiles = profiles.map((p) =>
-      p.id === profileId
-        ? {
-          ...p,
-          raw_ui_state: {
-            ...p.raw_ui_state,
-            selectedPresets,
-          },
-          settings: {
-            ...p.settings,
-            typeSelectors: template?.typeSelectors || { anime: null },
-          },
-        }
-        : p
-    );
-
-    try {
-      const data = await api.configure({
-        profiles: profilesToApiPayload(nextProfiles),
-        activeProfileId,
-        stremioAuthKey: stremioAuth?.authKey || undefined,
-        email: stremioAuth?.email,
-        traktToken: traktToken ?? undefined,
-        traktRefreshToken: traktRefreshToken ?? undefined,
-      });
-
-      const resolvedUserId = data.userId || userId;
-      if (!resolvedUserId) return;
-      if (data.userId) {
-        setUserId(data.userId);
-        localStorage.setItem(LOCAL_STORAGE_KEYS.USER_ID, data.userId);
-      }
-      if (data.configVersion) {
-        setConfigVersion(String(data.configVersion));
-      }
-
-      const freshUser = await api.getProfile();
-      if (freshUser && Array.isArray(freshUser.profiles) && freshUser.profiles.length > 0) {
-        const mappedProfiles = (freshUser.profiles as BackendProfile[]).map(mapBackendProfile);
-        setProfiles(mappedProfiles);
-      }
-    } catch (err) {
-      console.warn('Template apply sync failed:', err);
-    }
-  };
-
   const handleLogout = async () => {
     await logout(); // Calls /api/auth/logout to clear HttpOnly cookie
     // Clear only non-sensitive localStorage keys (USER_ID, CONFIG, MY_LISTS)
@@ -611,7 +565,6 @@ export default function Home() {
                   onSaveMyList={handleSaveMyList}
                   onRemoveMyList={handleRemoveMyList}
                   onUpdateProfile={updateProfile}
-                  onTemplateApplied={handleTemplateApplied}
                   syncStatus={syncStatus}
                   userId={userId ?? undefined}
                   onConfigChanged={(ver) => setConfigVersion(ver)}

@@ -11,7 +11,7 @@ const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 
 const UserConfig = require('./src/models/UserConfig');
-const { getPresets, profileTemplates } = require('./src/catalog/presets');
+const { getPresets } = require('./src/catalog/presets');
 const { getCatalogKind } = require('./src/catalog/catalogKind');
 const connectDB = require('./src/db/connection');
 const {
@@ -190,7 +190,6 @@ app.get('/api/presets', (req, res) => {
     const { getHeroUiGroups } = require('./src/catalog/registry');
     res.json({
         presets: presetsWithKind,
-        profileTemplates,
         hasGlobalErdb: !!process.env.ERDB_CONFIG,
         heroCatalogs: getHeroUiGroups()
     });

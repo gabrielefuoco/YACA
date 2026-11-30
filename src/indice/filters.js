@@ -84,16 +84,27 @@ const F = {
     lang: (code) => `"original_language" = '${code}'`,
     notLang: (...codes) => codes.map(c => `"original_language" != '${c}'`).join(' AND '),
     country: (code) => jsonHasStr('production_countries', code),
+    // Negazione del paese: serve ai cataloghi nazionali, dove la coproduzione USA
+    // (Inception «britannico» perché la Warner ci mette i soldi) falsa lo scaffale.
+    notCountry: (...codes) => `(${codes.map((code) => `NOT ${jsonHasStr('production_countries', code)}`).join(' AND ')})`,
     
     // --- Doppiaggio Italiano (Ticket 06) ---
     // strict = false (default): include true (doppiato certo) e null (omonimo ambiguo), esclude false.
     // "ita" IS NOT FALSE in SQL valuta TRUE sia per TRUE che per NULL, mai toccando COALESCE.
     // strict = true: include solo i doppiati certi ("ita" IS TRUE).
-    onlyIta: (strict = false) => (strict ? '"ita" IS TRUE' : '"ita" IS NOT FALSE'),
+    // «Disponibile in italiano» = c'è un doppiaggio, **oppure** l'opera è italiana: un film
+    // italiano non è doppiato, è originale. La regola sta qui e non nel flag `ita`, che resta
+    // «doppiaggio documentato» perché è quello che badge e poster devono sapere.
+    onlyIta: (strict = false) => (strict
+        ? `("ita" IS TRUE OR "original_language" = 'it')`
+        : `("ita" IS NOT FALSE OR "original_language" = 'it')`),
     
     // --- Soglie ---
     minVotes: (n) => `"vote_count" >= ${n}`,
     maxVotes: (n) => `"vote_count" <= ${n}`,
+    // Solo film: la tabella `tv` non ha `revenue`. Serve a «Campioni d'incasso», che senza
+    // soglia prendeva 64.527 film (il 66% del dump): ordinare non è selezionare.
+    minRevenue: (n) => `"revenue" >= ${Number(n)}`,
     minScore: (n) => `"vote_average" >= ${n}`,
     maxScore: (n) => `"vote_average" <= ${n}`,
     maxPopularity: (n) => `"popularity" <= ${n}`,

@@ -13,9 +13,9 @@ describe('DuckDB Native Presets & Architectural Optimizations', () => {
 
     test('All presets define native where and orderBy except simulcast', async () => {
         const presets = getPresets();
-        // 161 + «I Grandi Registi» e «Piccolissimi (0-3)», nati dal ticket 08.
-        expect(presets.length).toBe(163);
-
+        // 163 storici + 61 dei cinque stream + 3 della copertura − «Produzione HBO».
+        // Il numero è un filo teso di proposito: se cambia, va aggiornato qui — non è un dettaglio.
+        expect(presets.length).toBe(254);
         for (const preset of presets) {
             if (preset.id === 'preset_anime_simulcast') {
                 // Il simulcast ora nasce dallo stato esterno (anime_airing_state), non da AniList:
@@ -40,7 +40,8 @@ describe('DuckDB Native Presets & Architectural Optimizations', () => {
                 await expect(duckDbStore.query(query)).resolves.toBeDefined();
             }
         }
-    }, 30000);
+    // 223 preset × (compile + query DuckDB) non stanno in 30s: il tetto era tarato su 163.
+    }, 120000);
 
     test('StremioFormatter payload diet: trailers excluded from catalog, included in meta detail', () => {
         const sampleItem = {

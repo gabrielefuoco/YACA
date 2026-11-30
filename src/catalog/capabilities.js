@@ -77,6 +77,13 @@ const DUCKDB_SUPPORTED_FILTERS = [
     'strategy',
     'sort_by',
     'provider',
+    // Non sono parametri TMDB: sono la regola canonica anime del provider
+    // (`F.animeOf`), che traduce `isAnime` in «id nei mapping OPPURE genere 16 + lingua ja».
+    'isAnime',
+    'notAnime',
+    // Lista esplicita di id TMDB (`F.ids`): è il modo per un catalogo curato a mano,
+    // come «Anime: lacrime», dove le keyword non hanno segnale.
+    'ids',
     'with_genres',
     'without_genres',
     'with_keywords',
@@ -88,6 +95,7 @@ const DUCKDB_SUPPORTED_FILTERS = [
     'with_original_language',
     'without_original_language',
     'with_origin_country',
+    'without_origin_country',
     'without_tmdbIds',
     'primary_release_year',
     'first_air_date_year',
@@ -99,6 +107,7 @@ const DUCKDB_SUPPORTED_FILTERS = [
     'air_date.lte',
     'vote_count.gte',
     'vote_count.lte',
+    'revenue.gte',
     'vote_average.gte',
     'vote_average.lte',
     'with_runtime.gte',

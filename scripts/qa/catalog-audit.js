@@ -155,7 +155,7 @@ function getHeroRecipes(type, refDate = new Date()) {
 // Famiglie architetturali
 const FAMILIES = {
     netflix: ['preset_netflix', 'preset_netflix_movies'],
-    hbo: ['preset_hbo', 'preset_hbo_max_series', 'preset_hbo_max_movies'],
+    hbo: ['preset_hbo_max_series', 'preset_hbo_max_movies'],
     amazon: ['preset_amazon', 'preset_amazon_movies'],
     disney: ['preset_disney_plus', 'preset_disney_movies', 'preset_disney_animation'],
     anime: ['preset_pop_anime', 'preset_anime_shonen', 'preset_anime_seinen', 'preset_anime_shoujo', 'preset_anime_slice_of_life', 'preset_anime_mecha', 'preset_anime_isekai', 'preset_anime_dark', 'preset_anime_action', 'preset_anime_sports', 'preset_anime_classic', 'preset_anime_00s', 'preset_ghibli', 'preset_anime_movies_top', 'preset_anime_movies_romance'],

@@ -356,9 +356,9 @@ describe('Ticket 23: Il Tipo Catalogo e le sue Derivazioni', () => {
             }
         });
 
-        test('Tutti i 163 preset utente di presets.js superano la validazione', () => {
+        test('Tutti i 254 preset utente di presets.js superano la validazione', () => {
             const presets = getPresets();
-            expect(presets).toHaveLength(163);
+            expect(presets).toHaveLength(254);
             for (const preset of presets) {
                 const res = validateCatalogDefinition(preset);
                 if (!res.valid) {

@@ -10,13 +10,20 @@ import { usePresets } from '@/hooks/usePresets';
 
 export const ESPLORA_CATEGORIES = [
   '🔥 Top & Trend',
+  '🎄 Natale & Halloween',
   "🎬 Cinema d'Autore & Registi",
+  '🕰️ Classici Eterni',
+  '📚 Tratti da Libri',
+  '🌍 Cinema dal Mondo',
   '👨‍👩‍👧‍👦 Bambini & Famiglia',
   '🐉 Fantascienza & Fantasy',
   '👻 Brivido & Paura',
   '🌏 K-Drama, Dizi & Asia',
   '🕵️ Crimine, Mistero & Thriller',
   '🍿 Serata Leggera & Risate',
+  '💕 Romantico',
+  '🏳️‍🌈 LGBTQ+',
+  '🙏 Fede & Spiritualità',
   '💥 Adrenalina & Avventura',
   '🌍 Documentari & Storie Vere',
   '🔥 Altri Cataloghi',
@@ -47,7 +54,14 @@ export function resolveAnimeCategory(media?: 'movie' | 'series' | null): { id: s
 
 function cleanCategory(str?: string): string {
   if (!str) return '';
-  return str.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  // Il confronto è fra l'etichetta della pillola e la `category` del preset: due punti
+  // in cui la stessa stringa viene scritta a mano. Case e spazi non devono decidere se
+  // un catalogo è visibile, l'emoji sì (la usiamo per distinguere due «🔥»).
+  return str
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 interface ExplorePill {
