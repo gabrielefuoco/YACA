@@ -14,7 +14,7 @@ function createGlobalProfileInput() {
         name: 'Generale',
         selectedPresets: ['pop_movies', 'pop_series'],
         existingCatalogs: [],
-        settings: {}
+        settings: { onlyIta: false }
     };
 }
 
@@ -55,6 +55,7 @@ async function processProfiles(inputProfiles, userId, warnings, tmdbKey) {
             },
             settings: {
                 ...(input.settings || {}),
+                onlyIta: Boolean(input.settings?.onlyIta),
                 ...(input.sliders ? { sliders: input.sliders } : {})
             },
             ...(input.sliders || input.settings?.sliders ? { sliders: input.sliders || input.settings?.sliders } : {})

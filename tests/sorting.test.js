@@ -87,6 +87,8 @@ describe('Stremio manifest and catalog sortBy extra', () => {
                 isRequired: false,
                 options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi']
             },
+            // Il menu «Lingua» è un filtro per riga: costa 73 byte per catalogo nel manifest.
+            { name: 'lingua', isRequired: false, options: ['Tutte', 'Solo italiano'] },
             { name: 'skip' }
         ]);
         expect(stremioRouter.presetExtra.find(e => e.name === 'genre')).toBeUndefined();
@@ -127,6 +129,7 @@ describe('Stremio manifest and catalog sortBy extra', () => {
                 isRequired: false,
                 options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi']
             },
+            { name: 'lingua', isRequired: false, options: ['Tutte', 'Solo italiano'] },
             { name: 'skip' }
         ]);
         expect(catalog.extra.find(e => e.name === 'genre')).toBeUndefined();

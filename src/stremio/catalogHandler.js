@@ -46,6 +46,16 @@ function logCatalogTiming({ id, catalog, cache, ms, titles }) {
 /**
  * Funzione principale (Orchestrator) che riceve la richiesta da Stremio ed elabora il catalogo.
  */
+/**
+ * L'opzione «Lingua: Solo italiano» del menu di riga. Stremio rimanda il valore così com'è nel
+ * manifest, ma accettiamo anche le forme corte. Un valore non riconosciuto **non** filtra: su un
+ * filtro che toglie titoli, indovinare è peggio che non fare niente.
+ */
+function linguaSoloIta(extra) {
+    const v = String(extra?.lingua || '').trim().toLowerCase();
+    return v === 'solo italiano' || v === 'ita' || v === 'italiano';
+}
+
 async function catalogHandler(args, userConfig, hostUrl) {
     const { id, type, extra, filters: directFilters } = args;
     const skip = extra?.skip || 0;
@@ -57,10 +67,15 @@ async function catalogHandler(args, userConfig, hostUrl) {
             ...rawSettings,
             typeSelectors: userConfig.context.selettoriEffettivi || rawSettings.typeSelectors,
             kidsMode: userConfig.context.kidsMode !== undefined ? userConfig.context.kidsMode : rawSettings.kidsMode,
+            onlyIta: userConfig.context.onlyIta !== undefined ? Boolean(userConfig.context.onlyIta) : Boolean(rawSettings.onlyIta),
+            // La scelta per riga («Solo italiano» nel menu Lingua) vince come richiesta esplicita
+            // sulla riga; è locale a questa richiesta e non tocca il profilo.
+            ...(linguaSoloIta(extra) ? { onlyIta: true } : {}),
             sliders: userConfig.context.sliders || userConfig.context.slider || rawSettings.sliders || rawSettings.slider
         }
         : {
             ...rawSettings,
+            onlyIta: Boolean(rawSettings.onlyIta) || linguaSoloIta(extra),
             sliders: rawSettings.sliders || rawSettings.slider
         };
     

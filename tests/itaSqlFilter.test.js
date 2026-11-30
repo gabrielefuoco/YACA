@@ -48,13 +48,15 @@ describe('Ticket 06 — Filtro onlyIta e colonna ita', () => {
                     id BIGINT,
                     title VARCHAR,
                     ita BOOLEAN,
+                    original_language VARCHAR,
                     adult BOOLEAN,
                     popularity DOUBLE
                 );
                 INSERT INTO movies VALUES
-                    (1, 'Doppiato Certo', true, false, 90.0),
-                    (2, 'Omonimo Ambiguo', NULL, false, 80.0),
-                    (3, 'Non Doppiato', false, false, 70.0);
+                    (1, 'Doppiato Certo', true, 'en', false, 90.0),
+                    (2, 'Omonimo Ambiguo', NULL, 'en', false, 80.0),
+                    (3, 'Non Doppiato', false, 'en', false, 70.0),
+                    (4, 'Film Italiano', false, 'it', false, 60.0);
             `);
         });
 
@@ -71,37 +73,39 @@ describe('Ticket 06 — Filtro onlyIta e colonna ita', () => {
             expect(strictSql.toUpperCase()).not.toContain('COALESCE');
             expect(defaultSql.toUpperCase()).not.toContain('COALESCE');
 
-            expect(permissiveSql).toBe('"ita" IS NOT FALSE');
-            expect(defaultSql).toBe('"ita" IS NOT FALSE');
-            expect(strictSql).toBe('"ita" IS TRUE');
+            expect(permissiveSql).toBe("(\"ita\" IS NOT FALSE OR \"original_language\" = 'it')");
+            expect(defaultSql).toBe("(\"ita\" IS NOT FALSE OR \"original_language\" = 'it')");
+            expect(strictSql).toBe("(\"ita\" IS TRUE OR \"original_language\" = 'it')");
         });
 
-        test('F.onlyIta(false) include true e null ed esclude false (risultato [1, 2])', async () => {
+        test('F.onlyIta(false) include true, null e gli italiani (risultato [1, 2, 4])', async () => {
             const rows = await queryAll(con, `SELECT id FROM movies WHERE ${F.onlyIta(false)} ORDER BY id`);
-            expect(rows.map(r => Number(r.id))).toEqual([1, 2]);
+            expect(rows.map(r => Number(r.id))).toEqual([1, 2, 4]);
         });
 
-        test('F.onlyIta(true) include solo i doppiati certi (risultato [1])', async () => {
+        test('F.onlyIta(true) include i doppiati certi e gli italiani (risultato [1, 4])', async () => {
             const rows = await queryAll(con, `SELECT id FROM movies WHERE ${F.onlyIta(true)} ORDER BY id`);
-            expect(rows.map(r => Number(r.id))).toEqual([1]);
+            expect(rows.map(r => Number(r.id))).toEqual([1, 4]);
         });
 
         test('buildPresetFromFilters collega onlyIta, isDubbed e rispetta strictIta', () => {
+            const ITA = `("ita" IS NOT FALSE OR "original_language" = 'it')`;
+            const ITA_STRICT = `("ita" IS TRUE OR "original_language" = 'it')`;
             const p1 = buildPresetFromFilters({ onlyIta: true }, 'movie');
-            expect(p1.where).toContain('"ita" IS NOT FALSE');
+            expect(p1.where).toContain(ITA);
             expect(p1.where.join(' ').toUpperCase()).not.toContain('COALESCE');
 
             const pStrict = buildPresetFromFilters({ onlyIta: true, strictIta: true }, 'movie');
-            expect(pStrict.where).toContain('"ita" IS TRUE');
+            expect(pStrict.where).toContain(ITA_STRICT);
 
             const pDubbed = buildPresetFromFilters({ isDubbed: true }, 'movie');
-            expect(pDubbed.where).toContain('"ita" IS NOT FALSE');
+            expect(pDubbed.where).toContain(ITA);
 
             const pOptions = buildPresetFromFilters({}, 'movie', { onlyIta: true });
-            expect(pOptions.where).toContain('"ita" IS NOT FALSE');
+            expect(pOptions.where).toContain(ITA);
 
             const pOptionsStrict = buildPresetFromFilters({}, 'movie', { onlyIta: true, strictIta: true });
-            expect(pOptionsStrict.where).toContain('"ita" IS TRUE');
+            expect(pOptionsStrict.where).toContain(ITA_STRICT);
         });
     });
 

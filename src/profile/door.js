@@ -28,6 +28,7 @@ function defaultGlobalProfile() {
         catalogs: [],
         settings: {
             kidsMode: false,
+            onlyIta: false,
             typeSelectors: {}
         },
         raw_ui_state: {}

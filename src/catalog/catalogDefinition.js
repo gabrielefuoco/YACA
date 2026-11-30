@@ -126,6 +126,7 @@ function buildCatalogDesc({
                 selettori: activeProfileSettings?.typeSelectors,
                 landscape: Boolean(activeProfileSettings?.isLandscapeEnabled),
                 ...(activeProfileSettings?.sliders ? { slider: activeProfileSettings.sliders } : {}),
+                ...(activeProfileSettings?.onlyIta ? { onlyIta: true } : {}),
                 condiviso
             },
             invalida: {

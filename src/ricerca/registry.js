@@ -141,6 +141,19 @@ const duckDbSourceEntry = defineSourceEntry({
             };
         }
         const isPresetCatalog = ctx.baseId.startsWith('preset_') || String(ctx.effectiveMeta?.id || '').startsWith('preset_');
+        // Non «solo preset»: qualunque catalogo che ha una `where` è servito da SQL, quindi
+        // hero e watchlist restano fuori da soli (non hanno una where).
+        if (ctx.activeProfileSettings?.onlyIta && presetToRun && Array.isArray(presetToRun.where)) {
+            const { F } = require('../indice/filters');
+            const itaClause = F.onlyIta();
+            const baseWhere = Array.isArray(presetToRun.where) ? presetToRun.where : [];
+            if (!baseWhere.includes(itaClause)) {
+                presetToRun = {
+                    ...presetToRun,
+                    where: [...baseWhere, itaClause]
+                };
+            }
+        }
         return await require('../indice').getDuckDbCatalogFromPreset(
             presetToRun,
             ctx.skip || 0,

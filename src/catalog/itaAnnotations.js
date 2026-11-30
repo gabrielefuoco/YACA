@@ -3,8 +3,14 @@
  * Le annotazioni "doppiato in italiano" del catalogo, lette dal file prodotto da
  * `doppiaggi-source` e servite come snapshot in RAM.
  *
+ * SEMANTICA DEL FLAG: `ita: true` significa **«disponibile in italiano»** — doppiaggio documentato
+ * **oppure** `original_language = 'it'`. Un film italiano non è doppiato, ma è in italiano: per
+ * l'utente del catalogo è la stessa cosa, e il badge `ITA` sul poster dice esattamente questo.
+ * Il filtro `F.onlyIta` tiene anche l'OR esplicito sulla lingua originale: se l'artefatto è
+ * vecchio o mancante, i titoli italiani passano comunque.
+ *
  * CONTRATTO (deciso dal ticket 04 della mappa `.scratch/doppiaggio-ita`):
- *   {"t":"movie","id":5,"ita":true}    → doppiato
+ *   {"t":"movie","id":5,"ita":true}    → in italiano (doppiato o lingua originale italiana)
  *   {"t":"tv","id":1399,"ita":null}    → indecisione (omonimia irrisolta)
  *   riga assente                       → `false` (nessuna traccia di doppiaggio)
  * La chiave è **(tipo, tmdb id)**: 5.933 id TMDB vivono in entrambe le tabelle, quindi il tipo

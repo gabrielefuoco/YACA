@@ -10,7 +10,15 @@ const WATCHLIST_IDS = new Set(['yaca_watchlist_movies', 'yaca_watchlist_series',
 const { catalogDefinitionsFromShelves } = require('../catalog/registry');
 
 const defaultExtra = [{ name: 'skip' }];
-const presetExtra = [{ name: 'sortBy', isRequired: false, options: SORT_OPTIONS }, { name: 'skip' }];
+// «Lingua» è un filtro per riga: costa 73 byte per ogni catalogo preset nel manifest (~1,9 KB
+// con 27 preset selezionati), ed è per questo che il tetto di preset scende. Si applica nella
+// `where` SQL, prima di `LIMIT`, quindi la paginazione resta corretta.
+const LINGUA_OPTIONS = ['Tutte', 'Solo italiano'];
+const presetExtra = [
+    { name: 'sortBy', isRequired: false, options: SORT_OPTIONS },
+    { name: 'lingua', isRequired: false, options: LINGUA_OPTIONS },
+    { name: 'skip' }
+];
 // La ricerca dichiara anche `skip`: senza, Stremio non chiede mai la pagina successiva e la
 // ricerca resta ferma alla prima.
 const searchExtra = [{ name: 'search', isRequired: true }, { name: 'skip' }];
@@ -23,7 +31,7 @@ const searchExtra = [{ name: 'search', isRequired: true }, { name: 'skip' }];
  * manifest vecchio e non ha mai chiesto la seconda pagina di una ricerca — mentre i cataloghi,
  * che avevano già `skip`, paginavano benissimo.
  */
-const VERSIONE_MANIFEST = '1.2.0';
+const VERSIONE_MANIFEST = '1.3.0';
 
 /**
  * Le tre righe della libreria personale. Estratte qui perché sono una sola verità

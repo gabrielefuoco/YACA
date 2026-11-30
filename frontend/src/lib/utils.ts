@@ -24,11 +24,13 @@ export interface BackendProfile {
   _id?: string | { $oid: string };
   name?: unknown;
   emoji?: unknown;
+  modo?: unknown;
   catalogs?: BackendCatalog[];
   settings?: {
     fastPresetRefresh?: boolean;
     tmdbKey?: string;
     kidsMode?: boolean;
+    onlyIta?: boolean;
     animeIdMode?: 'kitsu' | 'imdb';
     typeSelectors?: TypeSelectors;
   };
@@ -121,6 +123,7 @@ export function profilesToApiPayload(profiles: Profile[]) {
         fastPresetRefresh: p.settings?.fastRefresh ?? false,
         tmdbKey: p.settings?.tmdbKey,
         kidsMode: p.settings?.kidsMode ?? false,
+        onlyIta: Boolean(p.settings?.onlyIta),
         animeIdMode: p.settings?.animeIdMode ?? 'kitsu',
         typeSelectors: sanitizeTypeSelectors(p.settings?.typeSelectors),
         sliders,
@@ -209,6 +212,7 @@ export function mapBackendProfile(backendProfile: BackendProfile): Profile {
     // due volte (avatar dal campo, nome col prefisso). Si toglie solo se è la stessa emoji.
     name: stripLeadingEmoji(String(backendProfile.name ?? 'Profilo'), typeof backendProfile.emoji === 'string' ? backendProfile.emoji : null),
     ...(typeof backendProfile.emoji === 'string' && backendProfile.emoji ? { emoji: backendProfile.emoji } : {}),
+    ...(typeof backendProfile.modo === 'string' && backendProfile.modo ? { modo: backendProfile.modo as Profile['modo'] } : {}),
     raw_ui_state: {
       selectedPresets,
       newPrompts: [],
@@ -223,6 +227,7 @@ export function mapBackendProfile(backendProfile: BackendProfile): Profile {
       fastRefresh: Boolean(bSettings.fastPresetRefresh),
       tmdbKey: bSettings.tmdbKey ?? '',
       kidsMode: Boolean(bSettings.kidsMode),
+      onlyIta: Boolean(bSettings.onlyIta),
       animeIdMode: (bSettings.animeIdMode === 'imdb' ? 'imdb' : 'kitsu') as 'kitsu' | 'imdb',
       typeSelectors: sanitizeTypeSelectors(bSettings.typeSelectors),
       sliders,

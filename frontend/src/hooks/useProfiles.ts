@@ -26,6 +26,7 @@ function createGlobalProfile(): Profile {
     sliders: { ...DEFAULT_ENGINE_SLIDERS },
     settings: {
       fastRefresh: false,
+      onlyIta: false,
       typeSelectors: { anime: null },
       sliders: { ...DEFAULT_ENGINE_SLIDERS },
     },
@@ -48,6 +49,7 @@ function createDefaultProfile(name: string = 'Profilo Principale'): Profile {
     sliders: { ...DEFAULT_ENGINE_SLIDERS },
     settings: {
       fastRefresh: false,
+      onlyIta: false,
       typeSelectors: { anime: null },
       sliders: { ...DEFAULT_ENGINE_SLIDERS },
     },

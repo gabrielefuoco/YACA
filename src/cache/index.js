@@ -214,6 +214,7 @@ function deriva(descrizione) {
                 ...(condiviso ? {} : { user, profile }),
                 landscape: Boolean(varia.landscape),
                 ...(slCat ? { slider: slCat } : {}),
+                ...(varia.onlyIta ? { onlyIta: true } : {}),
                 badgeV,
                 ...(artefatto ? { artefatto } : {}),
                 ...(ricetta ? { ricetta } : {})

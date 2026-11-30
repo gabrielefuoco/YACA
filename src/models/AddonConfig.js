@@ -102,6 +102,7 @@ const addonConfigSchema = new mongoose.Schema({
             language: String,
             includeAdult: Boolean,
             kidsMode: Boolean,
+            onlyIta: { type: Boolean, default: false },
             fastPresetRefresh: Boolean,
             region: String,
             tmdbKey: String,

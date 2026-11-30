@@ -93,6 +93,10 @@ async function contestoDi(input = {}) {
             rawProfile?.settings?.kidsMode
         );
 
+    const onlyIta = Boolean(
+        richiesta?.onlyIta !== undefined ? richiesta.onlyIta : rawProfile?.settings?.onlyIta
+    );
+
     // Calcolo slider del motore: la richiesta (anteprima) resta sovrana, poi i
     // cursori d'account, poi le preferenze salvate nel profilo.
     const slider = (richiesta?.sliders || richiesta?.slider)
@@ -116,6 +120,7 @@ async function contestoDi(input = {}) {
         addonUuid: resolvedAddonUuid,
         selettoriEffettivi: resolvedSelectors,
         kidsMode,
+        ...(richiesta?.onlyIta !== undefined || onlyIta ? { onlyIta } : {}),
         // UN nome solo in uscita (`sliders`): l'alias `slider` resta accettato IN INGRESSO (i profili
         // salvati col nome vecchio devono continuare a funzionare), ma esporne due in uscita
         // significa lasciare al chiamante la scelta di quale leggere — ed e' come si crea la
