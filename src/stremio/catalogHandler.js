@@ -33,7 +33,7 @@ const {
     buildCatalogDesc,
     getPresetIds
 } = require('../catalog/catalogDefinition');
-const { applyCatalogSpecialOrdering } = require('../catalog/catalogSorting');
+const { applyCatalogSpecialOrdering, SORT_ITA } = require('../catalog/catalogSorting');
 const { isDailyWindowCatalog, isHeroCatalogId } = require('../catalog/registry');
 const { applyPostCacheBadges } = require('./badges');
 const { allineaIdFilm } = require('./meta');
@@ -56,7 +56,25 @@ function linguaSoloIta(extra) {
     return v === 'solo italiano' || v === 'ita' || v === 'italiano';
 }
 
-async function catalogHandler(args, userConfig, hostUrl) {
+/**
+ * La stessa scelta presa dal menu `sortBy` (`SORT_ITA`). Vive lì perché il menu `lingua` è il
+ * quarto selettore della riga e Stremio ne mostra inline solo tre: senza questa porta il filtro
+ * restava invisibile. Filtrare e ordinare per popolarità, non un ordinamento.
+ */
+function sortSoloIta(extra) {
+    const v = String(extra?.sortBy || '').trim().toLowerCase();
+    return v === String(SORT_ITA).toLowerCase();
+}
+
+async function catalogHandler(rawArgs, userConfig, hostUrl) {
+    // La voce ITA di `sortBy` non è un ordinamento: la si consuma qui, prima che finisca nel
+    // compilatore SQL (dove produrrebbe `ORDER BY "Solo in italiano"` e un errore di binder).
+    // Il valore residuo è quello che la voce significa: popolarità decrescente.
+    const itaDaMenuLingua = linguaSoloIta(rawArgs?.extra);
+    const itaDaSort = sortSoloIta(rawArgs?.extra);
+    const args = itaDaSort
+        ? { ...rawArgs, extra: { ...rawArgs.extra, sortBy: 'Popolarità' } }
+        : rawArgs;
     const { id, type, extra, filters: directFilters } = args;
     const skip = extra?.skip || 0;
     
@@ -68,14 +86,15 @@ async function catalogHandler(args, userConfig, hostUrl) {
             typeSelectors: userConfig.context.selettoriEffettivi || rawSettings.typeSelectors,
             kidsMode: userConfig.context.kidsMode !== undefined ? userConfig.context.kidsMode : rawSettings.kidsMode,
             onlyIta: userConfig.context.onlyIta !== undefined ? Boolean(userConfig.context.onlyIta) : Boolean(rawSettings.onlyIta),
-            // La scelta per riga («Solo italiano» nel menu Lingua) vince come richiesta esplicita
-            // sulla riga; è locale a questa richiesta e non tocca il profilo.
-            ...(linguaSoloIta(extra) ? { onlyIta: true } : {}),
+            // La scelta per riga («Solo italiano» nel menu Lingua, o «Solo in italiano» nel menu
+            // degli ordinamenti) vince come richiesta esplicita sulla riga; è locale a questa
+            // richiesta e non tocca il profilo.
+            ...(itaDaMenuLingua || itaDaSort ? { onlyIta: true } : {}),
             sliders: userConfig.context.sliders || userConfig.context.slider || rawSettings.sliders || rawSettings.slider
         }
         : {
             ...rawSettings,
-            onlyIta: Boolean(rawSettings.onlyIta) || linguaSoloIta(extra),
+            onlyIta: Boolean(rawSettings.onlyIta) || itaDaMenuLingua || itaDaSort,
             sliders: rawSettings.sliders || rawSettings.slider
         };
     

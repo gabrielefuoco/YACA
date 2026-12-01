@@ -124,6 +124,18 @@ YACA non usa l'SDK (Express nativo), quindi **non esiste nessun guard**: oggi il
 
 La regola operativa: **oltre ~25 preset selezionati il manifest va tenuto sotto il tetto con un guard esplicito**, non sperando che l'utente non arrivedi. Il default (7 preset, 3,9 KB) sta a metà strada: c'è margine per il caso normale, nessuno per «ho selezionato tutto».
 
+### C-bis. Il client mostra inline solo tre selettori: gli altri stanno dietro «Filtri»
+
+Ogni `extra` con `options` diventa un menu nella riga del catalogo, nell'**ordine del manifest** (in `stremio-core`, `catalog_with_filters.rs::selectable_update`). Ma `stremio-web` nasconde dal quarto in poi: `src/routes/Discover/styles.less`
+
+```less
+.select-input:nth-child(n+4) { display: none; }
+```
+
+Con la lista `[Tipo, Catalogo, …extra]`, i tre posti inline sono **Tipo, Catalogo e il primo extra**. Per questo il filtro ITA vive in due punti che piegano sullo stesso `onlyIta` (`src/stremio/catalogHandler.js`): la voce «Solo in italiano» dentro `sortBy` (terzo selettore, visibile) e il menu `lingua` (quarto, raggiungibile dall'icona a imbuto). Aggiungere un extra nuovo in testa alla lista sposta fuori schermo quello che c'era: **l'ordine è una decisione di prodotto**, non un dettaglio.
+
+Corollario sul manifest: se cambia un `extra` deve cambiare anche la firma del manifest, o Stremio non ricarica niente. `buildManifestDefinitionsSignature` (`src/stremio/fingerprint.js`) include per questo la sonda `getPresetExtraShape()`, oltre agli extra dei cataloghi di base.
+
 ### D. Mai un 4xx su una risorsa: le risposte vuote sono HTTP 200
 
 Un catalogo, un meta o uno stream senza risultati si rispondono **sempre con 200** e il payload vuoto (`{metas: []}`, `{meta: null}`, `{streams: []}`). Un 4xx/5xx viene interpretato dal client come *addon rotto* e mostra un banner rosso, disaccoppiando l'addon per qualche tempo.

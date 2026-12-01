@@ -28,6 +28,7 @@ jest.mock('../src/stremio/providers/AiringStateProvider', () => ({
 }));
 
 const { getCatalogExtra } = require('../src/stremio/manifest');
+const { SORT_OPTIONS } = require('../src/catalog/catalogSorting');
 const { routeCatalogRequest } = require('../src/stremio/CatalogRouter');
 const { catalogHandler } = require('../src/stremio/catalogHandler');
 const indice = require('../src/indice');
@@ -45,6 +46,17 @@ describe('menu Lingua: dichiarazione nel manifest', () => {
         expect(lingua.options).toEqual(['Tutte', 'Solo italiano']);
         expect(extra.some((e) => e.name === 'sortBy')).toBe(true);
         expect(extra.some((e) => e.name === 'skip')).toBe(true);
+    });
+
+    test('«Solo in italiano» è anche una voce del menu degli ordinamenti', () => {
+        // Il menu `lingua` è il quarto selettore della riga e Stremio mostra inline solo i primi
+        // tre (Tipo, Catalogo, sortBy): senza questa voce il filtro restava invisibile.
+        const extra = getCatalogExtra({ id: 'preset_pop_movies', type: 'movie', name: 'Popolari (Film)' });
+        const sortBy = extra.find((e) => e.name === 'sortBy');
+        expect(sortBy.options).toContain('Solo in italiano');
+        expect(sortBy.options).toEqual(expect.arrayContaining(SORT_OPTIONS));
+        // L'ordine nel manifest è quello che decide quali selettori stanno inline: sortBy è il terzo.
+        expect(extra[0].name).toBe('sortBy');
     });
 
     test('watchlist e cataloghi non ordinabili NON dichiarano la lingua', () => {
@@ -115,6 +127,28 @@ describe('menu Lingua: dalla richiesta alla riga servita', () => {
     test('un valore non riconosciuto non filtra (mai indovinare)', async () => {
         const impostazioni = await chiamaHandler('Klingon');
         expect(impostazioni.onlyIta).toBe(false);
+    });
+
+    test('«Solo in italiano» nel menu degli ordinamenti accende onlyIta e non arriva a SQL', async () => {
+        const spy = jest.spyOn(CatalogRouter, 'routeCatalogRequest').mockResolvedValue([]);
+        try {
+            await catalogHandler(
+                { type: 'movie', id: 'preset_horror_all', extra: { sortBy: 'Solo in italiano' } },
+                {
+                    profiles: [{ id: 'p1', settings: { onlyIta: false } }],
+                    activeProfileId: 'p1',
+                    context: { profileId: 'p1', onlyIta: false },
+                    apiKeys: { tmdb: 'test-key' }
+                },
+                'http://localhost:7000'
+            );
+            const [argomenti, , , , impostazioni] = spy.mock.calls.at(-1);
+            expect(impostazioni.onlyIta).toBe(true);
+            // La voce non è un ordinamento: al router arriva quello che significa, la popolarità.
+            expect(argomenti.extra.sortBy).toBe('Popolarità');
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     test('con onlyIta acceso il filtro entra nella where servita al provider', async () => {

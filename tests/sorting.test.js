@@ -85,7 +85,7 @@ describe('Stremio manifest and catalog sortBy extra', () => {
             {
                 name: 'sortBy',
                 isRequired: false,
-                options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi']
+                options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi', 'Solo in italiano']
             },
             // Il menu «Lingua» è un filtro per riga: costa 73 byte per catalogo nel manifest.
             { name: 'lingua', isRequired: false, options: ['Tutte', 'Solo italiano'] },
@@ -127,7 +127,9 @@ describe('Stremio manifest and catalog sortBy extra', () => {
             {
                 name: 'sortBy',
                 isRequired: false,
-                options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi']
+                // «Solo in italiano» è il filtro ITA messo dove Stremio lo mostra: il menu
+                // `sortBy` è il terzo selettore della riga, `lingua` è il quarto (nascosto).
+                options: ['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi', 'Solo in italiano']
             },
             { name: 'lingua', isRequired: false, options: ['Tutte', 'Solo italiano'] },
             { name: 'skip' }

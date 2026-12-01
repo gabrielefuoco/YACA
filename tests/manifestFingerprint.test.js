@@ -112,4 +112,26 @@ describe('buildManifestFingerprint', () => {
 
         expect(buildManifestFingerprint(changed)).not.toBe(buildManifestFingerprint(base));
     });
+
+    it('changes when an option of the catalog menus changes (sortBy / lingua)', () => {
+        // La sonda sugli extra dei preset: senza, aggiungere una voce a `sortBy` o a `lingua`
+        // non muove la firma, `configVersion` resta fermo e Stremio non ricarica il manifest.
+        const original = jest.requireActual('../src/stremio/manifest');
+        const base = buildManifestFingerprint(makeConfig());
+
+        jest.isolateModules(() => {
+            jest.doMock('../src/stremio/manifest', () => ({
+                ...original,
+                getCatalogExtra: () => [
+                    { name: 'sortBy', isRequired: false, options: ['Popolarità', 'Solo in italiano'] },
+                    { name: 'lingua', isRequired: false, options: ['Tutte', 'Solo italiano'] },
+                    { name: 'skip' }
+                ]
+            }));
+            const { buildManifestFingerprint: isolated } = require('../src/stremio/fingerprint');
+            expect(isolated(makeConfig())).not.toBe(base);
+        });
+
+        jest.dontMock('../src/stremio/manifest');
+    });
 });

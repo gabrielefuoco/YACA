@@ -111,6 +111,18 @@ function getEffectiveActiveProfileId(userConfig) {
 }
 
 
+/**
+ * La forma di un extra di catalogo, ridotta a nome + opzioni: è ciò che l'utente
+ * vede come menu e ciò che, se cambia, obbliga Stremio a ricaricare il manifest.
+ */
+function projectExtra(extra) {
+    if (!Array.isArray(extra)) return [];
+    return extra.map(e => ({
+        name: String(e?.name ?? ''),
+        options: Array.isArray(e?.options) ? e.options.map(String) : null
+    }));
+}
+
 function getHeroCatalogs() {
     try {
         const { buildManifest } = require('./manifest');
@@ -125,7 +137,8 @@ function getHeroCatalogs() {
                     return definedCatalogs.map(c => ({
                         id: c.id,
                         type: c.type,
-                        name: c.name
+                        name: c.name,
+                        extra: projectExtra(c.extra)
                     }));
                 }
             }
@@ -160,12 +173,33 @@ function getPresetDefinitions() {
  * Builds a deterministic hash of the code-level manifest definitions:
  * the hero catalogs declared in buildManifest and relevant fields of presets in presets.js.
  */
+/**
+ * La forma degli extra dei cataloghi preset (`sortBy` + `lingua` + `skip`).
+ *
+ * Serve perché `buildManifest({})` non contiene nessun preset: senza questa sonda,
+ * aggiungere un'opzione al menu non cambierebbe la firma, `configVersion` non si
+ * muoverebbe e Stremio continuerebbe a usare il manifest vecchio — la stessa classe
+ * di guasto del 27/11/2026 su `searchExtra`, ma sui menu invece che sulle risorse.
+ */
+function getPresetExtraShape() {
+    try {
+        const { getCatalogExtra } = require('./manifest');
+        if (typeof getCatalogExtra === 'function') {
+            return projectExtra(getCatalogExtra({ id: 'preset_fingerprint_probe', type: 'movie' }));
+        }
+    } catch (err) {
+        console.warn('[Fingerprint] extra dei preset non leggibili:', err?.message || err);
+    }
+    return [];
+}
+
 function buildManifestDefinitionsSignature() {
     const rawHeroes = getHeroCatalogs();
     const heroes = rawHeroes.map(c => ({
         id: String(c?.id ?? ''),
         name: String(c?.name ?? ''),
-        type: String(c?.type ?? '')
+        type: String(c?.type ?? ''),
+        extra: c?.extra ?? []
     }));
 
     const rawPresets = getPresetDefinitions();
@@ -175,7 +209,9 @@ function buildManifestDefinitionsSignature() {
         type: String(p?.type ?? '')
     }));
 
-    const canonicalJson = JSON.stringify(normalizeForJson({ heroes, presets }));
+    const presetExtra = getPresetExtraShape();
+
+    const canonicalJson = JSON.stringify(normalizeForJson({ heroes, presets, presetExtra }));
     return crypto.createHash('sha256').update(canonicalJson).digest('hex').slice(0, 16);
 }
 

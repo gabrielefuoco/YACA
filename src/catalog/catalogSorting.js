@@ -75,6 +75,18 @@ const SORT_OPTIONS = Object.freeze([
 ]);
 
 /**
+ * La voce che NON è un ordinamento: è il filtro «solo in italiano» messo nel menu
+ * `sortBy`. Sta lì per una ragione di spazio, non di semantica: Stremio mostra
+ * inline solo i primi tre selettori della riga (`Discover/styles.less`:
+ * `.select-input:nth-child(n+4) { display: none }`) e i primi tre sono Tipo,
+ * Catalogo e sortBy. Il menu `lingua` resta nel manifest (e nei «Filtri»), ma da
+ * solo finiva invisibile. Chi sceglie questa voce filtra e ordina per popolarità.
+ */
+const SORT_ITA = 'Solo in italiano';
+/** Le voci del menu `sortBy` nel manifest: gli ordinamenti veri più il filtro ITA. */
+const SORT_OPTIONS_ITA = Object.freeze([...SORT_OPTIONS, SORT_ITA]);
+
+/**
  * Mappatura chiavi utente Stremio -> TMDB sort_by canonico.
  */
 const USER_SORT_MAP = Object.freeze({
@@ -404,6 +416,8 @@ function applyCatalogSpecialOrdering(items, baseId) {
 module.exports = {
     FAMILY_SORT_DEFAULTS,
     SORT_OPTIONS,
+    SORT_ITA,
+    SORT_OPTIONS_ITA,
     USER_SORT_MAP,
     SORT_MAP: USER_SORT_MAP,
     SUPPORTED_SORT_BY,

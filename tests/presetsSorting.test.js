@@ -127,7 +127,7 @@ describe('Preset Sorting, Coverage and Simulcast Data-Driven Rule', () => {
             expect(standardPreset).toEqual(presetExtra);
             expect(standardPreset.find(e => e.name === 'sortBy')).toBeDefined();
             expect(standardPreset.find(e => e.name === 'sortBy').options).toEqual([
-                'Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi'
+                'Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi', 'Solo in italiano'
             ]);
         });
 

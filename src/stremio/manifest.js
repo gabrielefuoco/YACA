@@ -1,5 +1,6 @@
 const {
     SORT_OPTIONS,
+    SORT_OPTIONS_ITA,
     SORT_MAP,
     getSortByValue
 } = require('../catalog/catalogSorting');
@@ -13,9 +14,12 @@ const defaultExtra = [{ name: 'skip' }];
 // «Lingua» è un filtro per riga: costa 73 byte per ogni catalogo preset nel manifest (~1,9 KB
 // con 27 preset selezionati), ed è per questo che il tetto di preset scende. Si applica nella
 // `where` SQL, prima di `LIMIT`, quindi la paginazione resta corretta.
+// Il menu, però, è il QUARTO selettore della riga e Stremio mostra inline solo i primi tre
+// (Tipo, Catalogo, sortBy): per questo la stessa scelta vive anche come voce di `sortBy`
+// (`SORT_ITA`), che è il terzo. Due porte, una sola verità: `onlyIta`.
 const LINGUA_OPTIONS = ['Tutte', 'Solo italiano'];
 const presetExtra = [
-    { name: 'sortBy', isRequired: false, options: SORT_OPTIONS },
+    { name: 'sortBy', isRequired: false, options: SORT_OPTIONS_ITA },
     { name: 'lingua', isRequired: false, options: LINGUA_OPTIONS },
     { name: 'skip' }
 ];
@@ -31,7 +35,7 @@ const searchExtra = [{ name: 'search', isRequired: true }, { name: 'skip' }];
  * manifest vecchio e non ha mai chiesto la seconda pagina di una ricerca — mentre i cataloghi,
  * che avevano già `skip`, paginavano benissimo.
  */
-const VERSIONE_MANIFEST = '1.3.0';
+const VERSIONE_MANIFEST = '1.4.0';
 
 /**
  * Le tre righe della libreria personale. Estratte qui perché sono una sola verità
