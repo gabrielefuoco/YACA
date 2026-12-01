@@ -166,3 +166,64 @@ describe('menu Lingua: dalla richiesta alla riga servita', () => {
         }
     });
 });
+
+/**
+ * La prova che mancava: la rotta HTTP traduce gli ordinamenti con `getSortByValue` PRIMA di
+ * `catalogHandler`. La prima versione della voce «Solo in italiano» veniva ridotta a
+ * `popularity.desc` proprio lì, quindi il filtro non arrivava mai alla query, e i test
+ * dell'handler (che partono a valle di quella traduzione) restavano verdi. Qui si parte
+ * dall'URL, come fa Stremio.
+ */
+describe('menu Lingua: dalla rotta HTTP alla query', () => {
+    const stremioRouter = require('../src/api/stremio');
+    const UserConfig = require('../src/models/UserConfig');
+    const profilo = require('../src/profile');
+
+    const chiamaRotta = async (extra) => {
+        const spyConfig = jest.spyOn(UserConfig, 'resolveUserConfig').mockResolvedValue({
+            userId: 'u1',
+            addonUuid: 'a1',
+            activeProfileId: 'p1',
+            apiKeys: { tmdb: 'test-key' },
+            profiles: [{ id: 'p1', settings: {}, catalogs: [] }]
+        });
+        const spyContesto = jest.spyOn(profilo, 'contestoDi').mockResolvedValue({
+            profileId: 'p1', onlyIta: false, kidsMode: false, typeSelectors: {}
+        });
+        const spyPreset = jest.spyOn(indice, 'getDuckDbCatalogFromPreset').mockResolvedValue([]);
+        try {
+            const rotta = stremioRouter.stack.find(
+                (l) => l.route && l.route.path
+                    && (Array.isArray(l.route.path) ? l.route.path : [l.route.path])
+                        .includes('/:userHandle/:configVersion/catalog/:type/:id/:extra.json')
+            );
+            expect(rotta).toBeDefined();
+            const req = {
+                params: { userHandle: 'u1', configVersion: 'v1', type: 'movie', id: 'preset_horror_all', extra },
+                protocol: 'http',
+                get: () => 'localhost'
+            };
+            const res = { setHeader: () => {}, json: () => {} };
+            await rotta.route.stack[0].handle(req, res);
+            return (spyPreset.mock.calls.at(-1) || [])[0] || null;
+        } finally {
+            spyConfig.mockRestore();
+            spyContesto.mockRestore();
+            spyPreset.mockRestore();
+        }
+    };
+
+    test('«Solo in italiano» sopravvive alla traduzione e arriva nella query', async () => {
+        const preset = await chiamaRotta('sortBy=Solo%20in%20italiano');
+        expect(preset).not.toBeNull();
+        expect(preset.where).toContain(ITA_CLAUSE);
+        // Il residuo ordinato è la popolarità, non una colonna che non esiste.
+        expect(String(preset.orderBy || '')).not.toContain('Solo in italiano');
+    });
+
+    test('un ordinamento vero resta un ordinamento (nessun filtro in più)', async () => {
+        const preset = await chiamaRotta('sortBy=Voto%20Medio');
+        expect(preset).not.toBeNull();
+        expect(preset.where || []).not.toContain(ITA_CLAUSE);
+    });
+});

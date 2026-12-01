@@ -28,6 +28,7 @@ const crypto = require('crypto');
 const { urlPosterDaRottaLegacy } = require('../stremio/formatters/StremioFormatter');
 const { catalogHandler, metaHandler, isMetaDubbed } = require('../stremio');
 const { parseExtra } = require('../infra/helpers');
+const { SORT_ITA } = require('../catalog/catalogSorting');
 const { getPresets } = require('../catalog/presets');
 const { isCatalogConformant } = require('../catalog/catalogKind');
 
@@ -164,7 +165,11 @@ router.get([
 
     const sortBy = extra.sortBy || extra.genre || null;
     if (sortBy) {
-        extra.sortBy = getSortByValue(sortBy, type);
+        // «Solo in italiano» non è un ordinamento: la voce vive nel menu `sortBy` solo perché
+        // Stremio mostra inline i primi tre selettori (Tipo, Catalogo, sortBy) e `lingua` è il
+        // quarto. Tradurla qui la ridurrebbe a `popularity.desc` prima che `catalogHandler`
+        // possa riconoscerla, e il filtro sparirebbe senza dire niente: si lascia passare.
+        extra.sortBy = sortBy === SORT_ITA ? sortBy : getSortByValue(sortBy, type);
     }
 
     const args = { type, id, extra };
