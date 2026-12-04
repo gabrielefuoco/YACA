@@ -295,8 +295,8 @@ const aiDiscoverySourceEntry = defineSourceEntry({
         const { executeUniversalPipeline } = require('../stremio/providers/AiDiscoveryProvider');
         const { normalizeToUniversalSchema } = require('../infra/resultMerger');
 
-        // La ricerca non ha più due percorsi: `yaca_search_ai` e `yaca_search_standard` passano
-        // dalla stessa funzione, che chiede il piano all'AI solo quando il locale non basta.
+        // La ricerca ha un solo catalogo (`yaca_search_standard`) e un solo percorso: questa
+        // funzione, che chiede il piano all'AI solo quando il locale non basta.
         if (ctx.search) {
             const { cercaUnificata } = require('./ricercaUnificata');
             return await cercaUnificata({

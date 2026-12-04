@@ -50,15 +50,20 @@ def test_ppr_riproduce_le_varianti_degli_arbitri():
       · seme pesato con `max(..., 1e-12)` -> `freddo`, `pesi`
       · seme UNIFORME `1/len(seme)`       -> `diffusione`
       · uscita normalizzata `r/r.sum()`   -> `ricetta` (e `diffondi`)
+
+    `tol=0` spegne l'early stopping: il confronto e' sull'aritmetica del ciclo, non sulla
+    convergenza — con la tolleranza di default `ppr` si ferma prima e i due vettori differiscono
+    di ~1e-7 (che e' esattamente cio' che l'early stopping deve fare).
     """
     Tr, seme, pesi = _grafo_finto()
     for alpha in (0.15, 0.6, 0.9):
         for iters in (1, 5, 20):
             atteso = _a_mano(Tr, seme, pesi, alpha, iters, normalizza=False)
-            np.testing.assert_array_equal(C.ppr(Tr, seme, pesi, alpha=alpha, iters=iters), atteso)
+            np.testing.assert_array_equal(
+                C.ppr(Tr, seme, pesi, alpha=alpha, iters=iters, tol=0), atteso)
             atteso_norm = _a_mano(Tr, seme, pesi, alpha, iters, normalizza=True)
             np.testing.assert_array_equal(
-                C.ppr(Tr, seme, pesi, alpha=alpha, iters=iters, normalizza=True), atteso_norm)
+                C.ppr(Tr, seme, pesi, alpha=alpha, iters=iters, normalizza=True, tol=0), atteso_norm)
 
 
 def _a_mano(Tr, seme, pesi, alpha, iters, normalizza):
@@ -94,12 +99,17 @@ def test_la_diffusione_del_motore_e_la_stessa_cosa():
 
 
 def test_il_ciclo_non_e_duplicato_da_nessuna_parte():
-    """Il criterio di chiusura del ticket 07, in una riga: il ciclo esiste in UN posto solo."""
-    testo = "\n".join((ROOT / "services" / "graph" / n).read_text(encoding="utf-8")
-                      for n in ("camminata.py", "motore.py", "bubbles.py", "collocator.py", "canon.py"))
-    for f in sorted((ROOT / "services" / "graph" / "measure").glob("*.py")):
-        testo += f.read_text(encoding="utf-8")
-    assert testo.count("r = alpha * e + (1 - alpha) * (r @ Tr)") == 1
+    """Il criterio di chiusura del ticket 07, in una riga: il ciclo di diffusione vive in UN modulo.
+
+    Il ciclo e' oggi in `camminata.ppr_multi` (aggiornamento `R_next = TrT @ R`, due rami: con e
+    senza early stopping). I moduli che lo contenevano una volta — `motore.py`, `bubbles.py`,
+    `collocator.py` — non esistono piu', quindi il test scandisce il pacchetto invece di elencare
+    file: il suo criterio e' "un solo posto", non "questi cinque file".
+    """
+    radice = ROOT / "services" / "graph"
+    con_ciclo = {p.name for p in radice.rglob("*.py")
+                 if "tests" not in p.parts and "R_next = TrT @ R" in p.read_text(encoding="utf-8")}
+    assert con_ciclo == {"camminata.py"}
 
 
 # ------------------------------------------------------------------ 2. l'artefatto che il prodotto legge
@@ -157,19 +167,20 @@ def test_ogni_bolla_ha_un_nome_o_e_dichiarata_piccola(bolle):
 # ------------------------------------------------------------------ 3. i metadati, coi numeri già noti
 
 def test_i_metadati_riproducono_i_numeri_noti():
-    """COZY 30.814 e IMP 8.279 sono le prevalenze scritte in `parametri.py`, NEP>1 = 16.529 è quella
-    dell'artefatto delle serie: tre incroci indipendenti. Se si sfalsano, la ricostruzione ha perso
+    """I conteggi del canone sono un incrocio indipendente: se si sfalsano, la ricostruzione ha perso
     qualcosa per strada — ed è esattamente quello che è successo quando i titoli erano un array `<U`
     da 41 MB invece di un file di righe."""
     try:
         m = K.metadati()
     except FileNotFoundError as e:
         pytest.skip(f"Dati completi del canone non presenti sul disco locale (richiesti ~138 MB in graph/data/): {e}")
-    assert len(m["VOT"]) == 66_259
-    assert int(m["COZY"].sum()) == 30_814
-    assert int(m["IMP"].sum()) == 8_279
-    assert int((m["NEP"] > 1).sum()) == 16_529
-    assert (m["VOT"] > 0).sum() > 66_000
+    # Numeri del canone V46 oggi in `services/graph/data/` (misurati il 04/12/2026). Cambiano quando
+    # il canone si rigenera: e' il segnale che questo test deve dare, non rumore da aggiornare a caso.
+    assert len(m["VOT"]) == 76_497
+    assert int(m["COZY"].sum()) == 36_396
+    assert int(m["IMP"].sum()) == 9_127
+    assert int((m["NEP"] > 1).sum()) == 17_047
+    assert (m["VOT"] > 0).sum() > 76_000
 
 
 # ------------------------------------------------------------------ 4. i contratti di `canon` si accendono
@@ -224,69 +235,3 @@ def test_le_costanti_dei_parametri_hanno_una_sola_fonte():
     assert P.ITER >= 1
     assert P.PESO_FILM_MAX >= 1
     assert P.DELTA_FASCIA > 0
-
-
-# ------------------------------------------------------------------ 5. il DAG della costruzione
-
-from graph import pipeline as PIPE   # noqa: E402  (serve il modulo intero, non una sua parte)
-
-
-def _catena_finta():
-    """Tre passi finti che si passano i file come quelli veri. Serve a provare la PROPAGAZIONE."""
-    return [
-        {"nome": "a", "cmd": [], "env": {}, "legge": [], "scrive": ["04-trama-qwen3b.npy"],
-         "params": ["MOD_EMBEDDING"], "tempo": ""},
-        {"nome": "b", "cmd": [], "env": {}, "legge": ["04-trama-qwen3b.npy"],
-         "scrive": ["eterogeneo-TRAMA.npz"], "params": [], "tempo": ""},
-        {"nome": "c", "cmd": [], "env": {}, "legge": ["eterogeneo-TRAMA.npz"],
-         "scrive": ["mappa-finale-6-2.npz"], "params": [], "tempo": ""},
-        {"nome": "isolato", "cmd": [], "env": {}, "legge": [],
-         "scrive": ["bolle-eterogeneo-subvoti.npy"], "params": [], "tempo": ""},
-    ]
-
-
-def test_il_piano_rifa_tutto_quando_il_manifest_e_vuoto():
-    p = PIPE.piano({}, _catena_finta())
-    assert all(d["da_fare"] for d in p.values())
-    assert "mai eseguito" in p["a"]["motivi"]
-
-
-def test_il_piano_non_rifa_niente_quando_e_tutto_in_ordine():
-    finte = _catena_finta()
-    p = PIPE.piano({n["nome"]: {"stato": PIPE.stato_di(n)} for n in finte}, finte)
-    assert not any(d["da_fare"] for d in p.values()), p
-
-
-def test_un_parametro_cambiato_si_propaga_a_valle_e_non_ai_laterali():
-    """E' IL CASO DEL 15/10/2026: un artefatto rigenerato e gli altri no. La propagazione e' PER FILE,
-    quindi il passo che legge l'uscita di `a` e' sporco, e quello che non la legge no."""
-    finte = _catena_finta()
-    man = {n["nome"]: {"stato": PIPE.stato_di(n)} for n in finte}
-    man["a"]["stato"]["parametri"]["MOD_EMBEDDING"] = "un-altro-modello"
-    p = PIPE.piano(man, finte)
-    assert p["a"]["da_fare"] and any("parametro cambiato" in m for m in p["a"]["motivi"])
-    assert p["b"]["da_fare"] and any("a monte a" in m for m in p["b"]["motivi"])
-    assert p["c"]["da_fare"] and any("a monte" in m for m in p["c"]["motivi"])
-    assert not p["isolato"]["da_fare"], "un passo che non legge niente di a non c'entra: e' un falso positivo"
-
-
-def test_un_uscita_riscritta_fuori_da_qui_e_dichiarata_tale():
-    """LA TRAPPOLA DELLA PARTIZIONE, in una riga di piano: se l'uscita di un passo non e' piu' quella
-    che il passo aveva scritto, qualcuno l'ha rigenerata altrove — e non e' un dettaglio."""
-    finte = _catena_finta()
-    man = {n["nome"]: {"stato": PIPE.stato_di(n)} for n in finte}
-    man["isolato"]["stato"]["uscite"]["bolle-eterogeneo-subvoti.npy"] = "un-altro-hash"
-    p = PIPE.piano(man, finte)
-    assert p["isolato"]["da_fare"]
-    assert any("RISCRITTA FUORI DA QUI" in m for m in p["isolato"]["motivi"])
-
-
-def test_il_dag_vero_e_in_ordine_topologico():
-    """L'ordine della tabella E' l'ordine dei passi: se un passo leggesse l'uscita di uno che viene dopo,
-    la propagazione lo ignorerebbe e il piano mentirebbe. Questo test lo dice subito."""
-    for i, p in enumerate(PIPE.PASSO):
-        for q in PIPE.PASSO[i + 1:]:
-            suoi = {f.name for pat in p["legge"] for f in PIPE._file_di(pat)}
-            dopo = {f.name for pat in q["scrive"] for f in PIPE._file_di(pat)}
-            assert not (suoi & dopo), (f"{p['nome']} legge {sorted(suoi & dopo)}, "
-                                       f"che {q['nome']} scrive ma viene DOPO: ordine sbagliato")

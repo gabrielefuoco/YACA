@@ -11,8 +11,6 @@ const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 
 const UserConfig = require('./src/models/UserConfig');
-const { getPresets } = require('./src/catalog/presets');
-const { getCatalogKind } = require('./src/catalog/catalogKind');
 const connectDB = require('./src/db/connection');
 const {
     loginHandler,
@@ -30,7 +28,6 @@ const { attachRequestContext } = require('./src/api/middleware/requestContext');
 const errorMiddleware = require('./src/api/middleware/errorMiddleware');
 
 const stremioRoutes = require('./src/api/stremio');
-const tmdbRoutes = require('./src/api/tmdb');
 const adminRoutes = require('./src/api/admin');
 const registerStaticPostersRoute = require('./src/api/staticPosters');
 
@@ -178,22 +175,10 @@ app.use('/api/ricerca', cookieParser(), domainLimiter, ricercaRoutes);
 
 
 // --- CONFIG & UTILITY ROUTES ---
-app.use('/api', tmdbRoutes);
+// /api/tmdb/* e /api/presets sono state rimosse il 04/12/2026: nessun chiamante nel repo
+// (il client usa /api/ricerca e /api/configurazione/preset). Vedi tests/legacyRoutes.test.js.
 app.use('/api/admin', adminRoutes);
 
-app.get('/api/presets', (req, res) => {
-    const rawPresets = getPresets();
-    const presetsWithKind = rawPresets.map(p => ({
-        ...p,
-        kind: getCatalogKind(p)
-    }));
-    const { getHeroUiGroups } = require('./src/catalog/registry');
-    res.json({
-        presets: presetsWithKind,
-        hasGlobalErdb: !!process.env.ERDB_CONFIG,
-        heroCatalogs: getHeroUiGroups()
-    });
-});
 // Catch-all per il routing lato client di Next.js. Il percorso dell'export si risolve qui:
 // era dichiarato accanto a una rotta rimossa (clear-cache) e togliendo quella era sparito anche
 // lui, con l'effetto di un 500 su ogni percorso che non finisce per estensione.

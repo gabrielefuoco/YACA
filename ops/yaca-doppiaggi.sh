@@ -4,8 +4,9 @@
 # Servizio: services/doppiaggi-source
 # ==============================================================================
 #
-# Esegue lo scraping degli indici di antoniogenna.net/doppiaggio/ (79 pagine),
-# riconciliazione con il catalogo YACA (master_movies.jsonl, master_tv.jsonl)
+# Esegue lo scraping degli indici di antoniogenna.net/doppiaggio/ (87 pagine, vedi `KNOWN_PAGES` in
+# services/doppiaggi-source/src/indici.js), poi riconciliazione con il catalogo YACA
+# (master_movies.jsonl, master_tv.jsonl)
 # e fusione con i dati di AnimeUnity (MongoDB anime_airing_state).
 # Produce il file ita_annotations.jsonl e il relativo file meta accanto ai dump.
 #

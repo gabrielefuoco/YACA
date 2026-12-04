@@ -4,6 +4,13 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Novembre – Dicembre 2026]
 
+### Fix dalla verifica dei bug del refresh documentazione (04/12/2026)
+
+- **La suite Pytest torna eseguibile**: `tests/test_contratto_servizio.py` è stato riscritto sulle rotte vive (`/health`, `/scaffali`, `/vicini`) perché testava il contratto v1 `POST /raccomanda` (rimosso in `a4daf7a3`); `tests/test_graph_pipeline.py` perde solo la sezione 5 (il DAG archiviato in `9e6085b2`) e vede aggiornati i numeri del canone V46 e il test del ciclo di diffusione; `tests/test_micro_graph.py` è stato cancellato (`graph.bubbles` non esiste più, `5c3a2d28`). `pytest.ini` dichiara `testpaths = tests services/graph/tests`, così `pytest` dalla radice non scandisce più tutto il repo. `py -m pytest -q`: **129 passed, 5 skipped**.
+- **Rotte legacy rimosse**: `GET /api/tmdb/search/*`, `POST /api/validate-tmdb-key` (`src/api/tmdb.js`, cancellato), `GET /api/presets` (rotta inline in `index.js`) e `POST /trakt/device/{code,token}` (`src/api/stremio.js`) non avevano chiamanti; la decisione è fissata da `tests/legacyRoutes.test.js` (404). `/:userHandle/stream/:type/:id.json` **resta**: serve i manifest in cache sui client Stremio già installati.
+- **Ricerca: `voto = 8` non si perde più**: `=` entra in `PREFISSO_COMPARATORE` e diventa l'intervallo esatto `[8, 8]` (`vote_average.gte` + `.lte`), invece di finire in `numero_non_valido` e sparire in silenzio. `voto = 7-9` resta un errore dichiarato.
+- **Messaggi e commenti allineati al codice**: «87 pagine» in `ops/yaca-doppiaggi.sh`, unità `yaca-poster-eventi` nel messaggio di `drenaCodaPoster.js`, timer da 10 minuti nella unit, `ERDB_LOCAL_BASE` in `ops/server.env.example` (via `TORRENTIO_URL`, `PROXY_ADDON_URL` e le chiavi `R2_*` non lette da nessuno), docstring V45 di `Engine.carica`, commenti su `AiQueryNormalizer` e `yaca_search_ai`, nome del test dei cataloghi hero.
+
 ### Filtro «Solo in italiano» per profilo e per riga (30/11 – 01/12/2026)
 
 - **Menu ordinamenti e extra `lingua`** (`6da47538`, `f21ee184`, `70132f82`): aggiunto il filtro «Solo in italiano» sia per profilo (`onlyIta`) sia per riga tramite il menu `lingua` (`1.3.0`) e la voce `'Solo in italiano'` dentro `sortBy` (`1.4.0`, lasciata intatta da `src/api/stremio.js` fino a `catalogHandler`).

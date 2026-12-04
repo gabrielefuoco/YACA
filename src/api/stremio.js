@@ -16,7 +16,6 @@ const {
     SORT_MAP
 } = require('../stremio');
 const { resolveProfileShelves } = require('../stremio/shelvesResolver');
-const { traktClient } = require('../clients/trakt');
 const getUserConfig = () => require('../models/UserConfig');
 const AddonConfig = require('../models/AddonConfig');
 const { accountDi, trovaAccountPerEmailOAuthKey } = require('../configurazione');
@@ -36,58 +35,6 @@ const cookieParser = require('cookie-parser');
 const { utenteDallaSessione } = require('./middleware/sessione');
 
 
-
-// Stremio API: Login con credenziali Stremio per ottenere authKey
-router.post('/trakt/device/code', async (req, res) => {
-    const clientId = process.env.TRAKT_CLIENT_ID;
-    if (!clientId) return res.status(400).json({ error: 'TRAKT_CLIENT_ID mancante nel server.' });
-
-    try {
-        const response = await traktClient.post('/oauth/device/code', {
-            client_id: clientId
-        }, { headers: { 'Content-Type': 'application/json' } });
-        return res.json(response.data);
-    } catch (err) {
-        console.error("Errore Trakt Code:", err.response?.data || err.message);
-        const errorDetail = err.response?.data?.error_description 
-            ? `${err.response.data.error}: ${err.response.data.error_description}`
-            : (err.response?.data?.error || err.message || "Errore di connessione a Trakt.");
-        return res.status(err.response?.status || 500).json({ error: errorDetail });
-    }
-});
-
-router.post('/trakt/device/token', async (req, res) => {
-    const { device_code } = req.body;
-    const clientId = process.env.TRAKT_CLIENT_ID;
-    const clientSecret = process.env.TRAKT_CLIENT_SECRET;
-
-    if (!device_code) return res.status(400).json({ error: 'device_code mancante' });
-    if (!clientId || !clientSecret) return res.status(400).json({ error: 'TRAKT_CLIENT_SECRET o ID mancanti nel server (.env).' });
-
-    try {
-        const response = await traktClient.post('/oauth/device/token', {
-            code: device_code,
-            client_id: clientId,
-            client_secret: clientSecret
-        }, { headers: { 'Content-Type': 'application/json' } });
-
-        return res.json(response.data);
-    } catch (err) {
-        const status = err.response?.status;
-        if (status === 400 || status === 429) {
-            return res.json({ pending: true });
-        } else if (status === 404 || status === 410) {
-            return res.json({ error: 'Token scaduto o invalido' });
-        } else if (status === 409) {
-            return res.json({ error: 'Utente ha negato l\'accesso' });
-        }
-        console.error("Errore Trakt Token:", err.response?.data || err.message);
-        const errorDetail = err.response?.data?.error_description 
-            ? `${err.response.data.error}: ${err.response.data.error_description}`
-            : (err.response?.data?.error || err.message || "Errore recupero token Trakt.");
-        return res.status(err.response?.status || 500).json({ error: errorDetail });
-    }
-});
 
 // --- STREMIO ADDON ENDPOINTS ---
 
@@ -248,7 +195,11 @@ router.get(['/:userHandle/meta/:type/:id.json', '/:userHandle/:configVersion/met
     }
 });
 
-// Stream endpoint — compatibility fallback for cached Stremio manifests
+// Stream endpoint — NON SI TOCCA. Il manifest corrente (`src/stremio/manifest.js`) dichiara solo
+// `resources: ['catalog','meta']`, quindi un'installazione nuova non chiede `stream`. Ma un client
+// Stremio già installato tiene in cache il manifest vecchio finché `VERSIONE_MANIFEST` non cambia
+// (`manifest.js:38`): per quegli utenti questa rotta viene ancora chiamata, e rispondere 200 con
+// `streams: []` è più gentile di un 404. Rimuoverla è una decisione di prodotto, non un cleanup.
 router.get(['/:userHandle/stream/:type/:id.json', '/:userHandle/:configVersion/stream/:type/:id.json'], (req, res) => {
     res.json({ streams: [] });
 });

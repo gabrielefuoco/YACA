@@ -241,7 +241,7 @@ Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](.
 | `searchTmdbPeople` ([L194-195](../frontend/src/lib/api.ts#L194)) | `GET /api/ricerca?tipo=persona&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
 | `searchTmdbMulti` ([L196-197](../frontend/src/lib/api.ts#L196)) | `GET /api/ricerca?tipo=titolo&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
 
-Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/trakt` ([index.js:167](../index.js#L167)), `GET /api/presets` ([index.js:184](../index.js#L184)), `GET /api/cron/warmup` ([index.js:148](../index.js#L148)), le rotte legacy `src/api/tmdb.js` ([index.js:181](../index.js#L181)) e le rotte operatore `src/api/admin.js` ([index.js:182](../index.js#L182)).
+Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/trakt` ([index.js:164](../index.js#L164)), `GET /api/cron/warmup` ([index.js:145](../index.js#L145)) e le rotte operatore `src/api/admin.js` ([index.js:180](../index.js#L180)). Il 04/12/2026 sono state rimosse `GET /api/presets` e le rotte legacy di `src/api/tmdb.js`: nessun chiamante, e `tests/legacyRoutes.test.js` ne fissa il `404`.
 
 ### Contratto di sessione, errore e CSRF
 

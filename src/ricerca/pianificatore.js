@@ -83,7 +83,7 @@ const OPERATORI_NUMERICI = Object.freeze({
  */
 const COMPARATORE = /^(<=|>=|<|>|≤|≥|=)$/;
 const COMPARATORE_CON_NUMERO = /^(<=|>=|<|>|≤|≥|=)[-+.,0-9]+$/;
-const PREFISSO_COMPARATORE = /^(<=|>=|<|>|≤|≥)([-+]?[0-9]*[.,]?[0-9]+)$/;
+const PREFISSO_COMPARATORE = /^(<=|>=|<|>|≤|≥|=)([-+]?[0-9]*[.,]?[0-9]+)$/;
 
 /** parola normalizzata → operatore. */
 const INDICE_OPERATORI = (() => {
@@ -237,7 +237,11 @@ function interpretaIntervallo(valore) {
         if (numero === null) return { intervallo: null, motivo: `numero_non_valido: ${valore}` };
         // `>` e `>=` coincidono qui: i filtri dell'indice conoscono solo gte/lte, e arrotondare
         // per eccesso (7.1 per un `> 7`) inventerebbe un decimale che nessuno ha chiesto.
-        return { intervallo: ['<', '<=', '≤'].includes(verso) ? [null, numero] : [numero, null], motivo: null };
+        // `=` invece si può dire per intero: `[n, n]` diventa `gte` + `lte` in compilatore.js.
+        const intervallo = verso === '='
+            ? [numero, numero]
+            : (['<', '<=', '≤'].includes(verso) ? [null, numero] : [numero, null]);
+        return { intervallo, motivo: null };
     }
     // Un comparatore davanti a un intervallo (`< 4-9`) non ha un significato ovvio: si rifiuta.
     if (COMPARATORE.test(pulito) || COMPARATORE_CON_NUMERO.test(pulito)) {

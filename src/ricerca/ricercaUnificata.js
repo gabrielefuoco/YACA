@@ -122,7 +122,7 @@ async function pianificaQuery(query, type, contesto) {
 }
 
 /**
- * LA RICERCA DI STREMIO: un solo percorso per `yaca_search_standard` e `yaca_search_ai`.
+ * LA RICERCA DI STREMIO: un solo catalogo (`yaca_search_standard`), un solo percorso.
  *
  * @param {Object} params
  * @param {string} params.q

@@ -96,3 +96,39 @@ kids a `-9999`; formula bayesiana SQL `(vote_average×vote_count + 500×6.8)/(vo
 `data/v46/v46-triangolo.npz`; la riga 171 carica `data/v45/v45-triangolo.npz`. Il runtime del servizio non
 usa `carica()` ma `carica_transizione()` su `YACA_TRANSIZIONE_PATH` (V46): il docstring è stale, il
 comportamento è coerente con quanto documentato.
+
+## Giro 3 — i bug trovati, analisi e fix (01/12/2026)
+
+`agy` ha esaurito i crediti (`RESOURCE_EXHAUSTED`, exit 3): i due slave sono girati su **`pi`**.
+
+- **[`bug.md`](bug.md)** — 17 bug verificati dal master, con prove.
+- **[`bug-analysis.md`](bug-analysis.md)** — 14 confermati, 1 falso positivo, 2 da decidere.
+- **Fix** applicato per i gruppi A, C, D, E2, F; il gruppo **B (frontend)** escluso per scelta dell'utente.
+
+### Quello che l'analisi ha corretto
+
+1. **`pytest tests` raccoglieva zero test**, non 116: i 116 erano di `services/graph/tests/`, scandito
+   perché `pytest.ini` non aveva `testpaths`. La cartella `tests/` Python, per la parte pytest, non
+   eseguiva niente. Nessuna CI lo eseguiva (`.github/workflows/` ha solo i `deploy*.yml`), quindi tre
+   `ImportError` sono sopravvissuti dal 27/11.
+2. **I tre file rotti non erano una regressione**: le funzioni mancanti erano state rimosse *con la loro
+   funzionalità* in `a4daf7a3` (contratto v1), `9e6085b2` (DAG archiviato), `5c3a2d28` (V10 fuori
+   dall'immagine). A1 riscritto sulle rotte vive, A2 riparato, A3 cancellato.
+3. **E1 è un falso positivo**: `isKidsMode` calcolato e non restituito è codice morto, e restituirlo
+   romperebbe due `toEqual` in `tests/profileDoor.test.js`. Intoccato.
+4. **E2 era peggio**: `voto = 8`, `voto =8`, `durata = 90` finivano in `numero_non_valido` — filtro
+   buttato in silenzio, non errore visibile. Ora `=` è mappato su `[n, n]`, che l'indice sa esprimere.
+
+### Verifica del master (non dei report)
+
+- `py -m pytest tests -q` → **18 passed**; `py -m pytest -q` → **129 passed, 5 skipped**
+- `npx jest tests/pianificatore.test.js tests/catalogTypeAndValidation.test.js tests/legacyRoutes.test.js`
+  → **93 passed**
+- **2 suite rosse nella suite intera** (`ingestionStatus.test.js`, `heroMovieDateRegression.test.js`):
+  riverificate su HEAD pulito con `git diff`→`git checkout`→run→`git apply`, e **falliscono anche lì**.
+  Preesistenti, non causate dal fix. Sono lente e dipendono dal disco (100 s per una).
+- **2.221 link nei doc, 0 rotti** dopo aver corretto 4 riferimenti che il fix aveva reso morti
+  (`src/api/tmdb.js` citato in `AI_ENGINE.md` e `PROFILE_AND_IDENTITY.md`; due intervalli di riga in
+  `STREMIO_INTERNALS.md` oltre la fine del file).
+- L'avviso Jest «worker failed to exit gracefully» sparisce con `-w 1`: è
+  `tests/legacyRoutes.test.js` che carica l'app intera. Il suo `afterAll` ora chiude ioredis e DuckDB.

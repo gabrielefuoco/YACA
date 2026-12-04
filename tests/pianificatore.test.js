@@ -164,6 +164,13 @@ describe('analizza — gli operatori allineati al block editor', () => {
         // Attaccato al numero, senza spazio: è come si scrive di fretta.
         expect(analizza('durata <90').grezzo.durata).toEqual([null, 90]);
         expect(analizza('voto >7').grezzo.voto).toEqual([7, null]);
+        // `=` è l'uguaglianza esatta, non un minimo: l'indice sa esprimerla (gte+lte su `[8,8]`).
+        expect(analizza('voto = 8').grezzo.voto).toEqual([8, 8]);
+        expect(analizza('voto =8').grezzo.voto).toEqual([8, 8]);
+        expect(analizza('durata = 90').grezzo.durata).toEqual([90, 90]);
+        // Un `=` davanti a un intervallo resta un errore dichiarato (non è «almeno 7, al più 9»).
+        expect(analizza('voto = 7-9').grezzo.voto).toBeNull();
+        expect(analizza('voto = 7-9').motivi.some(m => m.includes('voto_numero_non_valido'))).toBe(true);
         // Un comparatore da solo (o davanti a una parola) è un errore dichiarato, non un silenzio.
         expect(analizza('voto <').grezzo.voto).toBeNull();
         expect(analizza('voto <').motivi.some(m => m.includes('voto_numero_non_valido'))).toBe(true);

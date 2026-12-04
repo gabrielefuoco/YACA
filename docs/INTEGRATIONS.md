@@ -61,7 +61,7 @@ Rotte di dominio montate in [index.js:166-169](../index.js#L166-L169) (tutte pro
 3. `GET /api/auth/trakt` ([src/api/auth/index.js:262-285](../src/api/auth/index.js#L262-L285)): invoca `checkTraktHeartbeat(userId)` e restituisce lo stato di salute aggiornato.
 4. `DELETE /api/auth/trakt` ([src/api/auth/index.js:236-256](../src/api/auth/index.js#L236-L256)): invoca `disconnettiTrakt(userId)` (`$unset` su `apiKeys.trakt`, `apiKeys.traktRefreshToken`, `apiKeys.traktExpiresAt`).
 
-> **Superata il 17/10/2026** dal ticket 11 della mappa `confini`: il frontend non chiama più `/trakt/device/code` né `/trakt/device/token` su `src/api/stremio.js` e i token OAuth non transitano verso il client (anche `GET /api/auth/me` in [src/api/auth/index.js:211-213](../src/api/auth/index.js#L211-L213) omette `traktRefreshToken`). Le rotte legacy `POST /trakt/device/code` e `POST /trakt/device/token` restano comunque definite in [src/api/stremio.js:41-90](../src/api/stremio.js#L41-L90).
+> **Superata il 17/10/2026** dal ticket 11 della mappa `confini`: il frontend non chiama più `/trakt/device/code` né `/trakt/device/token` su `src/api/stremio.js` e i token OAuth non transitano verso il client (anche `GET /api/auth/me` in [src/api/auth/index.js:211-213](../src/api/auth/index.js#L211-L213) omette `traktRefreshToken`). Le vecchie rotte `POST /trakt/device/code` e `POST /trakt/device/token` sono state **rimosse** il 04/12/2026 (nessun chiamante nel repo; il flusso vivo è `/api/auth/trakt/*`).
 
 ### 2.2 Macchina a stati Device Code, persistenza su `UserAccount` e timeout reali
 

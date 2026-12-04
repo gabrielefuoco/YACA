@@ -348,7 +348,10 @@ describe('Ticket 23: Il Tipo Catalogo e le sue Derivazioni', () => {
             expect(r.errors).toHaveLength(0);
         });
 
-        test('Tutti i 12 cataloghi hero di sistema superano la validazione', () => {
+        test('Tutti i cataloghi hero di sistema superano la validazione', () => {
+            // Il conteggio è un contratto e si asserisce qui, non nel nome del test (che invecchiava:
+            // diceva 12 quando erano già 20).
+            expect(HERO_SYSTEM_CATALOGS).toHaveLength(20);
             for (const hero of HERO_SYSTEM_CATALOGS) {
                 const res = validateCatalogDefinition(hero);
                 expect(res.valid).toBe(true);

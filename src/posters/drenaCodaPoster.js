@@ -53,7 +53,7 @@ const MESSAGGIO_BASE = [
     '  La base COMPRENDE il token: senza si prende un 404 su ogni poster, e la coda',
     '  consumerebbe i suoi 5 tentativi per evento per scoprire ogni volta la stessa cosa.',
     '  La variabile si mette nel .env letto dalla unit (EnvironmentFile=/srv/yaca/.env);',
-    '  `systemctl status yaca-drena` per vedere il journal, `journalctl -u yaca-drena` per il seguito.',
+    '  `systemctl status yaca-poster-eventi` per vedere il journal, `journalctl -u yaca-poster-eventi` per il seguito.',
     '  Esce 1 perché è una configurazione da correggere, non un guasto da riprovare domani.'
 ].join('\n');
 

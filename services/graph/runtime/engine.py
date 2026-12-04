@@ -156,7 +156,8 @@ class Engine:
 
         Args:
             path: Percorso al file `.npz` di V45. Se None, carica il default congelato:
-                  `services/graph/data/v46/v46-triangolo.npz`.
+                  `services/graph/data/v45/v45-triangolo.npz` (V45, non V46: il servizio HTTP non passa
+                  di qui — usa `carica_transizione()`, che risolve `data/v46-transizione/`).
             pota: Numero di archi massimi da tenere per riga (es. 16, 32, 64).
                   Se None, conserva tutti gli archi del grafo senza potatura.
 
