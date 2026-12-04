@@ -6,43 +6,54 @@ Questo documento descrive il funzionamento, l'architettura, l'installazione, la 
 
 ## 1. Cos'è e Obiettivo Operativo
 
-Il servizio `services/doppiaggi-source` è il componente autonomo di YACA incaricato di costruire la verità sul doppiaggio italiano per film, serie e anime:
-1. **Scraping cortese degli indici**: scarica le 81 pagine d'indice de *Il Mondo dei Doppiatori* (`antoniogenna.net/doppiaggio/`: 27 film, 25 telefilm, 26 anim, 3 soap) con delay di 800 ms, connessione singola, `User-Agent` identificativo e cache su disco con TTL di **12 ore** e rotazione di `ceil(pagine/4)` pagine per giro (21 a regime).
-2. **Parsing & Disambiguazione**: applica le tre regole misurate (rimozione tag senza spazi, normalizzazione articolo invertito italiano e inglese, estrazione anno esatto di disambiguazione).
-3. **Matching contro il catalogo**: incrocia le schede con i dump JSONL del catalogo YACA (`master_movies.jsonl`, `master_tv.jsonl`), producendo match `true` o `null` (omonimia irrisolta).
-4. **Unione Anime**: interroga in sola lettura la collezione `anime_airing_state` su MongoDB Atlas (AnimeUnity) integrando gli anime doppiati col veto serie (`maxEpisodeNumber > 3` → `tv`).
-5. **Scrittura atomica & Guardia**: produce il file `ita_annotations.jsonl` e il relativo file `ita_annotations.meta.json` accanto ai dump, con una guardia sul calo dei `true` (−2% → abort con exit code 2).
+Il servizio [`services/doppiaggi-source`](../services/doppiaggi-source/cli.js) è il componente autonomo di YACA incaricato di costruire la verità sui titoli disponibili in italiano per film, serie e anime:
+1. **Scraping cortese degli indici** ([`src/indici.js`](../services/doppiaggi-source/src/indici.js)): scarica le **87 pagine d'indice** note in `KNOWN_PAGES` di *Il Mondo dei Doppiatori* (`antoniogenna.net/doppiaggio/`: 27 `film`, 25 `telefilm`, 32 `anim` inclusi `anim-film.htm` e `anim-film-1..6.htm`, 3 `soap`, più eventuale discovery di nuove sottopagine `anim-film-*`) con delay di 800 ms, connessione singola, `User-Agent` identificativo e cache su disco con TTL di **12 ore** e rotazione di `Math.ceil(pagine/4)` pagine per giro (**22** a regime). La decodifica HTML prova prima UTF-8 e ripiega su `windows-1252` solo se compaiono caratteri di sostituzione `\uFFFD`.
+2. **Parsing & Disambiguazione** ([`src/parse.js`](../services/doppiaggi-source/src/parse.js), [`cli.js:330-370`](../services/doppiaggi-source/cli.js#L330-L370)): applica le tre regole misurate (rimozione tag senza spazi, normalizzazione articolo invertito italiano e inglese, estrazione anno esatto di disambiguazione) e arricchisce fino a `detailLimit = 50` omonimi non risolti nelle zone configurate (default `anim-film`) leggendo le relative schede di dettaglio.
+3. **Matching & Fusioni** ([`src/match.js`](../services/doppiaggi-source/src/match.js), [`src/annotations.js`](../services/doppiaggi-source/src/annotations.js)): incrocia le schede con i dump JSONL del catalogo YACA (`master_movies.jsonl`, `master_tv.jsonl`; fallback automatico su Parquet/DuckDB se i JSONL mancano), fonde in precedenza `true > null > assente`:
+   - gli anime doppiati da `anime_airing_state` su MongoDB Atlas (sola lettura, veto serie `maxEpisodeNumber > 3` → `tv`);
+   - i titoli in lingua originale italiana (`original_language = 'it'`, `extractItalianOriginalRows`);
+   - il sidecar durevole `.resolved-identities.json` prodotto da `--resolve-ids` ([`src/resolvedIdentities.js`](../services/doppiaggi-source/src/resolvedIdentities.js)).
+4. **Scrittura atomica, Diff & Guardia** ([`src/writer.js`](../services/doppiaggi-source/src/writer.js), [`src/giro.js`](../services/doppiaggi-source/src/giro.js), [`src/diff.js`](../services/doppiaggi-source/src/diff.js)): calcola `ita_annotations.diff.json` **prima** di sovrascrivere `ita_annotations.jsonl` (atomico con `scriviAtomicoSync`) e `ita_annotations.meta.json`. Se i `true` calano oltre il **2%** (`GUARD_THRESHOLD = 0.02`), blocca la sovrascrittura, azzera il diff marcandolo `guardia: true` (salvando i cambi scartati in `cambiNonApplicati`) ed esce con codice `2`.
 
 ### Cadenza Operativa
-Come stabilito nelle decisioni di cortesia e aggiornamento quotidiano (ticket 05 / 07):
+Come stabilito nelle decisioni di cortesia e aggiornamento quotidiano:
 - **Due passate al giorno: alle 04:00 e alle 16:00**.
-- La cadenza dimezza la latenza di ricezione dei nuovi doppiaggi (massimo 12 ore) con un impatto a regime di al più 21 pagine aggiornate per giro (fino a 42 richieste al giorno verso la fonte).
+- La cadenza dimezza la latenza di ricezione dei nuovi doppiaggi (massimo 12 ore sull'indice, 48 ore di finestra completa con rotazione a un quarto per giro) con un impatto a regime di **22** pagine aggiornate per giro (fino a 44 richieste al giorno verso la fonte).
 
 ---
 
 ## 2. Architettura del Deploy: Perché Systemd Timer
 
-A differenza del modulo gemello `services/anime-source` (che opera come demone persistente in container Docker `yaca-anime-source` con polling ogni 3 ore per le serie in corso), `doppiaggi-source` è stato implementato come **Systemd Timer + Oneshot Service**:
+A differenza del modulo gemello [`services/anime-source`](../services/anime-source/cli.js) (che opera come demone persistente in container Docker `yaca-anime-source` con polling home incrementale ogni 15 minuti, home completa ogni 24 ore e scansione serie in corso ogni 3 ore), `doppiaggi-source` è stato implementato come **Systemd Timer + Oneshot Service**:
 
 1. **Esecuzione episodica batch vs Demone 24/7**:
-   L'esecuzione con cache calda richiede circa **6 secondi** (o 1-2 minuti in caso di riscaricamento indici). Tenere un container Docker Node.js sempre allocato in RAM per girare 12 secondi al giorno sprecherebbe circa 150–250 MB di memoria su un server a risorse limitate (8 GB RAM totali condivisi con OS, app, Redis e altri servizi).
-2. **Accesso diretto ai dump del catalogo**:
-   Il modulo ha bisogno di leggere `master_movies.jsonl` (~308 MB) e `master_tv.jsonl` (~50 MB) e di scrivere `ita_annotations.jsonl` nello stesso percorso. Eseguendosi nativamente come servizio systemd sull'host (con Node.js già disponibile a livello di sistema), accede direttamente al volume Docker `yaca_tmdb` (`/var/lib/docker/volumes/yaca_tmdb/_data` o `/data/tmdb`) senza la complessità di dover orchestrare mount e container effimeri.
+   L'esecuzione con cache calda richiede circa **7 secondi** (misurato il 19/10/2026: 04:01:09 → 04:01:16, stato 0). Tenere un container Docker Node.js sempre allocato in RAM per girare ~14 secondi al giorno sprecherebbe circa 150–250 MB di memoria su un server a risorse limitate (8 GB RAM totali condivisi con OS, app, Redis, grafo, daemon e `anime-source`).
+2. **Accesso diretto ai dump del catalogo & Lock**:
+   Il modulo ha bisogno di leggere `master_movies.jsonl` e `master_tv.jsonl` e di scrivere `ita_annotations.*` nel volume Docker `yaca_tmdb` (`/var/lib/docker/volumes/yaca_tmdb/_data`). Per evitare sovrapposizioni tra giri consecutivi sullo stesso artefatto, `ops/yaca-doppiaggi.sh:95-96` acquisisce un lock esclusivo `flock -w 300 9` su `/run/yaca-doppiaggi.lock` **dopo** la gestione rapida di `--health-check`.
 3. **Coerenza con le operazioni esistenti**:
-   Segue esattamente il pattern consolidato degli altri job batch schedulati di YACA (`ops/yaca-backup.*` e `ops/yaca-dump-backup.*`).
+   Segue il pattern dei job batch schedulati di YACA in [`ops/`](../ops) (`yaca-poster-eventi.*`, `yaca-poster-gc.*`, `yaca-backup.*`, `yaca-dump-backup.*`).
 
 ---
 
 ## 3. Componenti nel Repository (`ops/`)
 
-- [`ops/yaca-doppiaggi.sh`](../ops/yaca-doppiaggi.sh): Wrapper bash eseguibile.
-  - Carica le variabili da `/srv/yaca/.env` (in particolare `MONGODB_URI`).
-  - Forza IPv4 su Node (`NODE_OPTIONS=--dns-result-order=ipv4first`) per evitare problemi di routing IPv6 casalingo.
-  - Risolve automaticamente il percorso dei dump catalogo controllando `/data/tmdb`, `/var/lib/docker/volumes/yaca_tmdb/_data` o la cache locale.
-  - Effettua il bootstrap automatico di `npm install --omit=dev` nella cartella del servizio se `mongodb` non è presente.
-  - Supporta passthrough di argomenti CLI (es. `--health-check`, `--dry-run`, `--force-refresh`).
-- [`ops/yaca-doppiaggi.service`](../ops/yaca-doppiaggi.service): Unità systemd di tipo `oneshot`.
-- [`ops/yaca-doppiaggi.timer`](../ops/yaca-doppiaggi.timer): Timer systemd configurato su `OnCalendar=*-*-* 04,16:00:00` con `Persistent=true` e jitter di 60s.
+- [`ops/yaca-doppiaggi.sh`](../ops/yaca-doppiaggi.sh): Wrapper bash eseguibile (gira con `set -euo pipefail`, gestisce l'uscita CLI senza `exec` finale così da eseguire il push del diff).
+  - Carica le variabili da `/srv/yaca/.env` (in particolare `MONGODB_URI` e, per `--resolve-ids`, `TMDB_API_KEY`).
+  - Forza IPv4 su Node (`NODE_OPTIONS="${NODE_OPTIONS:-} --dns-result-order=ipv4first"`) per evitare problemi di routing IPv6 casalingo.
+  - Risolve `node` su 5 percorsi candidati (mise `22`, mise `latest`, `command -v`, `/usr/local/bin/node`, `/usr/bin/node`) ed effettua il bootstrap di `npm install --omit=dev` in `services/doppiaggi-source/` se `mongodb` non è presente.
+  - Gestisce `--health-check` subito (prima del lock, così un controllo di salute non aspetta mai dietro un giro di scrape).
+  - Acquisisce `flock -w 300 9` su `/run/yaca-doppiaggi.lock`.
+  - Risolve automaticamente `TMDB_DIR` controllando `/data/tmdb`, `/var/lib/docker/volumes/yaca_tmdb/_data` o `.cache/tmdb`.
+  - Esegue `cli.js` passando eventuali flag extra (`--dry-run`, `--force-refresh`, `--resolve-ids`, ecc.).
+  - Se `cli.js` esce `0` e `ita_annotations.diff.json` esiste, spinge il diff nella coda Redis dentro `yaca-app` tramite `scripts/push-diff-in-coda.js`; se la push fallisce, esce `1` in modo rumoroso.
+- [`ops/yaca-doppiaggi.service`](../ops/yaca-doppiaggi.service): Unità systemd di tipo `oneshot` (`WorkingDirectory=/srv/yaca`, `PATH` con mise Node 22).
+- [`ops/yaca-doppiaggi.timer`](../ops/yaca-doppiaggi.timer): Timer systemd configurato su `OnCalendar=*-*-* 04,16:00:00` con `Persistent=true` e `RandomizedDelaySec=60`.
+
+### Tabella di riferimento dell'unità e gestione sovrapposizioni
+
+| Unità | `OnCalendar` | `Persistent` | `RandomizedDelaySec` | Cosa esegue | Dove scrive | Come si verifica | Sovrapposizioni (`flock`) |
+|---|---|---|---|---|---|---|---|
+| [`yaca-doppiaggi.timer`](../ops/yaca-doppiaggi.timer) / [`.service`](../ops/yaca-doppiaggi.service) | `*-*-* 04,16:00:00` ([`:6`](../ops/yaca-doppiaggi.timer#L6)) | `true` ([`:7`](../ops/yaca-doppiaggi.timer#L7)) | `60` ([`:8`](../ops/yaca-doppiaggi.timer#L8)) | `/bin/bash /srv/yaca/ops/yaca-doppiaggi.sh` ([`service:15`](../ops/yaca-doppiaggi.service#L15)) → `services/doppiaggi-source/cli.js` + `scripts/push-diff-in-coda.js` in `yaca-app` ([`sh:134-158`](../ops/yaca-doppiaggi.sh#L134-L158)) | `${TMDB_DIR}/ita_annotations.jsonl`, `.meta.json`, `.diff.json` ([`sh:128,155`](../ops/yaca-doppiaggi.sh#L128)), cache indici in `${CACHE_DIR}` ([`:32`](../ops/yaca-doppiaggi.sh#L32)), coda Redis in `yaca-app` ([`:158`](../ops/yaca-doppiaggi.sh#L158)) | `systemctl list-timers yaca-doppiaggi.timer`; `journalctl -u yaca-doppiaggi.service -n 100`; `sudo bash /srv/yaca/ops/yaca-doppiaggi.sh --health-check` ([`:84-88`](../ops/yaca-doppiaggi.sh#L84-L88)) | **Bloccante con timeout 300 s**: `exec 9>/run/yaca-doppiaggi.lock` + `flock -w 300 9` ([`sh:95-96`](../ops/yaca-doppiaggi.sh#L95-L96)); oltre 300 s logga e esce `0`. `--health-check` gira **prima** del lock ([`:84-88`](../ops/yaca-doppiaggi.sh#L84-L88)) |
 
 ---
 
@@ -124,9 +135,9 @@ giro precedente) e nel `journalctl` la riga da cercare è `[Diff] N cambi di dop
 cat /var/lib/docker/volumes/yaca_tmdb/_data/ita_annotations.diff.json
 ```
 
-Dal lato dell'app, `scripts/push-diff-in-coda.js` legge quell'artefatto e mette in coda
-(`src/posters/codaEventi.js`) un evento per ogni cambiamento, così i poster vengono ricomposti senza
-aspettare il TTL.
+Dal lato dell'app, [`scripts/push-diff-in-coda.js`](../scripts/push-diff-in-coda.js) legge quell'artefatto e mette in coda
+([`src/posters/codaEventi.js`](../src/posters/codaEventi.js)) un evento per ogni cambiamento, così i poster vengono ricomposti senza
+aspettare il TTL. L'app legge invece le annotazioni finali tramite [`src/catalog/itaAnnotations.js:37`](../src/catalog/itaAnnotations.js#L37) (snapshot in RAM con TTL 60 s).
 
 **Dal 04/10/2026 la push è dentro il giro** (`ops/yaca-doppiaggi.sh`, passo 8), non più un comando a
 mano. Finché era manuale i poster cambiati restavano vecchi finché qualcuno non se ne ricordava — e

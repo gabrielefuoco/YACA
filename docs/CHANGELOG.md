@@ -2,6 +2,35 @@
 
 Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e delle fix applicate all'addon YACA.
 
+## [Novembre – Dicembre 2026]
+
+### Filtro «Solo in italiano» per profilo e per riga (30/11 – 01/12/2026)
+
+- **Menu ordinamenti e extra `lingua`** (`6da47538`, `f21ee184`, `70132f82`): aggiunto il filtro «Solo in italiano» sia per profilo (`onlyIta`) sia per riga tramite il menu `lingua` (`1.3.0`) e la voce `'Solo in italiano'` dentro `sortBy` (`1.4.0`, lasciata intatta da `src/api/stremio.js` fino a `catalogHandler`).
+- **Doppiaggi e preset tematici** (`0d81d46f`, `8f5dd08c`): estesa la zona animazione dell'indice Antonio Genna, uniformata l'etichetta `ita` e portati i preset tematici a **254** con nomi normalizzati.
+
+### Watchlist, ID tipizzati e schede serie `meta_v2` (29/11/2026)
+
+- **Episodi delle serie e cache `meta_v2`** (`41a3ae21`, `45f8a649`, `c052708d`, `c1f7d26a`): risolto il caso delle serie che perdevano gli episodi (id TMDB passato in due forme tra IMDb lookup, indice locale e fetch episodi); introdotto il namespace `meta_v2` per separare le nuove schede e il log esplicito del motivo quando una serie resta senza episodi.
+- **ID tipizzati e watchlist anime** (`62cd5238`, `1dd51fd7`, `91344951`, `fa9d7e62`, `aafaede6`, `e275e662`): `normalizeContentId` non estrae più il numero episodio su `tmdb:id:S:E` e `getBaseId` preserva il tipo su `tmdb:tv:...`; la watchlist emette ID tipizzati (`tmdb:tv:...`), rispetta il selettore anime nel manifest (`1.2.0`) e mantiene visibili gli item anime senza mappatura.
+- **Resilienza e correzioni** (`a6b47089`, `acf5802e`, `5bbb46f7`, `6d71ac43`, `c11677bd`, `27ee429a`, `8c8e4f87`): Express non si blocca all'avvio se MongoDB non risponde; configurazione Stremio non risolvibile restituisce HTTP `200` vuoto; ripristinato `frontendIndexPath` nel catch-all; `senza horror` esclude il genere anche sulle serie; rimosse cinque rotte morte dopo la misura delle latenze.
+
+### Prestazioni, sicurezza e pulizia dello sfondo (28/11/2026)
+
+- **Prestazioni** (`0dd14538`, `7e3d23bb`, `28d0cf9e`, `3c063e13`, `069aec49`): `getPresets()` costruito una volta al giorno; fallback linguistico in cache e memo delle impressioni ripristinata; eliminata la `statSync` per titolo sostituita da `posterIndex`; ridotte le letture in `semiDaGrafo` e `idratazione.js` (`A2`, `A3`; `A5` ritirato); risoluzione titoli in `semiTitoli` tramite indice per token (`A4`).
+- **Sicurezza e daemon** (`ef4fdcc5`, `4daad4a4`, `5a957185`, `86187894`, `051cf1b9`): eliminato `tier2_titles.parquet`; `tmdb-daemon` lavora esclusivamente su staging (`rebuildAndSwap`) con guardia di rientro per non uccidere il processo; chiuse rotte pubbliche/morte esposte a IDOR.
+- **Pulizia e backfill durata** (`84ddc330`, `526400ae`, `87b8c67b`, `5c3a2d28`, `edd9c21e`): rimossi ~30 one-shot da `scripts/`, rotte admin/ops orfane, due componenti frontend morti, 483 righe morte del blocco B e i rami di build dall'immagine `yaca-graph`; backfill `runtime: 0` completato (`653 → 0` film con durata 0).
+
+### Ricerca deterministica senza LLM e correzioni sintassi (27/11/2026)
+
+- **Via Mistral dal prodotto** (`c735b862`, `0cada262`, `a4daf7a3`, `e47b5dd8`, `5b05c8d4`): parser deterministico a 16 operatori, indice `people.db`, `POST /vicini` dalla matrice precalcolata e salvataggio dei cataloghi in sintassi; rimossi `src/ai/`, `yaca_search_ai`, `@mistralai/mistralai` e le relative chiavi/UI.
+- **Correzioni della verifica generale** (`efa448e8`, `f8a3a639`, `605cf946`, `e48d28af`, `8d349093`, `cffe15ab`, `4ca808fc`, `d22dde39`, `8116fe23`): comparatori `<`/`>` su `voto` e `durata`, `parseExtra` sicuro su `%` malformato, ripiego su keyword per generi solo-film sulle serie, `eta 0-6`, alias `provider`/`crew`, manifest radice `200` per handle inesistente, `skip` nella ricerca (`1.1.0`) ed esclusione di `runtime = 0` dai filtri di durata massima.
+
+### Ingestione, AnimeUnity, cache e grafo (01/11 – 26/11/2026)
+
+- **Hardening ingestione, cache e AnimeUnity** (`15–26/11`): riscritto lo scraper AnimeUnity sulla nuova API JSON (`43f64577`, `44d2861f`) con watchdog systemd (`267bda95`); generalizzata la policy titoli ai titoli non latini (`ae0bebdf`, `7ee74ab7`); TTL corto (`60 s`) per risposte vuote/`null` su tutti i cataloghi (`98b71a9d`, `7caaf54b`); rimossi SWR morto e live sync ITA in DuckDB (`cb85a75c`, `2df65547`, `32a43a2a`); introdotti spool `promoted_*.jsonl`, sidecar `.resolved-identities.json` (`d693855e`), GC poster (`264ae752`) e invalidazione da token sorgente (`f33535b1`).
+- **Grafo V46, 5 modalità e rimozione DNA/V10** (`05–15/11`): promosso V46 ricostruibile (`97c841a5`, 11/11) accanto alla base congelata V45 (`02707a30`), rimosso il runtime V10/endpoint v1 (`453a30bb`), aggiunto il collocatore fuori canone (`collocati.json`, `be488502`), introdotte le 5 modalità (`MODI_ABILITATI`, `e8fcc5cb`) e rimossi `dnaEngine` / `globalDfCache` (`41c3e36e`, 09/11).
+
 ## [Ottobre 2026]
 
 ### Titoli: la policy IT → EN → originale

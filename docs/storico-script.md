@@ -25,4 +25,6 @@ Ciascuno script è descritto con la data del suo ultimo commit, il suo scopo ori
 | `scripts/qa/qc-aggregate.js` | 2026-10-07 | `f5792f22e542c550166e3cfa1ba568fc775342a0` | Aggregatore di report della campagna QC cataloghi | Non provata (tool campagna QC) |
 | `scripts/qa/verify-solo-anime.js` | 2026-10-07 | `f5792f22e542c550166e3cfa1ba568fc775342a0` | Verifica profilo di test solo-anime per campagna QC cataloghi | Non provata (tool campagna QC) |
 
-Nota: `scripts/extracted_nsfw_keywords.json` (3.814 byte) non è stato eliminato ma spostato in `docs/todo/extracted_nsfw_keywords.json` accanto a `docs/todo/3_kids_filter_and_nsfw.md`, di cui costituisce l'input di lavoro.
+Nota: `scripts/extracted_nsfw_keywords.json` (3.814 byte) non è stato eliminato ma spostato in [`docs/todo/extracted_nsfw_keywords.json`](todo/extracted_nsfw_keywords.json) accanto a [`docs/todo/3_kids_filter_and_nsfw.md`](todo/3_kids_filter_and_nsfw.md), di cui costituisce l'input di lavoro.
+
+> **Verifica del 04/12/2026**: tutti e **19** gli SHA (commit e blob `git cat-file -e <sha>:<path>`) risultano esistenti in git e **nessuno** dei 19 script è tornato nel repository; anche `docs/todo/extracted_nsfw_keywords.json` è presente. *(Le rimozioni successive del 28/11/2026 in `526400ae` e `87b8c67b` — `ops/timing/**`, `ops/yaca-grafo.*`, migrazioni e sonde `scripts/qa/probe-ticket-*` — non fanno parte di questo registro storico del Ticket 06 e sono tracciate in `.scratch/audit-background/report.md`.)*

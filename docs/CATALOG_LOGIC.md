@@ -1,219 +1,230 @@
 # Gestione della Logica dei Cataloghi e Pipeline dei Dati
 
-Questo documento analizza in dettaglio l'architettura dei cataloghi di **YACA**, descrivendo come le richieste provenienti da Stremio vengono elaborate, instradate ai vari provider, filtrate e infine memorizzate nella cache per ottimizzare le prestazioni.
+Questo documento analizza l'architettura dei cataloghi di **YACA**, descrivendo come le richieste provenienti da Stremio vengono validate, instradate alle sei fonti del registro, filtrate, annotate e memorizzate nella cache. È rivolto a chi interviene sul serving (`src/stremio/`), sulla definizione dei cataloghi (`src/catalog/`) o sulle chiavi di cache (`src/cache/`).
 
 ---
 
 ## 1. Ciclo di Vita di una Richiesta di Catalogo
 
-Quando l'applicazione client Stremio richiede un catalogo (ad esempio per popolare la homepage o mostrare i risultati di una ricerca), la richiesta attraversa una pipeline strutturata:
+Quando il client Stremio richiede un catalogo (homepage, Discover o ricerca), la richiesta attraversa la pipeline orchestrata da [stremio.js](../src/api/stremio.js#L128-L197) e [catalogHandler.js](../src/stremio/catalogHandler.js#L69-L383):
 
 ```mermaid
 graph TD
     A[Stremio Client] -->|GET /catalog| B[stremio.js]
-    B -->|Invoca| C[catalogHandler.js]
-    C -->|Genera Hash| D{L2 Cache Check}
-    D -->|Fresh| E[Ritorna Dati Cache]
-    D -->|Scaduto| F[Rigenera: niente stale]
-    D -->|Miss| G[Esegui Fetch Pipeline]
-    
+    B -->|"Normalizza skip & sortBy (preserva SORT_ITA)"| C[catalogHandler.js]
+    C -->|"Consuma SORT_ITA + resolveCatalogDefinition"| D{Conformità modo / selettori}
+    D -->|Non conforme| E["{ metas: [] }"]
+    D -->|Conforme| F["buildCatalogDesc → cache.leggi (L2 Redis)"]
+    F -->|Fresh| G[Ritorna Dati Cache]
+    F -->|Miss / Scaduto / Bypass| H[Fetch Pipeline]
+
     subgraph Fetch Pipeline
-        G -->|Route Request| H[CatalogRouter.js]
-        H -->|Risolve| I[Providers]
-        I -->|Boundary Anime| M["normalizeAnimeMarker → _isAnime"]
-        M -->|Filtro Post-Fetch| J[Wrong Media Type, Kids Mode & Selettori di Tipo]
-        J -->|Badge Episodi| L[MetadataHydrator.js]
-        L -->|Sort Simulcast| N[Simulcast Sorting]
-        N -->|Formatta| O[StremioFormatter.js]
+        H -->|Route Request| I[CatalogRouter.js]
+        I -->|"findSourceForCatalog (6 fonti)"| J[Fonte competente]
+        J -->|"Boundary Anime: normalizeAnimeMarker → _isAnime"| K["Filtro post-fetch + paginazione a monte (MAX_PAGES)"]
+        K -->|Badge Episodi| L[MetadataHydrator.js]
+        L -->|Ordine speciale| M[applyCatalogSpecialOrdering]
+        M -->|Formatta| N[StremioFormatter.js]
     end
-    
-    F --> Fetch Pipeline
-    O -->|Salva Cache & Ritorna| A
+
+    N -->|Salva L2 Cache| G
+    G -->|"applyPostCacheBadges (ITA/Airing) + allineaIdFilm"| A
 ```
 
 ### Dettaglio dei Passaggi:
 
-1. **Routing Iniziale**: L'endpoint `/catalog/:type/:id.json` in [stremio.js](../src/api/stremio.js) cattura la richiesta da Stremio, estraendo parametri come `id`, `type` ed `extra` (che contiene filtri come `skip`, `search` o `genre`).
-2. **Orchestratore**: La richiesta viene deferita a `catalogHandler` in [catalogHandler.js](../src/stremio/catalogHandler.js).
-3. **Generazione dell'Hash di Richiesta**: Viene calcolato un hash univoco tramite `generateRequestHash` per identificare la richiesta. Questo hash tiene conto di:
-   - ID e tipo di catalogo, e l'impronta della sua definizione canonica (`where`, `orderBy`, `queries`, `isAnime`, provider…): cambiare un preset invalida le voci di cache che lo avevano servito.
-   - Parametri di paginazione (`skip`).
-   - Configurazione specifica dell'utente (ID utente, ID profilo attivo).
-   - Impostazioni del profilo (`kidsMode`, `typeSelectors`, orientamento poster).
-   - Versione della configurazione canonica del catalogo (`catalogDef`: l'impronta di `where`, `orderBy`, `queries`, `isAnime`, provider…). Ha sostituito `configVersion` come ingrediente della chiave: quest'ultimo era un contatore rigenerato a ogni salvataggio, quindi bastava salvare un profilo per svuotare la cache di tutti.
-   - Versione dei badge degli episodi (`BADGE_CATALOG_VERSION`: 24 dal ticket 14/18/32).
-4. **Nessuna finestra stale-while-revalidate**:
-   - Se l'hash è presente in cache ed è **fresh**, viene restituito immediatamente.
-   - Se è scaduto, è un **miss**: la pipeline attende la risoluzione sincrona della fetch.
-   - Un `swrMs` esisteva ma non poteva mai attivarsi (la voce salvata porta sempre il suo `ttl`): è stato rimosso, insieme ai rami `stale` dei chiamanti.
-5. **Risoluzione del Catalogo**: `routeCatalogRequest` in [CatalogRouter.js](../src/stremio/CatalogRouter.js) mappa l'ID del catalogo al provider corretto. **Prima ancora**, se il catalogo richiesto non è conforme ai selettori di tipo del profilo attivo, `catalogHandler` risponde `{ metas: [] }`: copre la finestra in cui Stremio ha ancora in mano il manifest vecchio, senza mai tirare un errore.
-6. **Filtri Post-Fetch**:
-   - **Esclusione di tipi errati**: Filtra elementi il cui `media_type` non corrisponde alla richiesta (es. rimuove film da richieste di serie).
-   - **Kids Mode**: se il profilo ha la modalità bambini attiva è un **hard filter**, non un ripiego — vale per i 4 cataloghi hero come per i preset, ed è applicato sia alle query DuckDB sia ai pool e ai risultati finali. Esclude i generi horror (27), thriller (53) e crime (80), **23 keyword adulte** e le certificazioni `TV-MA`/`NC-17`/`R`/`X`, ed è **fail-closed**: un item di cui non si conoscono né generi né keyword viene trattato come non adatto.
-   - **Selettori di tipo del profilo**: con `anime: 'exclude'` escono gli item anime, con `'only'` restano i soli anime (vedi § 1.1). Nessun refill: una pagina più corta è accettata, e un item senza marcatore **resta** (fail-open).
-7. **Post-Processing**:
-   - **Boundary anime**: ogni item in uscita dal routing passa da `normalizeAnimeMarker`, che espone `_isAnime`. È il punto in cui si decide tutto ciò che riguarda gli anime: clone ITA, filtri e badge (vedi § 1.1 e [KITSU_MAPPING.md](KITSU_MAPPING.md)).
-   - **Hydration & Badge**: Se il catalogo prevede badge per gli episodi (es. simulcast o nuove uscite), arricchisce i metadati recuperando le informazioni sugli episodi.
-   - **Simulcast Sorting**: per il catalogo novità anime (`preset_anime_simulcast`) l'ordinamento temporale è già applicato da `AiringStateProvider.js` leggendo `homeReleases` di `anime_airing_state` (l'ultimo episodio che la home ha mostrato come uscito): quel ramo esce prima di qualsiasi ordinamento qui sotto.
-8. **Formattazione Stremio**: I metadati normalizzati vengono convertiti nel formato finale Stremio Meta Preview tramite [StremioFormatter.js](../src/stremio/formatters/StremioFormatter.js).
+#### Tabella delle fasi della pipeline
+
+| Fase | Modulo e righe | Cosa fa | Punto rispetto alla cache |
+|---|---|---|---|
+| 1. Ingresso HTTP | [src/api/stremio.js:128-197](../src/api/stremio.js#L128-L197) | Estrae `type`, `id`, `extra` (`parseExtra` + `req.query`), forza `skip >= 0`, preserva `SORT_ITA`, risolve `userConfig.context` | Prima della cache |
+| 2. Normalizzazione e definizione | [catalogHandler.js:54-117](../src/stremio/catalogHandler.js#L54-L117) | Piegatura `lingua`/`SORT_ITA` su `onlyIta: true`, chiamata `resolveCatalogDefinition` | Prima della cache |
+| 3. Guardie conformità | [catalogHandler.js:122-137](../src/stremio/catalogHandler.js#L122-L137) | Verifica `conformeAlModo` (se `MODI_ABILITATI=1`) e `isCatalogConformant`; su esito negativo esce con `{ metas: [] }` | Prima della cache (non scrive) |
+| 4. Lettura cache / bypass | [catalogHandler.js:139-165,325-357](../src/stremio/catalogHandler.js#L139-L165) | Costruisce `catalogDesc` (con `graphVersions` sugli hero), calcola `ttlEffettivo` e legge `cache.leggi` (`catalogRequestCache`). Ricerche e hero con `versioniGrafoIgnote` bypassano la cache | **Scatta la cache L2 (`tmdb_catalog`)** |
+| 5. Dispatch alla fonte | [CatalogRouter.js:20-63](../src/stremio/CatalogRouter.js#L20-L63), [src/ricerca/registry.js:359-406](../src/ricerca/registry.js#L359-L406) | `findSourceForCatalog` seleziona la prima fonte applicabile in `CATALOG_EVALUATION_ORDER` ed esegue `source.serveCatalog` | Dentro `fetchCatalog` (solo su miss/bypass) |
+| 6. Filtri post-fetch e loop `skip` | [catalogHandler.js:176-287](../src/stremio/catalogHandler.js#L176-L287) | Applica `normalizeAnimeMarker`, filtro medium, `kidsMode` e selettori anime (con loop fino a `MAX_PAGES` se `hasPostFetchFilter`), deduplica e taglia `[0, 20]` | Dentro `fetchCatalog` (prima della scrittura) |
+| 7. Idratazione, ordine e formato | [catalogHandler.js:289-310](../src/stremio/catalogHandler.js#L289-L310) | `hydrateEpisodeBadgesFromCache` (se `shouldBadge`), `applyCatalogSpecialOrdering`, `formatStremioCatalog` → poi `CacheManager.set` scrive su Redis | Dentro `fetchCatalog` → **Scrittura cache L2** |
+| 8. Post-cache e allineamento | [catalogHandler.js:373-382](../src/stremio/catalogHandler.js#L373-L382), [badges.js:80-180](../src/stremio/badges.js#L80-L180), [meta.js:541-554](../src/stremio/meta.js#L541-L554) | `applyPostCacheBadges` applica badge `ITA` e `airing_state` da snapshot in RAM; `allineaIdFilm` converte gli id film verso `_imdbId` (`tt…`) | **Dopo la lettura/scrittura cache** |
+
+1. **Routing Iniziale ([stremio.js](../src/api/stremio.js#L128-L197))**: L'endpoint `/catalog/:type/:id(.json|/:extra.json)` estrae `type`, `id` ed `extra`, forza `skip >= 0` e traduce `extra.sortBy` tramite `getSortByValue(sortBy, type)` — **lasciando passare intatta** la voce `'Solo in italiano'` (`SORT_ITA`) affinché `catalogHandler` possa riconoscerla ([stremio.js:172](../src/api/stremio.js#L172)). Costruisce quindi `userConfig.context` tramite `contestoDi`.
+2. **Normalizzazione `SORT_ITA` & Impostazioni ([catalogHandler.js](../src/stremio/catalogHandler.js#L54-L99))**: `linguaSoloIta(extra)` e `sortSoloIta(extra)` convergono su `activeProfileSettings.onlyIta = true` per la singola richiesta. Quando il segnale arriva dal menu `sortBy`, `catalogHandler` consuma `'Solo in italiano'` e lo sostituisce con `'Popolarità'`, evitando errori di binder SQL (`ORDER BY "Solo in italiano"`) e garantendo che le due porte producano la stessa chiave di cache.
+3. **Risoluzione della Definizione ([catalogDefinition.js](../src/catalog/catalogDefinition.js#L39-L76))**: `resolveCatalogDefinition(id, userConfig, baseId)` cerca in ordine nei preset di codice (`getPresets()`), nei cataloghi del profilo attivo, in `customCatalogs` e negli scaffali dinamici del grafo (`shelvesList`).
+4. **Guardie di Conformità ([catalogHandler.js](../src/stremio/catalogHandler.js#L122-L137))**:
+   - Se `MODI_ABILITATI=1` (`modoAttivo` valorizzato), verifica `conformeAlModo(daValutare, leve)`.
+   - Verifica `isCatalogConformant(targetCatalog, activeProfileSettings?.typeSelectors)`.
+   - Un catalogo non conforme restituisce immediatamente `{ metas: [] }` (nessun errore 4xx/5xx durante la finestra in cui Stremio conserva il manifest precedente).
+5. **Chiave di Cache & Lettura ([catalogDefinition.js](../src/catalog/catalogDefinition.js#L86-L141), [cache/index.js](../src/cache/index.js#L189-L225))**:
+   - Per le righe hero/scaffali, `catalogHandler` recupera prima `graphClient.getGraphHealthVersions()`. Se `artefatto` o `ricetta` mancano (`versioniGrafoIgnote`), la cache viene **bypassata** sia in lettura sia in scrittura ([catalogHandler.js:347-353](../src/stremio/catalogHandler.js#L347-L353)) per evitare di memorizzare righe senza impronta di ricetta.
+   - Le ricerche (`extra?.search` o `yaca_search_history`) bypassano la cache di pagina.
+   - Negli altri casi `cache.leggi(catalogDesc, fetchCatalog)` usa `catalogRequestCache` (L2 Redis; L1 RAM disabilitata via `ramMax: 0`, vedi §4). Nessuna finestra stale-while-revalidate: una voce scaduta è un miss.
+6. **Risoluzione della Fonte ([CatalogRouter.js](../src/stremio/CatalogRouter.js#L20-L63), [src/ricerca/registry.js](../src/ricerca/registry.js#L359-L406))**: `CatalogRouter.routeCatalogRequest` interroga `findSourceForCatalog(requestContext)` scorrendo `CATALOG_EVALUATION_ORDER` fra le sei fonti contrattualizzate (`duckdb` per ricerca, `hybrid`, `trakt`, `watchlist`, `airing_state`, `duckdb` per preset/`where`, `ai_discovery`).
+   - Sul percorso SQL (`duckDbSourceEntry.serveCatalog`, [src/ricerca/registry.js:135-162](../src/ricerca/registry.js#L135-L162)), `applySortWithTieBreakers` preserva i tie-breaker del preset, e se `onlyIta` è attivo viene appeso `F.onlyIta()` alla `where` **prima di `LIMIT`**.
+7. **Filtri Post-Fetch, Boundary Anime e Paginazione a Monte ([catalogHandler.js](../src/stremio/catalogHandler.js#L176-L287))**:
+   - Ogni item passa da `normalizeAnimeMarker` ([src/anime/identita.js:246-288](../src/anime/identita.js#L246-L288)), che espone `_isAnime` (default `false` via `ANIME_MARKER_DEFAULT`, mai `undefined`).
+   - **Kids Mode** ([kidsModeFilters.js](../src/catalog/kidsModeFilters.js#L69-L117)): hard filter sia a monte sulle query DuckDB (`applyKidsMode` in [duckDbProvider.js:18](../src/indice/duckDbProvider.js#L18)) sia post-fetch (`isItemInappropriateForKids`). Esclude i generi horror (27), thriller (53) e crime (80), **23 keyword adulte**, le certificazioni `TV-MA`/`NC-17`/`R`/`X` e le fasce `14`–`19`, ed è **fail-closed** (scarta item privi sia di generi sia di keyword).
+   - **Selettori di tipo & `isAnimeCatalog`**: con `anime: 'exclude'` escono gli item `isItemAnime(item)`, con `'only'` (o su preset `isAnime: true`) restano i soli anime.
+   - **Paginazione a monte**: quando `hasPostFetchFilter` è attivo (Kids Mode, selettore anime su cataloghi soggetti o `isAnimeCatalog`), `catalogHandler` itera su `CatalogRouter.routeCatalogRequest` fino a riempire `CATALOG_PAGE_SIZE` (20) o esaurire la fonte, con tetto `MAX_PAGES = Math.ceil(TARGET_PAGE_SIZE / 20) + 3` ([catalogHandler.js:215-281](../src/stremio/catalogHandler.js#L215-L281)).
+8. **Idratazione, Formattazione & Badge Post-Cache**:
+   - Prima della scrittura in cache: `hydrateEpisodeBadgesFromCache` ([MetadataHydrator.js:7](../src/stremio/processors/MetadataHydrator.js#L7)), `applyCatalogSpecialOrdering` per `preset_new_series_eps` ([catalogSorting.js:380-414](../src/catalog/catalogSorting.js#L380-L414)) e `formatStremioCatalog` ([StremioFormatter.js:497](../src/stremio/formatters/StremioFormatter.js#L497)).
+   - **Dopo** la lettura/scrittura di cache: `applyPostCacheBadges` ([badges.js:80-180](../src/stremio/badges.js#L80-L180)) applica i badge `ITA` e `airing_state` leggendo gli snapshot freschi in RAM (così la cache di pagina a 14 giorni non congela i badge), e `allineaIdFilm` ([meta.js:541-554](../src/stremio/meta.js#L541-L554)) allinea gli id dei film a IMDb quando disponibile.
 
 ### 1.1 Il selettore `Solo Anime` / `No Anime`
 
-Un profilo può restringere i **cataloghi di suggerimento** sulla dimensione anime, con un solo selettore in `profile.settings.typeSelectors` (`anime: 'only' | 'exclude' | null`). **Campo assente = nessun vincolo**, quindi un profilo senza selettori lascia passare tutto.
+Un profilo può restringere i **cataloghi di suggerimento** sulla dimensione anime tramite `profile.settings.typeSelectors` (`anime: 'only' | 'exclude' | null`), oppure tramite le leve della modalità attiva quando `MODI_ABILITATI=1` ([src/profile/modo.js:66-72](../src/profile/modo.js#L66-L72)). **Campo assente = nessun vincolo**.
 
 > [!NOTE]
-> I selettori `Solo Film` / `Solo Serie` **non esistono più** (ticket 16). Erano ridondanti — i 161 preset sono già mono-tipo e ogni hero ha i suoi switch indipendenti — e nessun profilo li usava. I campi `film`/`serie` restano tollerati in un profilo salvato, ma non vengono più letti.
+> I selettori `Solo Film` / `Solo Serie` **non esistono più** (ticket 16 di `confini`). I **254 preset** curati (misurato il 04/12/2026) sono già tutti mono-tipo (`155` film, `99` serie). In [catalogKind.js:170-202](../src/catalog/catalogKind.js#L170-L202) `isCatalogConformant` valuta esclusivamente `typeSelectors.anime` (mentre con `MODI_ABILITATI=1` la modalità `film`/`serie` filtra anche il medium tramite `conformeAlModo`).
 
-L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 'agnostic' }`) è calcolata da un solo helper, [catalogKind.js](../src/catalog/catalogKind.js), con registry esplicito per gli 8 hero e i cataloghi fissi, `type` + `isAnime` per i preset e `type` per i custom. La stessa identità decide se un catalogo è servito; la domanda «perché questo catalogo è nascosto?» la risponde `isCatalogConformant` sul `kind` del profilo, così manifest, backend e dashboard non possono divergere.
+L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 'agnostic' }`) è calcolata da [catalogKind.js](../src/catalog/catalogKind.js#L67-L147):
+- `yaca_search_standard` e `yaca_watchlist_*`: censiti in `FIXED_CATALOGS_REGISTRY` con `alwaysVisible: true` ([catalogKind.js:19-34](../src/catalog/catalogKind.js#L19-L34)). Nel manifest ([manifest.js:169-174, 211-220](../src/stremio/manifest.js#L169-L174)) la **watchlist** segue comunque il selettore `anime` (`yaca_watchlist_anime` su `only`, esclusa su `exclude`).
+- **Righe hero e scaffali dinamici del grafo**: le 20 definizioni di sistema in `HERO_SYSTEM_CATALOGS` (10 famiglie × 2 medium, [registry.js:21-286](../src/catalog/registry.js#L21-L286)) e gli scaffali dinamici `yaca_<id>_<movie|series>` ([registry.js:311-334](../src/catalog/registry.js#L311-L334)) hanno tutti `anime: 'agnostic'`: il kind non li esclude mai dal manifest, e il filtraggio avviene a valle per singolo item.
+- **Preset e custom**: `type` + `isAnime` (`'yes'` o `'no'`).
 
-**Gli 8 hero sono `agnostic`** (ticket 15): il kind non decide più sulla dimensione anime, quindi non li esclude mai. È la `animePolicy` a valle a governare il contenuto, con la stessa macchina che vale per i preset — prima quella macchina esisteva ma non girava mai sotto `Solo Anime`, perché il gate li spegneva prima.
+Tre confini operativi:
+- **Suggerimenti vs strumenti**: preset, hero/scaffali e custom subiscono i filtri di contenuto; `yaca_search_standard` (la ricerca è unificata — `yaca_search_ai` è stato rimosso) e la watchlist non entrano nel filtro `onlyIta` né nei filtri anime di `catalogHandler`.
+- **Dashboard**: i cataloghi non conformi già selezionati non vengono cancellati dal salvataggio del profilo.
+- **Dedup namespace-aware**: `hideWatched` e i vecchi refill multi-pagina dei provider non esistono più; per la deduplicazione tra sorgenti si usa `getBaseId` in [contentId.js:21-37](../src/catalog/contentId.js#L21-L37) (`tmdb:tv:1396` ≠ `tmdb:1396`, `kitsu:1100` ≠ `tmdb:1100`), mentre `normalizeContentId` ([contentId.js:1-19](../src/catalog/contentId.js#L1-L19)) estrae il primo segmento numerico per `tmdb:`/`kitsu:`/`anilist:` evitando che `tmdb:123:1:5` collida con l'id `5`.
 
-Tre confini da non confondere:
-- **Suggerimenti vs strumenti**: preset, hero e custom sono soggetti; `yaca_search_standard`, `yaca_search_ai` e le tre watchlist restano **sempre** visibili e il loro contenuto non viene filtrato.
-- **Catalogo vs contenuto**: la dimensione media si applica al catalogo (un catalogo film contiene già film), quella anime anche ai singoli item.
-- **Il dashboard non cancella**: un catalogo non conforme già presente resta salvato nel profilo, grigio e con badge «Nascosto dai selettori», riordinabile e rimovibile. `/api/configurazione` non rifiuta e non butta via nulla.
+### 1.2 Gestione di `skip` e ordine rispetto ai filtri
 
-`typeSelectors` finisce nella chiave di cache della richiesta: senza, due profili con selettori diversi si servirebbero a vicenda lo stesso catalogo.
+- **Parsing e clamping**: [src/api/stremio.js:148-157](../src/api/stremio.js#L148-L157) parsa `extra` tramite `parseExtra` ([src/infra/helpers.js:11-30](../src/infra/helpers.js#L11-L30)), unisce `req.query`, converte `extra.skip` con `parseInt(..., 10)` e azzera ogni valore non finito o `<= 0` (`extra.skip = Number.isFinite(skipRichiesto) && skipRichiesto > 0 ? skipRichiesto : 0`). Non esiste un parametro o helper chiamato `skipExtra` in `src/`.
+- **Cache per pagina**: `skip` entra in `generateRequestHash` ([requestHash.js:16](../src/cache/requestHash.js#L16)), quindi ogni offset di pagina ha la propria voce in `catalogRequestCache`.
+- **Senza filtri post-fetch (`!hasPostFetchFilter`, [catalogHandler.js:221-249](../src/stremio/catalogHandler.js#L221-L249))**: `skip` viene passato direttamente al provider selezionato da `CatalogRouter`:
+  - `duckdb`: `OFFSET` SQL dopo la clausola `where` (che include già `onlyIta` da [registry.js:146-156](../src/ricerca/registry.js#L146-L156) e `applyKidsMode` in `duckDbProvider.js`);
+  - `hybrid`: `idrataEImpaginaCandidati({ skip, limit: ITEMS_PER_PAGE })` ([hybridServing.js:144-156](../src/stremio/hybridServing.js#L144-L156));
+  - `airing_state`: `valid.slice(offset, offset + 20)` dopo l'idratazione e il riordino ([AiringStateProvider.js:82-85](../src/stremio/providers/AiringStateProvider.js#L82-L85));
+  - `watchlist`: `leggiWatchlist({ skip, limit: 20 })` ([WatchlistProvider.js:260-265](../src/stremio/providers/WatchlistProvider.js#L260-L265));
+  - `ai_discovery` multi-query: calcola `fetchLimit = Math.max(LOOKAHEAD_PAGES * PAGE_SIZE, skip + PAGE_SIZE)`, esegue `applyConsensusScoring` e taglia `finalItems.slice(skip, skip + 20)` ([AiDiscoveryProvider.js:196-243](../src/stremio/providers/AiDiscoveryProvider.js#L196-L243)).
+- **Con filtri post-fetch (`hasPostFetchFilter` attivo: `kidsMode`, selettore anime su cataloghi soggetti o `isAnimeCatalog`, [catalogHandler.js:186,250-287](../src/stremio/catalogHandler.js#L186))**: `catalogHandler` parte da `currentSkip = skip`, esegue fino a `MAX_PAGES = Math.ceil(TARGET_PAGE_SIZE / 20) + 3` iterazioni (4 iterazioni con `CATALOG_PAGE_SIZE = 20`), applica `normalizeAnimeMarker` e `matchesFilters` su ciascun batch **prima** di contare verso `TARGET_PAGE_SIZE` e incrementa `currentSkip += batch.length` (fermandosi se `batch.length < 20`). Fanno eccezione le watchlist con `kidsMode`: [WatchlistProvider.js:277-309](../src/stremio/providers/WatchlistProvider.js#L277-L309) legge da MongoDB partendo da `currentMongoSkip = 0` fino a `MAX_WATCHLIST_PAGES = 5` (100 item) o `skip + 20` item idonei, poi taglia `[safeSkip, safeSkip + 20]`.
 
 > [!WARNING]
-> **Come una nuova impostazione di profilo arriva al backend — e perché non dà errori.** `settings.typeSelectors` (e qualunque `settings.*` futuro) attraversa due mappe *allow-list* scritte a mano in [frontend/src/lib/utils.ts](../frontend/src/lib/utils.ts): `profilesToApiPayload()` in scrittura e `mapBackendProfile()` in lettura. Un campo assente da una delle due **non solleva nulla**: il backend non lo vede e il sintomo è «ho spuntato Solo Anime, il manifest è identico». Il lato server è innocente — `profileProcessor` salva `settings` con uno spread (`{...(input.settings || {})}`) e filtra con `isCatalogConformant()` — quindi se i selettori non arrivano il bug è *sempre* da quel lato, mai da `catalogKind.js`.
->
-> Aggiungere un campo nuovo vuol dire aggiungerlo **a entrambe** le mappe e verificarlo con `npx jest tests/catalogKindAndSelectors.test.js`.
-
-> [!NOTE]
-> Non esiste più il filtro «già visti» (`hideWatched`): era applicato solo ad alcuni percorsi e non scriveva mai il proprio flag, quindi era codice morto al 100%. Con la sua rimozione è sparito anche il refill multi-pagina dei provider, e il dedup residuo è **namespace-aware** (`getBaseId` in `contentId.js`: `kitsu:1100` ≠ `tmdb:1100`, cosa che `normalizeContentId` non distingue perché taglia i prefissi).
+> **Come una nuova impostazione di profilo arriva al backend — e perché non dà errori.** `settings.typeSelectors`, `settings.onlyIta` e qualunque `settings.*` futuro attraversano due mappe *allow-list* scritte a mano in [frontend/src/lib/utils.ts](../frontend/src/lib/utils.ts#L107-L236): `profilesToApiPayload()` in scrittura (righe 107–133) e `mapBackendProfile()` in lettura (righe 143–236). Un campo assente da una delle due **non solleva nulla**: il backend non lo vede.
 
 ---
 
 ## 2. La Universal Pipeline (query multiple e consenso)
 
-Per i cataloghi generati dall'intelligenza artificiale che compongono più query, YACA usa la **Universal Pipeline** dentro [AiDiscoveryProvider.js](../src/stremio/providers/AiDiscoveryProvider.js): le query vengono eseguite in parallelo e i risultati combinati con il **Consensus Scoring**:
+Per i cataloghi multi-query (AI discovery legacy o liste combinate), la Universal Pipeline vive in [AiDiscoveryProvider.js](../src/stremio/providers/AiDiscoveryProvider.js#L129-L246) e aggrega i risultati con `applyConsensusScoring` in [resultMerger.js](../src/infra/resultMerger.js#L73-L102):
 
 ```mermaid
- graph TD
-    A[Universal Pipeline] --> B[Esegue le query in parallelo]
-    B --> D[Applica Consensus Scoring]
-    D --> E[Deduplica per ID namespace-aware]
-    E --> F[Slice della pagina]
+graph TD
+    A[Universal Pipeline] --> B["Query in parallelo (DuckDB, fetchLimit = max(60, skip+20))"]
+    B --> C["applyConsensusScoring (dedup via getBaseId)"]
+    C --> D["Sort: consensusBonus DESC, popularity DESC"]
+    D --> E["Slice [skip, skip + 20]"]
 ```
 
 > [!NOTE]
-> **L'interleaving e il merge fra cataloghi non esistono più** (ticket 32). Erano due cose diverse — il merge aggregava due cataloghi scelti dall'utente, l'interleave era l'algoritmo a pettine che li fondeva — ed erano entrambe inutilizzate: su 73 cataloghi reali, **0** usavano merge o interleave. Con loro se ne sono andati `interleaveMultipleResults`, `MergeModal`, il supporto in `CatalogRouter` e `catalogKind`, e la possibilità di **editare un preset**: resta la **duplicazione**, che è il flusso corretto. Un catalogo salvato con `source: 'merged'` o `filters.merge` viene normalizzato senza errori, ma il merge non viene più eseguito.
+> **L'interleaving e il merge fra cataloghi non esistono più** (ticket 32 di `confini`). Con loro se ne sono andati `interleaveMultipleResults`, `MergeModal` e la modifica diretta dei preset (resta la duplicazione).
 
-### Strategia Popularity & Consensus (Consenso)
+### Strategia Consensus Scoring
 
-YACA combina i risultati di query multiple premiando la convergenza tramite `applyConsensusScoring` in [resultMerger.js](../src/infra/resultMerger.js):
-- Viene mappato ogni elemento tracciando il numero di query in cui appare (`consensusCount`).
-- Viene calcolato un **Consensus Bonus**:
-  $$\text{consensusBonus} = (\text{consensusCount}^2) - 1$$
-- Un elemento presente in una sola query riceve un bonus pari a $0$. Se presente in due query riceve $+3$, in tre query $+8$, e così via.
-- Gli elementi vengono infine ordinati per la somma del punteggio TMDB (voto medio), del bonus di consenso e di un'eventuale affinità calcolata sul Taste Profile dell'utente (`finalScore = vote_average + consensusBonus + affinity`).
-
----
-
-## 3. Catalog Providers
-
-La risoluzione fisica dei dati è delegata ai provider dedicati in `src/stremio/providers/`:
-
-- **DuckDbProvider.js**: Motore principale. Genera risultati analitici a latenza zero partendo da file Parquet TMDB off-grid. Utilizza il compilatore dell'indice (`src/indice/compiler.js`) per risolvere i filtri in codice SQL nativo (inclusa la Full-Text Search).
-- **AiDiscoveryProvider.js**: Si occupa dei task generativi (Universal Pipeline). Sebbene elabori query intelligenti, alla base demanda a `DuckDbProvider` la vera e propria interrogazione passando i filtri normalizzati (`AiQueryNormalizer.js`) a `getDuckDbCatalogFromFilters` e al compilatore `src/indice/compiler.js`. (L'antico adattatore `legacyTmdbAdapter.js` è stato rimosso il **2026-07-23**, commit `73a023d`).
-- **~~TmdbProvider.js / KitsuProvider.js~~ (rimossi)**: non esistono più. `KitsuProvider` è sparito il **2026-07-09** (commit `a028ff6`, lo stesso che ha introdotto `animeMappingStore`) e `TmdbProvider` il **2026-07-20** (`01440ea`, con le query AI dirotte su DuckDB). Oggi ogni catalogo risolto dal router o gira su DuckDB o chiama un provider dedicato qui sotto; non esiste più il fallback di rete "legacy" per i preset.
-- **TraktProvider.js**: Provider specifico per la piattaforma Trakt.tv.
-- **AiringStateProvider.js**: Alimenta il catalogo `preset_anime_simulcast` ("Simulcast - Nuovi Episodi") leggendo lo stato scritto dal modulo esterno nella collezione MongoDB `anime_airing_state` (contratto in `services/anime-source`). Seleziona i documenti che la **HOME di AnimeUnity** mostra come usciti negli ultimi **14 giorni** — il campo `homeReleases` (`{ checkedAt, sub: {episode, airedAt}, dub: {episode, airedAt} }`), scritto dal modulo con due cadenze: prima pagina ogni 15 minuti, giro paginato completo una volta al giorno — e li ordina per data dell'ultimo episodio uscito (a parità, per titolo, così la pagina è stabile). Idrata da DuckDB con una query batch (`id IN (...)`) e **riordina sulla pagina di stato**, perché DuckDB non preserva l'ordine con cui è stato interrogato; imposta l'id `kitsu:{id}` quando risolvibile (la stessa lingua del `metaHandler`) e salta gli item non idratabili. Pagine da 20. Niente più AniList, ma l'id del preset è rimasto invariato e `anilist_simulcast` resta accettato come marker legacy. TTL della cache di questo catalogo: **20 minuti** (`SIMULCAST_TTL_MS`), maggiore della cadenza del check della fonte.
-- **HybridProvider.js**:
-    Collega il motore di raccomandazione ibrido generatore di cataloghi speciali basati sul profilo psicofisico dei gusti dell'utente (Taste Profile) come *True Blend* o *Hidden Gems*.
-
-### Ricerca su due livelli (Tier 1 locale + indice FTS5 del Tier 2)
-
-La ricerca standard (`yaca_search_standard`) interroga due insiemi e li fondisce in un'unica pagina: prima i **titoli locali** di [DuckDbProvider.js](../src/indice/duckDbProvider.js) (117k titoli con titolo italiano e poster pronti), poi quelli dell'indice FTS5 del **Tier 2** (1.485.129 titoli dell'export TMDB) letti da [tier2Search.js](../src/ricerca/tier2Search.js). In caso di id in comune vince il locale. Se l'indice manca o e' illeggibile la risposta e' esattamente quella di prima.
-
-I titoli del Tier 2 nascono **grezzi** (solo id, titolo originale e popolarita') e portano il marchio `_tier2`. A riempierli (poster, titolo localizzato, descrizione, anno) interviene [tier2Enrich.js](../src/ricerca/tier2Enrich.js), che **riusa** il percorso di dettaglio gia' in uso quando si apre una scheda: `getTmdbMetaDetails` in [tmdb.js](../src/clients/tmdb.js), con la sua cache `tmdb_details_raw`. Nessun client TMDB e nessuna cache nuovi.
-
-Tre regole tengono la ricerca veloce:
-- **concorrenza limitata** a 5 titoli insieme e **budget di tempo** complessivo (3,5 s): scaduto il budget si restituisce quello che e' pronto, il resto resta grezzo e si completa alla richiesta successiva, quando la cache e' calda;
-- **mai un'eccezione**: una chiamata fallita lascia grezzo solo quel titolo, gli altri si arricchiscono lo stesso;
-- **zero richieste di rete** quando la pagina non contiene risultati del Tier 2 (il caso normale della maggior parte delle ricerche).
-
-Si arricchisce **solo la pagina restituita** e i titoli locali non si toccano mai.
-
-### Cataloghi Custom e Dismissione Matchmaker
-I cataloghi personalizzati salvati in `AddonConfig.customCatalogs` (inclusi i cataloghi generati con prefisso `custom_matchmaker_*`) sono gestiti come liste statiche `manual_list`. L'esecuzione avviene tramite fast-path batch in `AiDiscoveryProvider.js` aggregando tutti gli ID in un'unica clausola `id IN (...)` su DuckDB a latenza zero. Il motore Tinder-style interattivo del Matchmaker è stato interamente rimosso dal core di YACA ed estratto nel repository autonomo `/APP/matchmaker`.
-
-### Stato esterno `anime_airing_state`
-
-Il catalogo novità anime non nasce da una query TMDB/DuckDB ma da una collezione MongoDB scritta dal modulo esterno `services/anime-source`. Per il **catalogo novità** il campo che conta è `homeReleases`: `{ checkedAt, sub: {episode, airedAt}, dub: {episode, airedAt} }`, cioè l'ultimo episodio che la **HOME di AnimeUnity** (paginata) ha mostrato come uscito, per canale. Restano nel contratto `italian.sub/dub.latest`, `episodes[]` con `subIta`/`dubIta`, `mediaType` e i campi di lista `listSeenAt`/`orderIndex`/`updatedAt`, ma per altri consumatori (backfill di novità, unione delle annotazioni ITA). Il lettore è [src/anime/airing.js](../src/anime/airing.js):
-- valida solo i campi che consuma e ignora i documenti con `schemaVersion` più alta;
-- tiene una cache L1 in RAM con TTL ~60s: una query per snapshot, non una per item;
-- non lancia mai: su errore serve l'ultimo stato noto (anche stantio) o il vuoto, con un log aggregato (una riga per refresh).
-
-Il modulo possiede il contratto, il core solo lo legge: nessuno nel core scrive `anime_airing_state`, e il lettore non pretende di sapere se il modulo è vivo. Il segnale di freschezza esiste (battito + healthcheck, soglia 12 ore) ma resta **operativo**: nessuna notifica, nessuna dashboard, si guarda il container quando si sospetta.
-
-> **Deciso il 04/10/2026 (ticket 52)**: la selezione del catalogo novità è **la home**: nel catalogo sta chi ha un episodio uscito nelle ultime due settimane, e lo dice `homeReleases`. `EP n` è il campo `number` dell'item della home, `ITA n` il canale `dub` dell'anime. La finestra l'applica il modulo, sul dato della fonte (`created_at`), e non c'è più nessuna finestra sui campi nostri: `listSeenAt`, `updatedAt`, `episodes[]` e le 12 ore di freschezza non decidono più l'appartenenza. L'unico segnale di freschezza è `homeReleases.checkedAt` (3 giorni, `HOME_MAX_AGE_DAYS`). Le serie annunciate (zero episodi) non sono sulla home e quindi non entrano. La regola vecchia sopravvive solo in `scripts/backfill-airing-anime.js`, che risponde a un'altra domanda.
+In `applyConsensusScoring` ([resultMerger.js:73-102](../src/infra/resultMerger.js#L73-L102)):
+- Ogni item viene deduplicato con `getBaseId(item.id)` tracciando in quante query compare (`consensusCount`).
+- Il bonus è quadratico:
+  $$\text{consensusBonus} = \text{consensusCount} > 1 \;?\; (\text{consensusCount}^2 - 1) : 0$$
+- In [AiDiscoveryProvider.js:236-240](../src/stremio/providers/AiDiscoveryProvider.js#L236-L240), i candidati fusi vengono ordinati per **`consensusBonus` decrescente** e, a parità di bonus, per **`popularity` decrescente**, quindi tagliati alla finestra `[skip, skip + 20]`.
 
 ---
 
-## 4. Architettura del Caching L1/L2
+## 3. Fonti e Catalog Providers (`src/ricerca/registry.js`)
 
-Per evitare di superare i rate limit delle API esterne (TMDB, Kitsu, Trakt) e garantire tempi di risposta inferiori a 100ms, YACA implementa un sistema di cache a due livelli coordinato da [CacheManager.js](../src/cache/CacheManager.js):
+Il router non importa direttamente i provider: consulta il registro unico in [src/ricerca/registry.js](../src/ricerca/registry.js#L349-L406), che contrattualizza le sei fonti in `CATALOG_EVALUATION_ORDER`:
 
-| Tier | Tecnologia | Scopo | Durata Tipica |
-| :--- | :--- | :--- | :--- |
-| **L1 (Local RAM)** | LRU Cache in memoria | Evitare letture dal backend per le richieste calde e ravvicinate. | 10 Minuti |
-| **L2 (Distribuito)** | **Redis** (`redisClient`, chiave `namespace:key`) | Persistenza dei cataloghi elaborati e dei mapping di ID fra istanze e riavvii. | 24 Ore |
+1. **`duckdb`** ([src/indice/duckDbProvider.js](../src/indice/duckDbProvider.js) + [src/indice/compiler.js](../src/indice/compiler.js)): motore SQL analitico locale sui Parquet TMDB (`movies.parquet`, `tv.parquet`) per i **253** preset DuckDB (251 `discovery` + 2 `list` curate a mano) e per la ricerca unificata (`yaca_search_standard`). (Non esiste più un file `src/stremio/providers/DuckDbProvider.js`.)
+2. **`hybrid`** ([src/stremio/hybridServing.js](../src/stremio/hybridServing.js)): orchestra i cataloghi hero / scaffali dinamici del grafo (servito **V46**, ricetta base **V45**) tramite `src/pool/composer.js` e idratazione locale. (Non esiste un file `HybridProvider.js`.)
+3. **`trakt`** ([src/stremio/providers/TraktProvider.js](../src/stremio/providers/TraktProvider.js)): liste community/utente `trakt_*`.
+4. **`watchlist`** ([src/stremio/providers/WatchlistProvider.js](../src/stremio/providers/WatchlistProvider.js)): libreria personale dell'account (`yaca_watchlist_movies|series|anime`) letta da MongoDB e arricchita da DuckDB quando serve (es. `kidsMode`).
+5. **`airing_state`** ([src/stremio/providers/AiringStateProvider.js](../src/stremio/providers/AiringStateProvider.js)): alimenta `preset_anime_simulcast` leggendo lo stato `homeReleases` prodotto dal modulo esterno `services/anime-source` in `anime_airing_state` ([src/anime/airing.js](../src/anime/airing.js#L37-L53): finestra di **14 giorni**, freshness `HOME_MAX_AGE_DAYS = 3`, cache L1 in RAM con TTL **60 s**). Idrata i metadati da DuckDB in batch (`id IN (...)`), riordina per data di uscita dell'episodio (non preservata da DuckDB), assegna `kitsu:{id}` quando risolvibile e pagina a blocchi da 20. TTL in cache di catalogo: **20 minuti** (`TTL_SIMULCAST` in [catalogHandler.js:334](../src/stremio/catalogHandler.js#L334)).
+6. **`ai_discovery`** ([src/stremio/providers/AiDiscoveryProvider.js](../src/stremio/providers/AiDiscoveryProvider.js)): gestisce i cataloghi custom scritti in sintassi (`testo` / `intenti` via `serveCatalogoScritto` in [src/ricerca/registry.js:65-98](../src/ricerca/registry.js#L65-L98)), le liste `manual_list` (inclusi i vecchi `custom_matchmaker_*`) con fast-path batch `id IN (...)` su DuckDB e la Universal Pipeline descritta in §2.
+
+> [!NOTE]
+> `TmdbProvider.js` (rimosso il 20/07/2026, `01440ea`) e `KitsuProvider.js` (rimosso il 09/07/2026, `a028ff6`) non esistono più.
+
+### Ricerca unificata su due livelli (`yaca_search_standard`)
+
+La ricerca testuale è servita da [src/ricerca/ricercaUnificata.js](../src/ricerca/ricercaUnificata.js#L137-L201):
+- Se la query produce un piano a sintassi esplicita (cast, anno, tema, simili), viene eseguita direttamente da `eseguiPiani`.
+- Se il piano è solo testuale (`soloTesto`), fonde i **titoli locali** DuckDB (Tier 1: ~117k titoli con titolo italiano e poster pronti) con l'indice FTS5 del **Tier 2** (1.485.129 titoli dell'export TMDB in [tier2Search.js:4-6](../src/ricerca/tier2Search.js#L4-L6)) e i nomi italiani appresi (`learnedNames.js`). In caso di ID in comune vince il locale; se l'indice Tier 2 manca la ricerca degrada silenziosamente al Tier 1.
+- I titoli Tier 2 nascono grezzi (`_tier2: true`) e vengono arricchiti solo per la pagina restituita da [tier2Enrich.js](../src/ricerca/tier2Enrich.js#L34-L38) riusando `getTmdbMetaDetails` ([src/clients/tmdb.js:525](../src/clients/tmdb.js#L525)), con concorrenza massima **5** (`ENRICH_CONCURRENCY`) e budget **3,5 s** (`ENRICH_BUDGET_MS`), senza mai sollevare eccezioni né fare chiamate di rete se nella pagina non ci sono risultati Tier 2.
+
+---
+
+## 4. Architettura del Caching L1/L2 e Chiave di Richiesta
+
+Il caching è centralizzato in [src/cache/index.js](../src/cache/index.js), [CacheManager.js](../src/cache/CacheManager.js) e [cacheInstances.js](../src/cache/cacheInstances.js):
+
+| Istanza (`namespace`) | Uso | L1 (RAM `LRUCache`) | L2 (Redis) |
+|---|---|---|---|
+| `catalogRequestCache` (`tmdb_catalog`) | Pagine catalogo (`catalog_page`) | **Disabilitata** (`ramMax: 0`) | **14 giorni** default; **36 h** daily window; **20 min** simulcast; **2 min** watchlist |
+| `shelvesCache` (`shelves`) | Risposte `POST /scaffali` | `ramMax: 200`, **2 ore** | **24 ore** |
+| `hybridRecommendationsCache` (`recommendation_cache`) | Liste/gruppi hero | `ramMax: 30`, **7 giorni** | **7 giorni** |
+| `finalMetaCache` (`final_meta_cache`) | Schede dettaglio (`meta`) | `ramMax: 300`, **1 ora** | **14 giorni** (film) / **6 ore** (serie) |
+| `defaultCache` (`default_cache`) | Fallback per `nome` non mappati (`src/cache/index.js:8,34-36`) | `ramMax: 100`, **5 min** | **24 ore** (default `deriva`, [index.js:246](../src/cache/index.js#L246)) |
+
+> [!NOTE]
+> Altre istanze `CacheManager` vivono fuori da `src/cache/`: `tmdb_id_name` (1 h), `tmdb_imdb_id` (7 gg), `tmdb_episodes` (`SERIES_META_CACHE_TTL_MS`), `tmdb_details_raw` (`MOVIE_DETAILS_TTL_MS` / 24 h L1) in [src/clients/tmdb.js:83-85,774](../src/clients/tmdb.js#L83-L85), ed `erdb_head` (24 h positivo / 6 h negativo) in [src/api/stremio.js:302-303,329](../src/api/stremio.js#L329).
+
+### 4.0 Tabella completa di derivazione chiavi in `src/cache/index.js` (`deriva`)
+
+| `nome` (alias) | Istanza (`namespace`) | Campi nella chiave | TTL default | Sorgente |
+|---|---|---|---|---|
+| `heroes`, `hero` | `recommendation_cache` | `utente`, `profilo` (`'global'`), `vNorm` (default `v14`), `artefatto`, `ricetta`, `media`, `kids`, `selettori.anime`, `slider.{tonalita,notorieta}` (se `!== 0`), hash MD5 (8 hex) di `shelves` (`catalog_id:nome`) | **7 giorni** | [index.js:91-138](../src/cache/index.js#L91-L138) |
+| `recommendations`, `recommendation` | `recommendation_cache` | `utente`, `profilo`, `catalogo`, `vNorm` (default `v14`), `artefatto`, `ricetta`, `media`, `kids`, `selettori.anime`, `slider.{tonalita,notorieta}`, hash MD5 (8 hex) di `shelves` | **7 giorni** | [index.js:140-187](../src/cache/index.js#L140-L187) |
+| `catalog_page`, `catalog`, `tmdb_catalog` | `tmdb_catalog` | SHA-256 di `{ v: "1.0.4", endpoint: id, type, skip, extra, directFilters, kidsMode, typeSelectors, catalogDef, user/profile (solo se !condiviso), landscape, slider, onlyIta, badgeV, artefatto, ricetta }` | **14 giorni** | [index.js:189-225](../src/cache/index.js#L189-L225), [requestHash.js:14-38](../src/cache/requestHash.js#L14-L38) |
+| `meta`, `final_meta` | `final_meta_cache` | `meta_<rawId>_<mediaType>` | **14 gg** (`movie`) / **6 h** (`series`) | [index.js:40-47,227-233](../src/cache/index.js#L227-L233) |
+| `meta_v2` | `final_meta_cache` | `meta_v2_<id>_<mediaType>` (con `tmdb:` rimosso da `rawId`) | **14 gg** (`movie`) / **6 h** (`series`); 60 s se serie senza episodi ([meta.js:508](../src/stremio/meta.js#L508)) | [index.js:235-243](../src/cache/index.js#L235-L243) |
+| qualunque altro `nome` | `default_cache` | `${nome}[:v${vRaw}][:md5_12(invalida)][:md5_12(varia)]` | **24 ore** | [index.js:245-253](../src/cache/index.js#L245-L253) |
 
 > [!IMPORTANT]
-> **La L2 è Redis, non MongoDB.** La cache su `CacheEntry` è stata dismessa: misurato su Atlas il 20/09/2026, le collection `caches`, `imagecaches` e `cacheentries` erano tutte a **0 documenti**, mentre il `CacheManager` scrive e legge solo Redis. Ogni riferimento a «L2 = MongoDB / TTL Index» in questo documento o in appunti precedenti descrive un mondo che non esiste più; i TTL vivono in `CacheManager._getRedisKey` + `EXPIRE`, e in RAM per la L1.
+> **L1 disabilitata su `catalogRequestCache` e L2 solo Redis.** In [cacheInstances.js:15-19](../src/cache/cacheInstances.js#L15-L19), `catalogRequestCache` imposta `ramMax: 0` (in [LRUCache.js:13, 29](../src/infra/LRUCache.js#L13) `max <= 0` rende `get` e `set` dei no-op, mantenendo però attiva `activePromises` in RAM contro il thundering herd). La L2 usa esclusivamente Redis (la vecchia cache Mongo `CacheEntry` è dismessa).
 
-### Meccanismi di Protezione Avanzati:
+### 4.1 Composizione della Chiave di Richiesta (`catalog_page`)
 
-1.  **Nessuno SWR.**
-    Ogni voce ha un solo TTL: superato quello è un miss e si ricostruisce. Non c'è una finestra in cui si serve il dato vecchio mentre si aggiorna in background — c'era un `swrMs`, ma la voce salvata porta sempre il proprio `ttl`, quindi la finestra risultava sempre zero.
-2.  **Mitigazione del Thundering Herd**:
-    Quando più richieste concorrenti per lo stesso catalogo non trovano riscontro in cache (cache miss), potrebbe verificarsi un sovraccarico dovuto a chiamate API duplicate in parallelo. `CacheManager` risolve questo problema registrando la Promise di fetch in una mappa in RAM (`this.activePromises`). Le richieste successive per la stessa chiave attendono la risoluzione della medesima Promise anziché invocare nuovamente le API esterne.
-3.  **TTL Jitter (Variazione Temporale)**:
-    Per evitare che centinaia di cataloghi pre-riscaldati scadano simultaneamente a livello di database L2 (causando picchi improvvisi di richieste API per la rigenerazione), il `CacheManager` applica un fattore di variazione casuale (jitter) del **$\pm 5\%$** sul TTL programmato al momento del salvataggio:
-    $$\text{jitteredTtl} = \text{effectiveTtl} \times (1 + 0.05 \times (2 \times \text{Math.random()} - 1))$$
-4.  **Negative Caching**:
-    Se una chiamata API non produce alcun risultato (es. un mapping non trovato o una ricerca vuota), YACA memorizza in cache il marcatore speciale `__NULL__`. In questo modo, le richieste successive identiche vengono bloccate all'istante senza colpire inutilmente le sorgenti esterne.
+I chiamanti non costruiscono chiavi stringa: passano una descrizione a `cache.leggi` / `cache.deriva` ([src/cache/index.js:66-225](../src/cache/index.js#L66-L225)). Per una richiesta di catalogo, `buildCatalogDesc` ([catalogDefinition.js:86-141](../src/catalog/catalogDefinition.js#L86-L141)) alimenta `generateRequestHash(id, params, skip, type)` ([requestHash.js:14-38](../src/cache/requestHash.js#L14-L38)), che fissa `v: "1.0.4"`, `endpoint: id`, `type`, `skip: skip || 0`, ordina le chiavi e calcola uno **SHA-256**.
+
+Componenti di `params` ([src/cache/index.js:207-221](../src/cache/index.js#L207-L221)):
+- **Identità richiesta**: `type`, `extra` (inclusi `sortBy` normalizzato e `lingua`), `directFilters`.
+- **Contesto profilo**: `kidsMode`, `typeSelectors`, `landscape`, `slider` (se presenti) e `onlyIta: true` (solo quando attivo, così le chiavi esistenti con `onlyIta` spento restano invariate).
+- **Scoping utente**: `user` e `profile` entrano **solo se `condiviso === false`**; per i preset canonici censiti da `getPresetIds()` (`condiviso: true`), `utente` e `profilo` sono `null`/omessi e la voce è condivisa tra tutti gli utenti.
+- **Invalidazione canonica (`dipendenze.invalida`)**:
+  - `badgeV` (`BADGE_CATALOG_VERSION = 24`, [catalogDefinition.js:9](../src/catalog/catalogDefinition.js#L9));
+  - `catalogDef`: output di `canonicalCatalogDefinition(catalogMeta)` ([catalogDefinition.js:16-33](../src/catalog/catalogDefinition.js#L16-L33)), che serializza ricorsivamente a chiavi ordinate **l'intero oggetto catalogo** (esclusi solo `_id` e `__v`) — quindi qualsiasi modifica a `name`, `type`, `isAnime`, `where`, `orderBy`, `queries` (comprese le date risolte), `_provider`, `showEpisodeBadge` o `weights` genera una nuova impronta e invalida la cache;
+  - `artefatto` e `ricetta` (`graphVersions`, solo per righe hero/scaffali).
+
+Per la chiave delle chiamate `POST /scaffali` al grafo, `buildShelfCacheKey` ([shelfKey.js:82-98](../src/cache/shelfKey.js#L82-L98)) include `CHIAVE_VERSIONE` (`2`), `artefatto|ricetta`, `med`, `cap`, `n`, `modo` (se `MODI_ABILITATI=1`), `opt` (`tono`, `complessita`, `canone`, `kids`) e `semi` normalizzati/ordinati (`k`, `p`, `e`, `m`); il flag derivato `anime` dello scaffale è escluso per evitare ridondanze. La cache in RAM per profilo usa `chiaveCacheScaffali` ([shelfKey.js:113-123](../src/cache/shelfKey.js#L113-L123)).
+
+### 4.2 Meccanismi di Protezione
+
+1. **Nessuno SWR**: ogni voce ha un solo TTL (`CACHE_TTL_MS` 14 giorni di default, ridotto da `Math.min` in [catalogHandler.js:332-338](../src/stremio/catalogHandler.js#L332-L338) a **36 h** per `isDailyWindow`, **20 min** per `airing_state` e **2 min** per `watchlist`).
+2. **TTL corto per payload vuoti o `null` (`EMPTY_PAYLOAD_TTL_MS = 60 * 1000`)**: in [CacheManager.js:19, 31-54](../src/cache/CacheManager.js#L19), `ttlPerPayload` intercetta risultati vuoti (`metas: []`, `scaffali: []`, `null`) sia in `getOrFetch` sia in `set`, limitando il TTL a **60 secondi** per evitare di congelare guasti transitori per 14 giorni (salvo `opzioni.conservaNegativo` usato dalle cache anti-budget TMDB).
+3. **Thundering Herd**: `this.activePromises` in RAM ([CacheManager.js:80, 145-172](../src/cache/CacheManager.js#L80)) aggrega le richieste concorrenti sulla stessa chiave.
+4. **TTL Jitter ($\pm 5\%$)**: applicato in scrittura su Redis (`EXPIRE`/`PX`, [CacheManager.js:200-209](../src/cache/CacheManager.js#L200-L209)).
+5. **Negative Caching**: i `null` persistiti usano il marcatore `'__NULL__'` ([CacheManager.js:4, 191](../src/cache/CacheManager.js#L4)).
 
 ---
 
-## 5. Il Sistema dei Badge ITA (Anime & Stato Episodi)
+## 5. Il Sistema dei Badge ITA e il Filtro «Solo in italiano»
 
-Per indicare visivamente all'utente la disponibilità del doppiaggio o delle novità in simulcast direttamente all'interno delle locandine dei cataloghi di Stremio, YACA implementa un sistema ad alte prestazioni basato sullo stato degli episodi.
+Il segnale italiano ha un'unica sorgente di verità, il file `ita_annotations.jsonl` prodotto dal timer systemd `yaca-doppiaggi.timer` tramite `services/doppiaggi-source` (*Il Mondo dei Doppiatori* + anime doppiati da `anime_airing_state`), ed entra nel sistema in due punti complementari:
 
-> [!IMPORTANT]
-> **Lo scanner torrent non c'è più — né il proattivo né il reattivo.**
-> In passato il badge nasceva da una scansione torrent: prima un worker asincrono con coda `PendingScan`, poi
-> (dopo la sua rimozione) una **sonda viva** nel percorso degli stream, che a ogni apertura di un titolo
-> interrogava Torrentio/ICV e scriveva `streambadges` — scartando gli stream. Anche quella è stata rimossa
-> (01/10/2026): restituiva `{ streams: [] }` e non serviva a nient'altro.
->
-> **Oggi la fonte è la colonna `ita`**, popolata dalle annotazioni de *Il Mondo dei Doppiatori* prodotte dal
-> modulo `services/doppiaggi-source` (mappa `.scratch/doppiaggio-ita`). Il merge nel parquet avviene nel
-> `SELECT` finale di `buildConversionSelect` (`scripts/convert_to_parquet.js`), con **`CASE` e mai `COALESCE`**
-> (il `null` è un terzo stato e va conservato).
->
-> - **Badge**: legge uno **snapshot in RAM** del file delle annotazioni (`src/catalog/itaAnnotations.js`), non la
->   colonna, così copre anche i **21 cataloghi** che non passano dal parquet (Trakt, hero, watchlist, simulcast);
-> - **Anime**: fuori dal catalogo novità il badge è **`ITA` secco** (niente numero di episodio, niente stagione);
->   nel catalogo novità (`preset_anime_simulcast`) restano la card sub `EP n` e il clone `_ita_offset` con `ITA n`,
->   letti da `anime_airing_state` → `homeReleases` (la HOME di AnimeUnity, vedi §3). Le righe di annotazione per gli anime le scrive `services/doppiaggi-source`,
->   che legge a sua volta `anime_airing_state` (i doppiati del portale): è quel passaggio — non il modulo anime,
->   non il parquet — che fa comparire il badge ITA sugli anime in **tutti** i cataloghi normali, mentre nel
->   catalogo novità vale lo stato esterno letto dal provider;
-> - **Non-anime**: nessuna scansione, nessuna coda, nessun clone: la card resta singola con il badge `ITA`.
-> - **Degrado deciso**: se il file delle annotazioni manca, la colonna è `false` su tutto e i badge si spengono;
->   un avviso non bloccante segnala il calo oltre il 2%. Il catalogo resta sempre fresco.
+1. **Badge post-cache (`src/catalog/itaAnnotations.js` + `src/stremio/badges.js`)**:
+   - [itaAnnotations.js](../src/catalog/itaAnnotations.js#L6-L17) legge uno **snapshot in RAM** con TTL **60 s** (`CACHE_TTL_MS`, via `snapshotDaArtefatto`) e chiave `(tipo, tmdb id)` (`movie` | `tv`, perché `5.933` id TMDB misurati il 04/10/2026 e `5.972` sul dump del 29/11/2026 esistono in entrambe le tabelle).
+   - Semantica a tre stati: `true` (disponibile in italiano: doppiato o `original_language = 'it'`), `null` (indecisione da omonimia irrisolta), assente = `false`. Il badge `ITA` scatta solo per `true` (`isDubbed`); se il file manca, lo snapshot è vuoto e i badge si spengono senza eccezioni.
+   - **Fallback `movie → tv` per film anime** ([itaAnnotations.js:167-178](../src/catalog/itaAnnotations.js#L167-L178), [badges.js:139-147](../src/stremio/badges.js#L139-L147)): scatta **solo** con `allowTypeFallback: true` quando `animeAiringState.isDubbedFilmDocForCard` prova che il titolo è un film anime doppiato, riparando i film anime annotati come `tv` dal writer senza toccare i film non-anime.
+   - Nel catalogo novità (`preset_anime_simulcast`), le card sub (`EP n`) e il clone `_ita_offset` (`ITA n`) restano guidati da `anime_airing_state` → `homeReleases`; fuori da lì ogni anime porta un badge `ITA` secco (`_itaOnlyBadge: true`).
+2. **Filtro `onlyIta` / «Solo in italiano» (SQL pre-`LIMIT`)**:
+   - In [scripts/convert_to_parquet.js:73](../scripts/convert_to_parquet.js#L73) il merge nel parquet usa **`CASE` e mai `COALESCE`** per preservare `null`; in DuckDB `syncItaAnnotationsLive` ([src/indice/duckDbStore.js](../src/indice/duckDbStore.js)) riallinea la colonna `ita` leggendo `ita_annotations.jsonl` a caldo (con `CHECKPOINT` dopo gli `UPDATE`).
+   - `F.onlyIta(strict = false)` in [filters.js:98-100](../src/indice/filters.js#L98-L100) genera `("ita" IS NOT FALSE OR "original_language" = 'it')` (o `"ita" IS TRUE OR ...` con `strict = true`), includendo sempre i titoli di lingua originale italiana anche se l'artefatto è vecchio o assente.
+   - Il filtro si attiva sia **per profilo** (`profile.settings.onlyIta`, [profileProcessor.js:58](../src/api/configure/profileProcessor.js#L58)), sia **per riga** dal manifest tramite le due porte equivalenti in `presetExtra` ([manifest.js:20-25](../src/stremio/manifest.js#L20-L25)): il menu `lingua` (`'Solo italiano'`) e la voce `SORT_ITA` (`'Solo in italiano'`) dentro `sortBy`. Entrambe vengono piegate su `onlyIta: true` in `catalogHandler` e applicate nella `where` SQL prima di `LIMIT` ([src/ricerca/registry.js:146-156](../src/ricerca/registry.js#L146-L156)). Hero, watchlist e ricerca restano esclusi dal filtro.
 
 ---
 
 ## 6. Variabili d'Ambiente Rilevanti
 
-I comportamenti di caching e di interconnessione con i provider sono influenzati dalle seguenti chiavi d'ambiente definite nel file di configurazione globale:
-
-*   `MONGODB_URI`: Stringa di connessione a MongoDB Atlas per profili, impostazioni e configurazioni account.
-*   `REDIS_URL`: URL di connessione a Redis per il caching L2 distribuito (default: `redis://127.0.0.1:6379`).
-*   `TMDB_API_KEY`: API Key utilizzata per interrogare TMDB e per arricchire i metadati.
-*   `TMDB_API_KEY`: risolve in rete solo i nomi non ingeriti; la ricerca è locale.
-*   `KITSU_ENDPOINT`: Endpoint dell'API di Kitsu (default: `https://kitsu.io/api/edge`) — **vestigio**: è dichiarato in `src/config.js` ma nessun modulo del core lo legge, perché il mapping Kitsu passa da Anibridge/Fribb e il core non fa query a Kitsu. Se si aggiunge un consumer, la variabile torna ad avere un significato.
+* `MONGODB_URI`: Stringa di connessione a MongoDB Atlas per profili, configurazioni account, libreria e `anime_airing_state`.
+* `REDIS_URL`: URL di connessione a Redis per il caching L2 distribuito (default: `redis://127.0.0.1:6379`, [redisClient.js:19](../src/cache/redisClient.js#L19)).
+* `TMDB_API_KEY`: Chiave TMDB usata per l'arricchimento dei dettagli (`getTmdbMetaDetails`) e fallback di risoluzione titolo.
+* `TMDB_DUMP_DIR` / `ITA_ANNOTATIONS_DIR` / `ITA_ANNOTATIONS_PATH`: Percorsi dei parquet locali e del file `ita_annotations.jsonl` (default `/data/tmdb` o `.cache/tmdb`, [itaAnnotations.js:40-49](../src/catalog/itaAnnotations.js#L40-L49)).
+* `MODI_ABILITATI`: Se `'1'`, attiva il modello delle cinque modalità (`generale`, `film`, `serie`, `anime`, `bambini`) su manifest, `catalogHandler` ed Esplora ([src/profile/modo.js:34-48](../src/profile/modo.js#L34-L48)).
+* `CATALOG_PAGE_SIZE`: Dimensione pagina dei cataloghi (default `20`, [src/config.js:14](../src/config.js#L14)).

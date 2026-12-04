@@ -4,52 +4,76 @@ Questo documento descrive in dettaglio l'architettura dei test, le procedure di 
 
 ---
 
-## 1. Test di Unità e Integrazione con Jest
+## 1. Suite di Test: Jest, Pytest e `node:test`
 
-I test di unità e integrazione sono scritti in JavaScript utilizzando il framework **Jest** (`jest`). Consentono di verificare la correttezza algoritmica di YACA senza caricare runtime complessi, mockando ove necessario i database e le API esterne (come TMDB o Trakt).
+L'inventario verificato il 04/12/2026 conta **263 file di test** distribuiti su tre runner:
 
-### Comando di Esecuzione
-Per eseguire la suite completa dei test:
-```bash
-npm test
-```
-Questo comando attiva `jest`, che esegue automaticamente la scansione della cartella [tests/](../tests) e rileva tutti i file con estensione `.test.js`.
+| Runner | Percorso | Suite | Comando esatto | Configurazione |
+|---|---|---|---|---|
+| **Jest** (app core) | [`tests/*.test.js`](../tests) | **225** | `npm test` (o `npx jest`) | [`package.json:12-24`](../package.json#L12-L24), [`tests/setupEnv.js`](../tests/setupEnv.js) (`DUCKDB_PATH=:memory:`) |
+| **Pytest** (root + grafo) | [`tests/test_*.py`](../tests), [`services/graph/tests/`](../services/graph/tests) | **3 + 8** | `pytest` / `pytest services/graph/tests/` | [`pytest.ini`](../pytest.ini) (`pythonpath = services`) |
+| **`node:test`** (`anime-source`) | [`services/anime-source/tests/`](../services/anime-source/tests) | **13** | `node --test services/anime-source/tests/` | Esclusi da Jest via `testPathIgnorePatterns: ["services"]` |
+| **`node:test`** (`doppiaggi-source`) | [`services/doppiaggi-source/tests/`](../services/doppiaggi-source/tests) | **10** | `node --test services/doppiaggi-source/tests/` | Esclusi da Jest |
+| **`node:test`** (`tmdb-daemon`) | [`services/tmdb-daemon/tests/`](../services/tmdb-daemon/tests) | **4** | `node --test services/tmdb-daemon/tests/` | Esclusi da Jest |
 
-### Struttura della Cartella `tests/`
-I file all'interno di [tests/](../tests) coprono diverse aree critiche:
+> [!NOTE]
+> **`tests/setupEnv.js` e isolamento DuckDB**: [`tests/setupEnv.js:16-18`](../tests/setupEnv.js#L16-L18) imposta `DUCKDB_PATH = ':memory:'` in `setupFiles` di Jest. Su Windows, eseguire worker paralleli sullo stesso `catalog.duckdb` generava errori `EPERM` e collisioni I/O; in `:memory:` ogni worker legge i parquet in RAM in isolamento totale. Nota sui test Python root: [`tests/test_micro_graph.py:22`](../tests/test_micro_graph.py#L22) importa ancora `graph.bubbles` (spostato in `_archivio-v10`).
 
-1. **[LRUCache.test.js](../tests/LRUCache.test.js)**:
-   Verifica il comportamento del sistema di cache in-memory personalizzato (Least Recently Used) di YACA, testando:
-   - Memorizzazione e recupero dei valori.
-   - Eviction (sfratto) degli elementi più vecchi al raggiungimento della dimensione massima (`max`).
-   - Aggiornamento della posizione degli elementi acceduti (comportamento LRU).
-   - Scadenza delle voci in base al TTL (Time to Live).
+### Comandi esatti (singolo file, suite, servizi, lint)
 
-2. **[hybridRecommendations.test.js](../tests/hybridRecommendations.test.js)**:
-   Verifica il calcolo dello score ibrido per le raccomandazioni Trakt/TMDB. Copre in dettaglio la funzione `calculateHybridScore` testando:
-   - Punteggi basati sulla posizione della raccomandazione in Trakt.
-   - Boost per le occorrenze extra su TMDB.
-   - Boost basati sui generi preferiti del profilo utente (Boost per genere #1, #2, #3).
+| Scopo | Comando esatto | Fonte |
+|---|---|---|
+| Intera suite app Jest (**225** file `tests/*.test.js`) | `npm test` oppure `npx jest` | [`package.json:9, 12-24`](../package.json#L9) |
+| Singolo file Jest (o filtro pattern) | `npx jest tests/<nome>.test.js` · es. `npx jest tests/helpers.test.js` · filtro `npx jest tests/diag.recommender` | [`package.json:12-24`](../package.json#L12-L24) |
+| Suite Pytest grafo (**8** file) / root (**3** file) / intero repo | `pytest services/graph/tests/` · `pytest tests/` · `pytest` (`pytest.ini` imposta `pythonpath = services`) | [`pytest.ini:1-2`](../pytest.ini#L1-L2) |
+| Singolo file Pytest | `pytest services/graph/tests/<file>.py` oppure `pytest tests/<file>.py` (o `PYTHONPATH=services python -m pytest ...`) | [`pytest.ini:1-2`](../pytest.ini#L1-L2) |
+| Suite `node:test` per servizio (**13** + **10** + **4** file, esclusi da Jest via `testPathIgnorePatterns: ["/node_modules/", "services"]`) | `node --test services/anime-source/tests/` · `node --test services/doppiaggi-source/tests/` · `node --test services/tmdb-daemon/tests/` | [`package.json:13-16`](../package.json#L13-L16) |
+| Singolo file `node:test` di servizio | `node --test services/<servizio>/tests/<file>.test.js` | [`package.json:13-16`](../package.json#L13-L16) |
+| Lint JavaScript | `npm run lint` (`eslint .`) | [`package.json:10`](../package.json#L10) |
 
-3. **[profileScorerVSM.test.js](../tests/profileScorerVSM.test.js)** e **[profileScorerCoreBias.test.js](../tests/profileScorerCoreBias.test.js)**:
-   Testano il calcolo del match di un titolo a partire dal vettore `V_final` (il profilo di gusto dell'utente basato su Vector Space Model). Verificano che la combinazione delle componenti tematiche (generi e keyword) e autoriali (registi, attori) con pesi ponderati (`traktWeight` e `tmdbWeight`) calcoli correttamente il punteggio finale per l'utente.
+### Mappa completa area → suite (verificata sui file reali del repository)
 
-4. **Altri test significativi**:
-   - `addonConfigCatalogSchema.test.js`: Verifica l'integrità dello schema di configurazione dell'addon e dei cataloghi memorizzati. Copre anche la **tolleranza legacy**: un profilo salvato con catalogo `source: 'merged'` o `presentation_strategy: 'interleave'` (funzionalità rimosse) si carica senza errori.
-   - `retireTmdbScoringData.test.js`: Certifica il pensionamento del modello `TmdbScoringData` in favore del database locale Parquet.
+| Area / Modulo | Suite di test (`tests/` e `services/*/tests/`) |
+|---|---|
+| **Infrastruttura, cache, HTTP, sicurezza & confini** (`src/cache/`, `src/infra/`, `src/api/`, `src/configurazione/`) | `LRUCache.test.js`, `atomicWrite.test.js`, `backupDumpRetry.test.js`, `bugBloccanti.test.js`, `cacheManagerSkipIf.test.js`, `cacheModule.test.js`, `catalogCacheKey.test.js`, `catalogCacheKeys.test.js`, `clientDomainGuard.test.js`, `configurazione.test.js`, `configVersionBump.test.js`, `dbConnectionNoExit.test.js`, `domainSurface.test.js`, `errorMiddleware.test.js`, `helpers.test.js`, `ingestionStatus.test.js`, `keyDeletion.test.js`, `mongoConnectRetry.test.js`, `paginationHelper.test.js`, `porteIndiceAndClients.test.js`, `proprietaDocumenti.test.js`, `requestHash.test.js`, `resilienceAuditFixes.test.js`, `retry.test.js`, `robustness.test.js`, `utilityPagination.test.js` |
+| **Profilo, VSM, modalità & Trakt** (`src/profile/`, `src/clients/trakt.js`, `src/models/`) | `activeProfileHydration.test.js`, `addonConfigCatalogSchema.test.js`, `addonConfigSyncFields.test.js`, `configureActiveProfile.test.js`, `configureConfigVersionSync.test.js`, `configureGlobalProfile.test.js`, `dnaKeywordIdentity.test.js`, `hybridRatingsSync.test.js`, `modi.test.js`, `modiApi.test.js`, `modiPool.test.js`, `modiWiring.test.js`, `profileBuilder.test.js`, `profileDoor.test.js`, `profileDuplicates.test.js`, `profileOnlyIta.test.js`, `profilePersistence.test.js`, `profiles.test.js`, `profileScorerCoreBias.test.js`, `profileScorerVSM.test.js`, `profileStaleness.test.js`, `scoringEngine.test.js`, `ticket15.dnaFixes.test.js`, `ticket24KeywordDna.test.js`, `traktAutoRefresh.test.js`, `traktDisconnect.test.js`, `traktHardening.test.js`, `traktIntegration.test.js`, `userConfig.test.js`, `userConfigResolveQueries.test.js`, `userModelImportPath.test.js` |
+| **Grafo, scaffali, pool, impressioni & slider** (`src/pool/`, `src/clients/graphClient.js`, `src/cache/shelfKey.js`) | `filtriAMonte.test.js`, `filtriPrimaDelTaglio.test.js`, `graphClientPoolIntegration.test.js`, `graphRowsInvariant.test.js`, `heroCacheKeyNoVersion.test.js`, `heroMovieDateRegression.test.js`, `heroPoolAnimeExcludeCap.test.js`, `heroStrandDiversity.test.js`, `hybridRecommendations.test.js`, `hybridRecommendationsModuleResolution.test.js`, `impressioniDecadimento.test.js`, `impressioniTaratura.test.js`, `semiNuovi.test.js`, `semiRecenzaFonteVera.test.js`, `shelfCacheKey.test.js`, `shelfCatalogsIntegration.test.js`, `shelfLivePreview.test.js`, `shelvesResolverCacheAndModes.test.js`, `sliderDebounce.test.js`, `sliderWiringAndModulation.test.js`, `ticket55MondiCacheInvalidation.test.js`, `tipoDelSemeDichiarato.test.js`, `ultimeVisioniRecenza.test.js` |
+| **Servizio grafo Python** (`services/graph/`, `tests/test_*.py`) | Root Pytest (3): `test_contratto_servizio.py`, `test_graph_pipeline.py`, `test_micro_graph.py`. Grafo Pytest (`services/graph/tests/`, 8): `test_assi_retrieval.py`, `test_build_cli.py`, `test_camminata.py`, `test_interessi.py`, `test_kids.py`, `test_runtime.py`, `test_servizio_scaffali.py`, `test_vicini.py` |
+| **Indice DuckDB, Tier 2, ricerca & QA** (`src/indice/`, `src/ricerca/`, `scripts/qa/`) | `candidateProvider.test.js`, `compilatore.test.js`, `dataFetchers.test.js`, `diag.recommender.h5.pagination.test.js`, `diag.recommender.h8.determinism.test.js`, `duckDbAndMatchmaker.test.js`, `duckDbPresetsValidation.test.js`, `duckDbReopen.test.js`, `duckDbTmdbToImdb.test.js`, `dumpHygiene.test.js`, `indice.test.js`, `learnedNames.test.js`, `peopleIndex.test.js`, `pianificatore.test.js`, `qaHarnessCatalogFiles.test.js`, `resultMerger.test.js`, `retireTmdbScoringData.test.js`, `ricercaDoor.test.js`, `ricercaUnificata.test.js`, `risolutori.test.js`, `risolviCrew.test.js`, `searchLearnedNames.test.js`, `searchTier2Merge.test.js`, `seedLearnedNames.test.js`, `semiDaGrafoEfficiency.test.js`, `semiTitoli.test.js`, `semiTitoliTokenIndex.test.js`, `sorelleAffini.test.js`, `sorting.test.js`, `tier1Promotion.test.js`, `tier2Index.test.js`, `tier2LearnedNamesEnrich.test.js`, `tier2SearchEnrich.test.js` |
+| **Stremio protocol, cataloghi, preset & meta** (`src/stremio/`, `src/catalog/`, `src/config/`) | `cataloghiApi.test.js`, `cataloghiEsplora.test.js`, `catalogHygiene.test.js`, `catalogKindAndSelectors.test.js`, `catalogTypeAndValidation.test.js`, `contentIdNormalize.test.js`, `creatorAnimeOnly.test.js`, `creatorPanelAiMapping.test.js`, `feedProtocolAndCatalogs.test.js`, `filtroDurataIgnota.test.js`, `heroAnimeFavoredSeam.test.js`, `idratazioneNoLocalSleep.test.js`, `imagesFallbackRoute.test.js`, `linguaExtra.test.js`, `manifestFingerprint.test.js`, `manifestReconciler.test.js`, `manifestShelves.test.js`, `manifestUtenteInesistente.test.js`, `metaCacheNome.test.js`, `metaHandlerCacheImmutability.test.js`, `metaHandlerDumpImdbId.test.js`, `metaHandlerEpisodeIds.test.js`, `metaHandlerImdbIdNoNetwork.test.js`, `metaHandlerSeriesVideoOrder.test.js`, `metaHandlerTier1Promotion.test.js`, `metaRouteCacheControl.test.js`, `metaSerieEpisodi.test.js`, `presetAsianActionRegion.test.js`, `presetBurtonOrdering.test.js`, `presetMiniseriesFormat.test.js`, `presetPagination.test.js`, `presetPeopleIds.test.js`, `presetsSorting.test.js`, `sottosogliaVisibility.test.js`, `stremioAddonResync.test.js`, `stremioConfigThrow.test.js`, `stremioProtocolFixes.test.js`, `stremioSync.test.js`, `stremioSyncCadence.test.js`, `ticket14CatalogFixes.test.js`, `ticket14TitlePolicy.test.js`, `utilityKidsWatchlist.test.js`, `watchProviderRegion.test.js` |
+| **Libreria utente & sync** (`src/library/`) | `allineaIdFilm.test.js`, `conversionStateMachine.test.js`, `dedupNamespaceAware.test.js`, `eta.test.js`, `libraryConversionAdmission.test.js`, `libraryConversionOutcome.test.js`, `libraryConversionRetry.test.js`, `libraryConverterNamespace.test.js`, `libraryIdentity.test.js`, `libraryIdentityDuplicatesTicket19.test.js`, `libraryIdentityResolution.test.js`, `libraryMediaTypeResolution.test.js`, `libraryPosterRefresh.test.js`, `libraryReorder.test.js`, `librarySyncPosterRefresh.test.js`, `libraryWatchedEndpoint.test.js`, `libraryWatchedService.test.js`, `userLibraryDedup.test.js`, `watchlistTipoAndTypedId.test.js` |
+| **Anime, doppiaggi, poster & TMDB daemon** (`src/anime/`, `src/posters/`, `src/catalog/itaAnnotations.js`, `services/{anime-source,doppiaggi-source,tmdb-daemon}/`) | Jest (`tests/`): `animeAiringCatalogBadges.test.js`, `animeAiringState.test.js`, `animeAllCatalogsDubbedBadge.test.js`, `animeBadgePolicy.test.js`, `animeContentFilter.test.js`, `animeIdentity.test.js`, `animeIdentityHandler.test.js`, `animeMappingMultiTmdbIds.test.js`, `animeMappingParity.test.js`, `animeMappingResolveKitsu.test.js`, `animeMarkerNormalization.test.js`, `animeModule.test.js`, `animeOverridesCertify.test.js`, `animePolicy.test.js`, `animeSimulcastCardBadge.test.js`, `animeSimulcastHomeSource.test.js`, `catalogBadgeNonAnime.test.js`, `codaEventi.test.js`, `daemonLavoraSuStaging.test.js`, `donghuaCatalog.test.js`, `drenaCodaPoster.test.js`, `drenaPoster.test.js`, `erdbBuilder.test.js`, `erdbList.test.js`, `erdbListAnime.test.js`, `formatterPosterCacheStatica.test.js`, `gcPosterCache.test.js`, `itaAnnotations.test.js`, `itaAnnotationsSingleFlight.test.js`, `itaBadgeOriginaleItaliano.test.js`, `itaFallbackTipoAnimeBadge.test.js`, `itaParquetMerge.test.js`, `itaSqlFilter.test.js`, `legacyKitsuCatalogSanitizer.test.js`, `moduloPoster.test.js`, `posterDaEvento.test.js`, `posterIndex.test.js`, `posterInvalidazioneSorgente.test.js`, `posterNameConcordance.test.js`, `posterRottaArchitettura.test.js`, `posterVolumeContract.test.js`, `pushDiffInCoda.test.js`, `schedaPosterCacheIta.test.js`, `schedaSenzaErdb.test.js`, `staticPosters.test.js`, `staticPostersCoda.test.js`, `tmdbBudget.test.js`, `tmdbDumpStatus.test.js`, `tmdbEpisodesFormattingNoSleep.test.js`, `tmdbIngestPolicy.test.js`, `tmdbMetaFallbackCache.test.js`. · `services/anime-source/tests/` (13 `node:test`): `aggregate`, `animeunity`, `cli-aired-at`, `discovery`, `home-releases`, `identity`, `mappingIndex`, `mediaType`, `overrides`, `redirect`, `store`, `tmdbFallback`, `tvdbBridge`. · `services/doppiaggi-source/tests/` (10 `node:test`): `anime`, `annotations`, `cli`, `diff`, `giro`, `indici`, `match`, `parse`, `resolver`, `writer`. · `services/tmdb-daemon/tests/` (4 `node:test`): `resolveIngestTitle`, `tier1Spool`, `tmdbDumpOutcome`, `visibilityThresholds` |
 
-**Suite nate dalla tornata del 06/10/2026** (ognuna difende un invariante scoperto lavorando, non solo un comportamento):
+### Copertura per area (`tests/`)
+- **Infrastruttura, cache & resilient I/O**: [`LRUCache.test.js`](../tests/LRUCache.test.js), [`atomicWrite.test.js`](../tests/atomicWrite.test.js), [`retry.test.js`](../tests/retry.test.js), [`mongoConnectRetry.test.js`](../tests/mongoConnectRetry.test.js), [`cacheModule.test.js`](../tests/cacheModule.test.js), [`ingestionStatus.test.js`](../tests/ingestionStatus.test.js).
+- **Profilo, VSM & Pool**: [`hybridRecommendations.test.js`](../tests/hybridRecommendations.test.js), [`profileScorerVSM.test.js`](../tests/profileScorerVSM.test.js), [`profileScorerCoreBias.test.js`](../tests/profileScorerCoreBias.test.js), [`addonConfigCatalogSchema.test.js`](../tests/addonConfigCatalogSchema.test.js), [`modi.test.js`](../tests/modi.test.js), [`modiPool.test.js`](../tests/modiPool.test.js).
+- **Indice DuckDB, Ricerca & Tier 2**: [`indice.test.js`](../tests/indice.test.js), [`duckDbAndMatchmaker.test.js`](../tests/duckDbAndMatchmaker.test.js), [`retireTmdbScoringData.test.js`](../tests/retireTmdbScoringData.test.js), [`ricercaUnificata.test.js`](../tests/ricercaUnificata.test.js), [`peopleIndex.test.js`](../tests/peopleIndex.test.js), [`tier2Index.test.js`](../tests/tier2Index.test.js).
+- **Anime, Doppiaggi & Poster**: [`animeModule.test.js`](../tests/animeModule.test.js), [`itaAnnotations.test.js`](../tests/itaAnnotations.test.js), [`drenaCodaPoster.test.js`](../tests/drenaCodaPoster.test.js), [`gcPosterCache.test.js`](../tests/gcPosterCache.test.js), [`erdbBuilder.test.js`](../tests/erdbBuilder.test.js).
+
+### Test di guardia sui confini dei moduli
+
+Queste suite verificano invarianti architetturali e di proprietà (non solo il comportamento di singole funzioni):
+
+| Suite | Confine / Invariante che difende |
+|---|---|
+| [`proprietaDocumenti.test.js`](../tests/proprietaDocumenti.test.js) | `UserAccount` importabile solo da `src/configurazione/`; allowlist esplicita per `AddonConfig.profiles[]`; nessuna lettura diretta di `process.env.*_API_KEY` fuori da `src/configurazione/`. |
+| [`clientDomainGuard.test.js`](../tests/clientDomainGuard.test.js) | Nessuna rotta infrastrutturale proibita (`/api/tmdb`, `/api/sync`, `/api/profiles`, ecc.) e nessun `?userId=` in `frontend/src/`. |
+| [`domainSurface.test.js`](../tests/domainSurface.test.js) | Contratto delle rotte di dominio (`{ error: { code, message } }`), sessione obbligatoria, protezione anti-IDOR. |
+| [`porteIndiceAndClients.test.js`](../tests/porteIndiceAndClients.test.js) | Superficie pubblica delle porte `src/indice/` e `src/clients/` (`queryRaw`, `parquetStats` senza path interni, `graphClient`). |
+| [`posterNameConcordance.test.js`](../tests/posterNameConcordance.test.js) | **App e dump offline costruiscono lo stesso nome poster** (`urlPosterComposto` vs `scripts/erdb-builder/build.js`). |
+| [`posterVolumeContract.test.js`](../tests/posterVolumeContract.test.js) · [`posterRottaArchitettura.test.js`](../tests/posterRottaArchitettura.test.js) · [`moduloPoster.test.js`](../tests/moduloPoster.test.js) | Contratto `versioni.json`, rotta `/erdb-poster/*` (trampolino 302, on-miss, ricomposizione dopo riavvio) e superficie di `src/posters/`. |
+| [`test_contratto_servizio.py`](../tests/test_contratto_servizio.py) · [`test_graph_pipeline.py`](../tests/test_graph_pipeline.py) | Contratto HTTP `graph:7862` (`/health` <1 ms, `/scaffali`, degradi 400/503) ed equivalenza `camminata.ppr`. |
+| [`userLibraryDedup.test.js`](../tests/userLibraryDedup.test.js) · [`libraryIdentityDuplicatesTicket19.test.js`](../tests/libraryIdentityDuplicatesTicket19.test.js) | Deduplica libreria prima del sync e astensione `AMBIGUOUS_TYPE` sul tipo ambiguo. |
+
+**Altre suite di invarianti (tornata 06/10/2026)**:
 
 | Suite | Invariante che difende |
 |---|---|
-| `posterNameConcordance.test.js` | **App e dump offline costruiscono lo STESSO nome del poster.** Se divergono, il dump scrive file che l'app non chiede mai e la precomposizione diventa lavoro sprecato senza che nulla si rompa. È la guardia della concordanza. |
-| `posterRottaArchitettura.test.js` | Il trampolino della rotta legacy, il rendering on-miss, il versioning derivato dal contenuto e la **ricomposizione dopo un riavvio** (il caso che nessun test copriva e che aveva lasciato un buco). |
-| `libraryPosterRefresh.test.js` · `librarySyncPosterRefresh.test.js` | Il riallineamento della copertina al sync: versione riportata a quella corrente, annidamenti risolti, **idempotenza** (se non c'è nulla da cambiare la stringa resta identica). |
-| `libraryIdentityDuplicatesTicket19.test.js` | La cascata di elezione del primario e l'astensione sul tipo ambiguo: `AMBIGUOUS_TYPE` invece di indovinare. |
-| `libraryWatchedService.test.js` · `libraryWatchedEndpoint.test.js` | Che anteprima ed esecuzione contino la **stessa cosa**, e che il tombstone abbia `_mtime` fresco. |
-| `libraryReorder.test.js` | Che il riordino scriva `libraryOrder` **senza toccare** `_ctime`/`_mtime` e senza push a Stremio. |
-| `heroAnimeFavoredSeam.test.js` | Le quattro leve anime dei hero, con la quota attesa ≥ 80% in pagina 1. |
-| `ticket14TitlePolicy.test.js` | La policy `IT → EN → JA` in ingestione e la lettura dei parquet vecchi senza le colonne nuove. |
+| `libraryPosterRefresh.test.js` · `librarySyncPosterRefresh.test.js` | Riallineamento copertina al sync, risoluzione annidamenti e idempotenza. |
+| `libraryWatchedService.test.js` · `libraryWatchedEndpoint.test.js` | Anteprima ed esecuzione contano la stessa cosa; tombstone con `_mtime` fresco. |
+| `libraryReorder.test.js` | Il riordino scrive `libraryOrder` senza toccare `_ctime`/`_mtime` e senza push a Stremio. |
+| `heroAnimeFavoredSeam.test.js` | Le quattro leve anime dei hero (quota attesa ≥ 80% in pagina 1). |
+| `ticket14TitlePolicy.test.js` | Policy `IT → EN → JA` in ingestione e lettura dei parquet vecchi senza le colonne nuove. |
 
 ### La suite di contratto `diag.recommender.*`
 
@@ -64,38 +88,42 @@ Esecuzione: `npx jest tests/diag.recommender`.
 
 ---
 
-## 2. Validazione dei cataloghi
+## 2. Strumenti QA, Audit e Preflight (`scripts/qa/`)
 
-La validazione della rilevanza dei preset si fa **offline**, sul dump, con
-[`scripts/qa/catalog-audit.js`](../scripts/qa/catalog-audit.js) (qualita', sovrapposizione fra
-preset, drift; `--gate` per farlo diventare un cancello). I vecchi `test_relevance_all_presets.js`
-(chiamate TMDB live) e `analyze_presets.js` (analisi statica dei preset) sono stati rimossi: il
-primo costava rete per un risultato che il dump da' gratis, il secondo e' superato dall'audit.
+La cartella [`scripts/qa/`](../scripts/qa) raccoglie gli strumenti attivi di validazione (10 file JS + `README.md` + `profiles.spec.json`; i risultati delle run finiscono sotto `.scratch/`, dove `runs/`, `*.parquet`, `*.db` sono esclusi da [`.gitignore:143-149`](../.gitignore#L143-L149) e [`222-225`](../.gitignore#L222-L225)):
+
+| Strumento | Invocazione | Cosa fa e dove scrive |
+|---|---|---|
+| [`preflight-deploy.js`](../scripts/qa/preflight-deploy.js) | `node scripts/qa/preflight-deploy.js` | Guardiano pre-deploy: verifica compose, volume anime, unicità writer `tmdb-daemon`, unit poster e `connectMongo` (esce `1` su fallimento). |
+| [`catalog-audit.js`](../scripts/qa/catalog-audit.js) | `node scripts/qa/catalog-audit.js [--gate]` | Audit offline su Parquet via DuckDB (qualità, overlap J@40, drift). Output in `.scratch/motore-raccomandazioni/runs/audit/<data>/`. |
+| [`top50-dump.js`](../scripts/qa/top50-dump.js) | `node scripts/qa/top50-dump.js [--out <dir>] [--audit <json>] [--limit 50]` | Estrae la top-N dei preset tramite `DuckDbProvider` per QC manuale; scrive in `.scratch/qc-cataloghi/runs/`. |
+| [`check-lessico.js`](../scripts/qa/check-lessico.js) | `node scripts/qa/check-lessico.js [--cerca <parola>]` | Verifica che ogni keyword di `src/ricerca/lessico_it.js` esista in `catalog.duckdb`. |
+| [`simulate.js`](../scripts/qa/simulate.js) | `node scripts/qa/simulate.js <profiles\|fetch\|review\|compare\|teardown>` | Harness end-to-end su profili sintetici `sim_*` (usa [`profiles.spec.json`](../scripts/qa/profiles.spec.json) e i 5 moduli in `scripts/qa/lib/`: `atlas.js`, `common.js`, `compare.js`, `fetch.js`, `review.js`). Dettagli in [`scripts/qa/README.md`](../scripts/qa/README.md); output in `.scratch/simulazione-profili/runs/`. |
+
+*(Gli script rimossi `test_relevance_all_presets.js`, `analyze_presets.js` e le vecchie sonde `probe-ticket-*.py`/`.js` non esistono più dal 28/11/2026; l'ispezione cache avviene via `GET /api/admin/metrics`, `GET /api/admin/ingestion-status` e `POST /api/admin/system/flush`.)*
 
 ---
 
-## 3. Script Amministrativi e Utility di Sistema
+## 3. Script Attivi in `scripts/` e Artefatti Generati
 
-Restano gli script che servono davvero: quelli sotto, piu' `convert_to_parquet.js` e
-`build-people-index.js` (li guida il daemon) e `backfill-runtime-ignoto.js`. Le utility di
-ispezione e svuotamento cache si fanno dalle rotte admin (`GET /api/admin/metrics`,
-`POST /api/admin/system/flush`), non da script: `clear_caches.js`, `find_user.js` e
-`fetch_catalogs.js` sono stati rimossi.
+Oltre a `scripts/qa/`, in [`scripts/`](../scripts) sono attivi **11 script** (8 nella radice, 3 in `scripts/erdb-builder/`). In base al tipo di artefatto prodotto e alle regole di [`.gitignore`](../.gitignore):
 
-### [push-diff-in-coda.js](../scripts/push-diff-in-coda.js)
-Legge `ita_annotations.diff.json` (l'artefatto del diff di doppiaggio scritto da
-`services/doppiaggi-source`) e spinge ogni cambiamento nella **coda degli eventi** (`src/posters/codaEventi.js`):
-i poster composti di un titolo che è diventato (o ha smesso di essere) doppiato vanno rifatti.
-La deduplica è della coda, quindi rilanciare lo script sullo stesso artefatto non raddoppia nulla.
-Un file assente, illeggibile o malformato è una condizione attesa: lo dice e esce con 0 (gira in un timer).
-* **Percorso**: `--file <path>`, altrimenti `ITA_DIFF_PATH`, altrimenti la cartella dei dump
-  (`ITA_DIFF_DIR` → `ITA_ANNOTATIONS_DIR` → `TMDB_DUMP_DIR` → `/data/tmdb` → `.cache/tmdb`)
-* **Opzioni**: `--dry-run` (legge e conta, non accoda), `--help`
-* **Esecuzione**: `node scripts/push-diff-in-coda.js` (o `--file /data/tmdb/ita_annotations.diff.json`)
+### A. Generatori di artefatti **versionati** in git
+- [`build-sorelle-affini.js`](../scripts/build-sorelle-affini.js) (`node scripts/build-sorelle-affini.js [--prova]`): legge `catalog.duckdb` e [`src/data/hierarchical_graph.json`](../src/data/hierarchical_graph.json) (prodotto a sua volta da [`services/keyword-graph/build_graph.py`](../services/keyword-graph/build_graph.py)) per scrivere **`src/data/sorelle-affini.json`**, file tracciato in git e caricato a runtime dalla ricerca.
 
-### [convert_to_parquet.js](../scripts/convert_to_parquet.js)
-Converte il dump giornaliero JSONL esportato da TMDB in formato compresso Apache Parquet (ZSTD). Questo file alimenta il motore SQL in-memory DuckDB per interrogazioni istantanee.
-* **Esecuzione**: `node scripts/convert_to_parquet.js`
+### B. Pipeline dati, daemon e backfill (artefatti **non versionati**: `*.parquet`, `*.jsonl`, `.cache/`)
+- [`convert_to_parquet.js`](../scripts/convert_to_parquet.js) (`node scripts/convert_to_parquet.js [--data-dir <dir>] [--type movies|tv|all]`): converte `master_*.jsonl` (+ `promoted_*.jsonl` + `ita_annotations.jsonl`) nei file `movies.parquet` e `tv.parquet` (Apache Parquet ZSTD). Invocato dal container `tmdb-daemon`.
+- [`build-people-index.js`](../scripts/build-people-index.js) (`node scripts/build-people-index.js [--data-dir <dir>] [--db <file>]`): costruisce l'indice SQLite FTS5 `people.db` dai parquet (invocabile anche a mano; il daemon chiama `buildPeopleIndex()` direttamente).
+- [`push-diff-in-coda.js`](../scripts/push-diff-in-coda.js) (`node scripts/push-diff-in-coda.js [--file <path>] [--dry-run] [--attesa-redis <ms>]`): legge `ita_annotations.diff.json` e spinge gli eventi di cambio doppiaggio in [`src/posters/codaEventi.js`](../src/posters/codaEventi.js). Invocato da `ops/yaca-doppiaggi.sh`; idempotente via `HSETNX`, esce `0` su file assente e `1` su perdita eventi.
+- [`seed_learned_names.js`](../scripts/seed_learned_names.js) (`node scripts/seed_learned_names.js [--dry-run] [--attesa-redis <ms>]`): popola la tabella `learned_names` dai dettagli TMDB già presenti in Redis (`tmdb_details_raw:{full:,}v2:*`).
+- [`backfill-airing-anime.js`](../scripts/backfill-airing-anime.js) (`node scripts/backfill-airing-anime.js [--ids=...] [--from-file=...] [--all] [--dry-run]`): inserisce in `master_*.jsonl` + `.parquet` i titoli simulcast di `anime_airing_state` sotto la soglia `< 10` voti.
+- [`backfill-cjk-titles.js`](../scripts/backfill-cjk-titles.js) (`node scripts/backfill-cjk-titles.js [--visible-only|--all] [--dry-run]`): backfill dei titoli con caratteri CJK secondo la policy `IT → EN → JA` (esporta anche `findCompromisedIds`, usato nei test del daemon).
+- [`backfill-runtime-ignoto.js`](../scripts/backfill-runtime-ignoto.js) (`node scripts/backfill-runtime-ignoto.js [--secco|--dry-run] [--limite N]`): rilegge da TMDB i film con `runtime = 0` e li aggiorna a `null` o durata reale tramite `TmdbDumpStore.upsert` (eseguito il 28/11/2026 sui 653 film pre-fix).
+
+### C. Builder poster ERDB offline (`scripts/erdb-builder/`, artefatti **non versionati**)
+- [`scripts/erdb-builder/dump-list.js`](../scripts/erdb-builder/dump-list.js) (`node scripts/erdb-builder/dump-list.js --parquet /data/tmdb --out titoli.jsonl`): genera la lista JSONL film/serie dai parquet.
+- [`scripts/erdb-builder/dump-list-anime.js`](../scripts/erdb-builder/dump-list-anime.js) (`node scripts/erdb-builder/dump-list-anime.js --fribb fribb-mini.json --out anime.jsonl`): genera la lista JSONL Kitsu per gli anime.
+- [`scripts/erdb-builder/build.js`](../scripts/erdb-builder/build.js) (`node scripts/erdb-builder/build.js --list <file> --base <url> --out <dir>`): wrapper CLI verso [`src/posters/erdb/build.js`](../src/posters/erdb/build.js); produce i JPEG composti, `versioni.json`, `sorgenti.json` e `report.json`. (I file `.jsonl` di ingresso sono esclusi da `*.jsonl` in `.gitignore`.)
 
 ### Perché la libreria ha avuto documenti senza `itemId` (e cosa ne è stato fatto)
 
@@ -107,8 +135,8 @@ Misurato sulla libreria di produzione il **20/09/2026** (368 item): **169 docume
 Le quattro regole che tengono la libreria sane, e che vale la pena non reintrodurre:
 
 1. **Il dedup gira prima di tutto** che tocca la libreria — prima di ogni sync (Stremio e Trakt) e prima della conversione: `deduplicateUserLibrary(addonUuid)` ([LibrarySyncService.js](../src/library/ingestion/LibrarySyncService.js)) assegna `itemId = _id` ai legacy e cancella i duplicati tenendo il documento più ricco (ordine `removed` asc, `mapped` desc, `_mtime` desc: senza `removed` in testa si rischierebbe di tenere un item che l'utente ha rimosso). Passa dalla collection grezza, non dal modello: i `_id` legacy sono stringhe e mongoose le casterebbe a ObjectId, scrivendo **in silenzio** nel nulla.
-2. **Un indice unico che non si può creare non deve fermare l'avvio**: `ensureIndexesSafe()` ([UserLibraryItem.js](../src/library/models/UserLibraryItem.js#L39-L45)) tenta `init()` e, se fallisce, avvisa e prosegue. Il server parte anche con la libreria sporca.
-3. **Una copertina buona non si sovrascrive con `null`**: `preserveExistingPosters` ([LibrarySyncService.js](../src/library/ingestion/LibrarySyncService.js#L121-L131)) agisce sulle ops già costruite e, quando la risoluzione non ha prodotto nulla, ripristina la copertina già in archivio. Verificato il 20/09/2026: gli URL salvati **caricavano tutti** (host per host: 200/206), quindi il placeholder non nasce da URL morti — nasce da una perdita di copertina nel percorso di scrittura.
+2. **Un indice unico che non si può creare non deve fermare l'avvio**: `ensureIndexesSafe()` ([UserLibraryItem.js:46-52](../src/library/models/UserLibraryItem.js#L46-L52)) tenta `init()` e, se fallisce, avvisa e prosegue. Il server parte anche con la libreria sporca.
+3. **Una copertina buona non si sovrascrive con `null`**: `preserveExistingPosters` ([LibrarySyncService.js:102-140](../src/library/ingestion/LibrarySyncService.js#L102-L140)) agisce sulle ops già costruite e, quando la risoluzione non ha prodotto nulla, ripristina la copertina già in archivio. Verificato il 20/09/2026: gli URL salvati **caricavano tutti** (host per host: 200/206), quindi il placeholder non nasce da URL morti — nasce da una perdita di copertina nel percorso di scrittura.
 4. **La copertina si risolve dalla fonte più economica**: [posterResolver.js](../src/posters/posterResolver.js) prova copertina già presente → `tmdbId` ricavato dall'`itemId` o dalla mappa IMDb→TMDB (senza rete) → parquet locale → API TMDB.
 
 Contratto: [userLibraryDedup.test.js](../tests/userLibraryDedup.test.js). Finché il dedup non è stato eseguito sui dati reali, l'indice unico non esiste e il rischio duplicati è ancora aperto.

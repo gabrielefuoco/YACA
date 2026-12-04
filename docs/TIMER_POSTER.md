@@ -1,23 +1,37 @@
-# Timer Drenatore Poster: Rifare i Poster dalla Coda Eventi
+# Timer e Gestione Poster: Coda Eventi, GC e Contratto ERDB
 
-Questo documento descrive il funzionamento, l'installazione, la verifica e la disinstallazione del timer di sistema per [`src/posters/drenaCodaPoster.js`](../src/posters/drenaCodaPoster.js) su ambiente Linux (host home server `mate`).
+Questo documento descrive i due timer di sistema dedicati ai poster ([`ops/yaca-poster-eventi.*`](../ops/yaca-poster-eventi.service) per [`src/posters/drenaCodaPoster.js`](../src/posters/drenaCodaPoster.js) e [`ops/yaca-poster-gc.*`](../ops/yaca-poster-gc.service) per [`src/posters/gcPosterCache.js`](../src/posters/gcPosterCache.js)), il funzionamento della coda eventi su Redis, il contratto formale del volume `yaca_erdb_cache` ([`src/posters/volumeContract.js`](../src/posters/volumeContract.js)) e il rapporto con ERDB ([`src/posters/erdb/build.js`](../src/posters/erdb/build.js), [`ops/erdb-legion/`](../ops/erdb-legion/README.md)).
 
 ---
 
 ## 1. Cos'è e Obiettivo Operativo
 
-I poster composti sono file statici serviti dalla rotta `/erdb-poster/<file>` (`src/api/staticPosters.js`) e, finché il titolo non cambia, quel file va bene per mesi. Ma quando un titolo **diventa doppiato** (o non lo è più) quel file è vecchio, e aspettare il TTL non è un'opzione: il catalogo darebbe una risposta con la grafica sbagliata.
+I poster composti sono file statici serviti dalla rotta `/erdb-poster/<file>` ([`src/api/staticPosters.js`](../src/api/staticPosters.js)) e, finché il titolo o la locandina sorgente non cambiano, quel file va bene per mesi. Quando però un titolo **diventa doppiato** (o non lo è più), cambia locandina sorgente, oppure manca dal volume, il file va rigenerato senza attendere la scadenza naturale.
 
-Il giro di `services/doppiaggi-source` scrive a ogni passata un `ita_annotations.diff.json` con **quali titoli hanno cambiato doppiaggio**; `scripts/push-diff-in-coda.js` lo legge e mette in coda (`src/posters/codaEventi.js`, su Redis) un evento per ogni cambiamento. **`src/posters/drenaCodaPoster.js` è l'altra metà**: beve quella coda e rifà i file, uno per uno.
+### La coda eventi (`src/posters/codaEventi.js`)
+La coda vive in Redis ([`src/posters/codaEventi.js`](../src/posters/codaEventi.js)) su tre chiavi con TTL **7 giorni** (`TTL_SECONDS = 604800`):
+- `event_queue:in_attesa` (`LIST` delle chiavi `tipo|id` in ordine di arrivo);
+- `event_queue:eventi` (`HASH` `chiave -> JSON` con `{ tipo, id, badge }`, deduplica via `HSETNX`);
+- `event_queue:tentativi` (`HASH` `chiave -> conteggio fallimenti`, scarto automatico dopo `MAX_TENTATIVI = 5`).
 
-**La coda ha due produttori, non uno.** Oltre al diff, anche la rotta `/erdb-poster/<file>`: quando un file non è in cartella e l'istanza ERDB locale non lo rende entro il suo tetto di 5 s (`TIMEOUT_ERDB_MS`), la rotta risponde 404 come ha sempre risposto e **inoltra l'evento in coda** (`mettiInCoda` in `src/api/staticPosters.js`) invece di arrendersi. Il tetto di 5 s è volutamente più corto del render a freddo di un anime (8-12 s misurati, perché l'istanza ritenta sull'API degli anime irraggiungibile dal mate): senza la push quei poster resterebbero 404 per sempre, perché nessuno li produce e nessuno li chiede. Con la push il drenatore, che ha 20 s, li rende al giro dopo e la richiesta successiva arriva dalla cache. La push è lanciata e dimenticata (un guasto di Redis non può trasformarsi in un guasto della rotta) e la deduplica è della coda, quindi un utente che ricarica può ripeterla senza problemi.
+`take(n)` (default `DEFAULT_BATCH = 10`) legge gli eventi **senza rimuoverli**: restano in coda finché `done(evento)` non li chiude o `fail(evento)` non esaurisce i 5 tentativi.
 
-- **Non è un servizio sempre acceso**: una raffica breve, un lotto piccolo, poi esce. Con coda vuota costa circa **0,7 secondi**.
-- **Non lancia mai**: Redis giù, ERDB giù, evento malformato → si logga e si esce con **0**, e gli eventi restano in coda (tentativi e scarto li gestisce la coda). L'unica uscita diversa è **1**, ed è una sola: manca la base dell'istanza ERDB, cioè un errore di configurazione da correggere adesso, non un guasto da riprovare domani.
-- **Non scarica niente se non serve**: se nel lotto non c'è nessun id TMDB da mappare, la mappa anime (qualche MB di mapping) non viene nemmeno caricata.
+**La coda ha due produttori**:
+1. **Il diff dei doppiaggi**: `services/doppiaggi-source` scrive `ita_annotations.diff.json` e [`scripts/push-diff-in-coda.js`](../scripts/push-diff-in-coda.js) (eseguito a fine giro da [`ops/yaca-doppiaggi.sh`](../ops/yaca-doppiaggi.sh)) accoda un evento per ogni titolo cambiato.
+2. **La rotta `/erdb-poster/<file>` on-miss**: quando un file non è in cartella e l'istanza ERDB locale non risponde entro 5 s (`TIMEOUT_ERDB_MS` in [`src/api/staticPosters.js:67`](../src/api/staticPosters.js#L67)), la rotta risponde 404 (o 302 su `fallback` ammesso) e inoltra l'evento in coda in modalità fire-and-forget (`mettiInCoda`, riga 144). Il tetto di 5 s è volutamente più corto del render a freddo di un anime (~8,6–11,8 s misurati dal mate): il drenatore ha 20 s per completarlo al giro dopo.
 
-### Cadenza Operativa
-Gli eventi sono **10-50 al giorno**: un giro ogni **10 minuti** li smaltisce tutti entro un'ora dalla produzione del diff, e un risveglio a coda vuota costa meno di un secondo. Più stretto non servirebbe, più largo farebbe aspettare troppo un poster già enqueued.
+### Il drenatore (`src/posters/drenaCodaPoster.js`) e il GC (`src/posters/gcPosterCache.js`)
+- **Drenatore ([`src/posters/drenaCodaPoster.js`](../src/posters/drenaCodaPoster.js))**: prende fino a 10 eventi per giro, carica la mappa anime TMDB→Kitsu solo se nel lotto ci sono id TMDB (`serveMappa`), scarica il JPEG da ERDB con header `Accept: image/jpeg` e verifica i magic byte `ff d8` (`eJpeg` in [`src/posters/drenaPoster.js:68-71`](../src/posters/drenaPoster.js#L68-L71)), scrive su `<file>.<pid>-<n>.tmp` e rinomina atomicamente, aggiornando `posterIndex` e `versioni.json`. Durata **misurata** il 19/10/2026 a coda vuota: **1 s** (risoluzione systemd). Non lancia mai: Redis o ERDB giù → esce **0**; esce **1** solo se manca `ERDB_LOCAL_BASE`. Watchdog interno: 10 minuti (`DEFAULT_TIMEOUT_GIRO_MS = 600000`).
+- **Garbage Collector ([`src/posters/gcPosterCache.js`](../src/posters/gcPosterCache.js))**: mantiene sotto controllo il volume `yaca_erdb_cache` rimuovendo:
+  1. file `.tmp` orfani con età > **15 minuti** (`TMP_ORPHAN_MS`);
+  2. poster con `mtime` più vecchio di **`ttlDays` giorni** (60 gg in produzione), fino a `maxDelete`.
+  Protezioni: barriera di grazia di **60 minuti** (`WRITER_GRACE_MS`), salto esplicito di `versioni.json`, `report.json` e `sorgenti.json` (`SKIPPED_FILES`), e conservazione di qualsiasi file il cui nome non sia riconosciuto da `erdbIdDaNomeFile`. Alla cancellazione rimuove la voce anche da `posterIndex`.
+
+### Cadenze Operative
+- **Drenaggio (`yaca-poster-eventi.timer`)**: nel repo ogni **10 minuti** (`:00,10,20,30,40,50`). Gli eventi sono 10–50 al giorno e un giro a coda vuota costa ~1 s.
+- **Garbage Collector (`yaca-poster-gc.timer`)**: una volta al giorno alle **05:00** con `--max-delete 3000 --ttl-days 60`.
+  > [!NOTE]
+  > **Perché `--max-delete 3000` e non il default JS `500`**: il 28/11/2026 su `yaca_erdb_cache` sono stati misurati **109.887 file (15,9 GB)** con crescita di **~850 file/giorno**. Con il tetto a 500 il backlog cresceva di ~350 file al giorno per costruzione e la soglia dei 60 giorni non arrivava mai a incidere; `3000` supera la crescita giornaliera pur mantenendo un argine contro giri distruttivi su cartelle errate ([`ops/yaca-poster-gc.service:12-15`](../ops/yaca-poster-gc.service#L12-L15)).
 
 ---
 
@@ -40,12 +54,22 @@ Il `--dry-run` esiste per lo stesso motivo: dentro un timer un errore non gestit
 ## 3. Componenti nel Repository (`ops/`)
 
 - [`ops/yaca-poster-eventi.service`](../ops/yaca-poster-eventi.service): unità systemd `oneshot`.
-  - `EnvironmentFile=-/srv/yaca/.env`: da lì arrivano `ERDB_LOCAL_BASE` e `ERDB_CACHE_DIR`, passate dentro il container con `-e`.
-  - `ExecStart=/usr/bin/docker exec --workdir /app -e ERDB_LOCAL_BASE=… -e ERDB_CACHE_DIR=… yaca-app node src/posters/drenaCodaPoster.js`.
+  - `EnvironmentFile=-/srv/yaca/.env`: legge `ERDB_LOCAL_BASE` ed `ERDB_CACHE_DIR`, passate dentro `yaca-app` con `-e`.
+  - `ExecStart=/usr/bin/flock -n /run/yaca-poster-eventi.lock /usr/bin/docker exec --workdir /app -e ERDB_LOCAL_BASE=${ERDB_LOCAL_BASE} -e ERDB_CACHE_DIR=${ERDB_CACHE_DIR} yaca-app node src/posters/drenaCodaPoster.js`: il lock non bloccante `flock -n` impedisce che due giri sovrapposti (ad es. se ERDB o la mappa anime rallentano oltre l'intervallo del timer) processino gli stessi 10 eventi.
   - `Restart=no`: Redis o ERDB giù non fanno fallire l'unità (lo script esce 0). Se `docker` non è in `/usr/bin` sul server, va cambiato quel percorso.
-  - `TimeoutStartSec=15min`: il default (90 s) taglierebbe un giro che sta caricando la mappa anime; a tagliare sul serio c'è già il watchdog interno dello script (10 minuti).
-  - `StandardOutput/StandardError=journal`: `journalctl -u` basta.
+  - `TimeoutStartSec=15min`: lascia margine al watchdog interno dello script (`600 s`).
+  - `StandardOutput/StandardError=journal`.
 - [`ops/yaca-poster-eventi.timer`](../ops/yaca-poster-eventi.timer): timer systemd su `OnCalendar=*-*-* *:00,10,20,30,40,50:00`, con `Persistent=true` e `RandomizedDelaySec=30`.
+- [`ops/yaca-poster-gc.service`](../ops/yaca-poster-gc.service): unità systemd `oneshot` per il GC.
+  - `ExecStart=/usr/bin/docker exec --workdir /app -e ERDB_CACHE_DIR=${ERDB_CACHE_DIR} yaca-app node src/posters/gcPosterCache.js --max-delete 3000 --ttl-days 60` (`TimeoutStartSec=15min`).
+- [`ops/yaca-poster-gc.timer`](../ops/yaca-poster-gc.timer): timer systemd giornaliero alle `05:00` (`OnCalendar=*-*-* 05:00:00`, `Persistent=true`, `RandomizedDelaySec=60`).
+
+### Tabella di riferimento delle unità e gestione sovrapposizioni
+
+| Unità | `OnCalendar` | `Persistent` | `RandomizedDelaySec` | Cosa esegue (`TimeoutStartSec`) | Dove scrive | Come si verifica | Sovrapposizioni (`flock`) |
+|---|---|---|---|---|---|---|---|
+| [`yaca-poster-eventi.timer`](../ops/yaca-poster-eventi.timer) / [`.service`](../ops/yaca-poster-eventi.service) | `*-*-* *:00,10,20,30,40,50:00` ([`:8`](../ops/yaca-poster-eventi.timer#L8)) | `true` ([`:9`](../ops/yaca-poster-eventi.timer#L9)) | `30` ([`:12`](../ops/yaca-poster-eventi.timer#L12)) | `docker exec ... yaca-app node src/posters/drenaCodaPoster.js` ([`service:36`](../ops/yaca-poster-eventi.service#L36), `15min` [`:41`](../ops/yaca-poster-eventi.service#L41)) | JPEG, `versioni.json` in `ERDB_CACHE_DIR` (`/data/erdb-cache`), aggiorna `posterIndex` e coda Redis | `systemctl list-timers 'yaca-poster-*'`; `journalctl -u yaca-poster-eventi.service`; `curl -s http://127.0.0.1:7860/erdb-poster/health` | **Non bloccante (`flock -n`)**: `/usr/bin/flock -n /run/yaca-poster-eventi.lock` ([`service:36`](../ops/yaca-poster-eventi.service#L36)) — se il lock è occupato esce subito senza avviare `docker exec` *(il commento a riga 34 cita «5 minuti», il `.timer` scatta ogni 10)* |
+| [`yaca-poster-gc.timer`](../ops/yaca-poster-gc.timer) / [`.service`](../ops/yaca-poster-gc.service) | `*-*-* 05:00:00` ([`:7`](../ops/yaca-poster-gc.timer#L7)) | `true` ([`:8`](../ops/yaca-poster-gc.timer#L8)) | `60` ([`:10`](../ops/yaca-poster-gc.timer#L10)) | `docker exec ... yaca-app node src/posters/gcPosterCache.js --max-delete 3000 --ttl-days 60` ([`service:22`](../ops/yaca-poster-gc.service#L22), `15min` [`:24`](../ops/yaca-poster-gc.service#L24)) | Rimuove `.tmp` (> 15 min) e poster (`mtime` > 60 gg) in `ERDB_CACHE_DIR` e da `posterIndex` | `systemctl list-timers 'yaca-poster-*'`; `journalctl -u yaca-poster-gc.service`; `--dry-run` | **Nessun `flock`** in [`service:22`](../ops/yaca-poster-gc.service#L22): la sicurezza con scrittori concorrenti usa la barriera `WRITER_GRACE_MS` (60 min) e il salto `.tmp` < 15 min |
 
 ### Le due variabili d'ambiente
 
@@ -67,20 +91,45 @@ Il drenatore non accetta una base senza token e non ha un default di comodo: sen
 
 ---
 
+## 3-bis. Il Volume, il Contratto (`volumeContract.js`) e il Rapporto con ERDB
+
+Il volume Docker `yaca_erdb_cache` (`/data/erdb-cache`, configurabile via `ERDB_CACHE_DIR`) è l'interfaccia condivisa tra i produttori di poster e la rotta HTTP dell'app.
+
+1. **Contratto di versione ([`src/posters/volumeContract.js`](../src/posters/volumeContract.js))**:
+   - Ogni produttore (`erdb-builder`, `drena-coda-poster`, e `static-posters` al primo render on-miss se assente) scrive atomicamente `versioni.json` nel volume:
+     - `contratto: 1`, `schemaVersion: 1`;
+     - `versioni.disegno`: hash `BADGE_IMG_VERSION` calcolato sui byte del font in [`src/stremio/formatters/posterBadgeVersion.js:11-24`](../src/stremio/formatters/posterBadgeVersion.js#L11-L24);
+     - `versioni.convenzione: "calcolaVersionePoster"`.
+   - `GET /erdb-poster/health` e `GET /erdb-poster/versioni` ([`src/api/staticPosters.js:239-256`](../src/api/staticPosters.js#L239-L256)) rispondono `200` se la directory esiste e `versioni.disegno === BADGE_IMG_VERSION`, altrimenti `503`.
+   - Quando un poster richiesto da `/erdb-poster/:file` manca dopo il tentativo su ERDB, `registraRichiestaPoster` logga `[StaticPosters] ANOMALIA: poster richiesto non presente nel volume: <fileName>` e lo registra nel buffer circolare `ultimiMancanti` (max 50 voci, esposto in `/erdb-poster/health` e nel semaforo `GET /api/admin/ingestion-status`).
+
+2. **Mappa delle sorgenti ([`src/posters/sorgenti.js`](../src/posters/sorgenti.js))**:
+   - L'hash del nome file (`calcolaVersionePoster({ erdbId, badge, source })`) include il token canonico dell'immagine TMDB (`estraiTokenSorgente`, es. `/abc123.jpg` → `abc123`).
+   - Poiché la coda `codaEventi` trasporta solo `{ tipo, id, badge }` (senza `source`), `sorgenti.json` nel volume salva la mappa `erdbId -> token` (`MAX_SORGENTI_KEYS = 200000`, cache RAM TTL `60 s`). Così `drenaCodaPoster`, [`posterDaEvento.js`](../src/posters/posterDaEvento.js) e [`libraryPosterRefresh.js`](../src/posters/libraryPosterRefresh.js) producono esattamente lo stesso nome file richiesto da `StremioFormatter`.
+
+3. **Indice in RAM ([`src/posters/posterIndex.js`](../src/posters/posterIndex.js))**:
+   - Mantiene in memoria un `Set<string>` dei file presenti in `ERDB_CACHE_DIR` (caricato via `readdir` asincrono), evitando decine di `fs.statSync` bloccanti a ogni pagina di catalogo. Viene tenuto aggiornato da `drenaPoster.scrivi` (`aggiungi`) e `gcPosterCache` (`rimuovi`).
+
+4. **Rapporto con ERDB ([`src/posters/erdb/build.js`](../src/posters/erdb/build.js) e [`ops/erdb-legion/`](../ops/erdb-legion/README.md))**:
+   - [`src/posters/erdb/build.js`](../src/posters/erdb/build.js) è l'unica fonte di verità per la nomenclatura (`posterFileName`, `posterUrl`, `sanitizeErdbId`, `sanitizePart`) e per la build batch offline invocata da [`scripts/erdb-builder/build.js`](../scripts/erdb-builder/build.js) sulle liste generate da [`dump-list.js`](../scripts/erdb-builder/dump-list.js) e [`dump-list-anime.js`](../scripts/erdb-builder/dump-list-anime.js).
+   - [`ops/erdb-legion/`](../ops/erdb-legion/README.md) conserva le patch storiche per l'immagine patchata `erdb-patch:0.7.5` ([`erdb-badge.patch`](../ops/erdb-legion/patch/erdb-badge.patch) per `customBadge` e [`erdb-formato.patch`](../ops/erdb-legion/patch/erdb-formato.patch) per il supporto `Accept: image/jpeg`). Gli script one-shot di prefill su Legion sono stati rimossi il 28/11/2026 (`526400ae`).
+
+---
+
 ## 4. Installazione sul Server (`mate`)
 
 Dalla cartella principale del progetto sul server (`/srv/yaca`):
 
 ```bash
 # 1. Copiare le unità systemd nella directory di sistema
-sudo cp /srv/yaca/ops/yaca-poster-eventi.service /etc/systemd/system/
-sudo cp /srv/yaca/ops/yaca-poster-eventi.timer /etc/systemd/system/
+sudo cp /srv/yaca/ops/yaca-poster-eventi.service /srv/yaca/ops/yaca-poster-eventi.timer \
+        /srv/yaca/ops/yaca-poster-gc.service /srv/yaca/ops/yaca-poster-gc.timer /etc/systemd/system/
 
 # 2. Ricaricare la configurazione di systemd
 sudo systemctl daemon-reload
 
-# 3. Abilitare e avviare il timer
-sudo systemctl enable --now yaca-poster-eventi.timer
+# 3. Abilitare e avviare entrambi i timer
+sudo systemctl enable --now yaca-poster-eventi.timer yaca-poster-gc.timer
 ```
 
 Prima conviene accertarsi che `ERDB_LOCAL_BASE` e `ERDB_CACHE_DIR` siano nel `/srv/yaca/.env` (vedi §3): senza la base il primo giro esce 1 e lo dice.
@@ -89,25 +138,26 @@ Prima conviene accertarsi che `ERDB_LOCAL_BASE` e `ERDB_CACHE_DIR` siano nel `/s
 
 ## 5. Verifica e Monitoraggio
 
-### 5.1 Verifica dello stato del Timer
+### 5.1 Verifica dello stato dei Timer e del Volume
 ```bash
-systemctl list-timers yaca-poster-eventi.timer
-# oppure
-systemctl status yaca-poster-eventi.timer
+systemctl list-timers 'yaca-poster-*'
+curl -s http://127.0.0.1:7860/erdb-poster/health | jq .
 ```
 
 ### 5.2 Esecuzione manuale di prova
-Per innescare immediatamente un ciclo senza attendere i dieci minuti:
+Per innescare immediatamente un ciclo senza attendere lo scatto del timer:
 ```bash
-# Tramite systemd
+# Drenatore tramite systemd o direttamente nel container
 sudo systemctl start yaca-poster-eventi.service
-
-# Oppure, come fa la unit, direttamente nel container
 cd /srv/yaca && docker exec --workdir /app yaca-app node src/posters/drenaCodaPoster.js
+
+# GC (prima sempre con --dry-run!)
+cd /srv/yaca && docker exec --workdir /app yaca-app node src/posters/gcPosterCache.js --dry-run --max-delete 3000 --ttl-days 60
+sudo systemctl start yaca-poster-gc.service
 ```
 
 ### 5.3 Prova a mano senza toccare nulla (`--dry-run`)
-Il `--dry-run` prende gli eventi e **dice** quali file scriverebbe: nessun download, nessuna scrittura, nessun `done`/`fail`. Serve a verificare base e cartella **prima** di lasciare girare il timer:
+Il `--dry-run` sul drenatore prende gli eventi e **dice** quali file scriverebbe: nessun download, nessuna scrittura, nessun `done`/`fail`:
 ```bash
 cd /srv/yaca && docker exec --workdir /app \
   -e ERDB_LOCAL_BASE="$(grep '^ERDB_LOCAL_BASE=' /srv/yaca/.env | cut -d= -f2-)" \
@@ -116,19 +166,19 @@ cd /srv/yaca && docker exec --workdir /app \
 Se la coda è vuota l'ultima riga è `coda vuota: niente da rifare`. Altrimenti elenca un `da rifare <file> (n/N)` per ogni file che il giro vero avrebbe scritto.
 
 ### 5.4 Controllo dei Log
-Il log del drenatore finisce tutto nel journal della unit (stdout e stderr):
+Il log di entrambi i servizi finisce nel journal delle rispettive unit:
 ```bash
-# Ultime righe dell'ultimo giro
 journalctl -u yaca-poster-eventi.service -n 100 --no-pager
-
-# Solo dalla unit appena abilitata
-journalctl -u yaca-poster-eventi.service -f
+journalctl -u yaca-poster-gc.service -n 100 --no-pager
 ```
-**Se non funziona, il primo posto da guardare è questo.** La riga di chiusura di ogni giro è il riepilogo:
+La riga di chiusura di ogni giro del drenatore è il riepilogo:
 ```
 [Drena] 6 presi, 6 resi, 0 falliti — out=/data/erdb-cache
 ```
-e, quando qualcosa non torna, dice perché: `motivi: http_404=6, timeout=2`, `avvisi: redis=1`, `mappa anime NON pronta (store_non_pronto su 4 eventi…)`. **`avvisi: redis=1` non è una coda vuota**: è una coda che non si è potuta leggere, e la differenza è tutta lì.
+e, quando qualcosa non torna, dice perché: `motivi: http_404=6, timeout=2`, `avvisi: redis=1`, `mappa anime NON pronta (store_non_pronto su 4 eventi…)`. **`avvisi: redis=1` non è una coda vuota**: è una coda che non si è potuta leggere.
+
+> [!NOTE]
+> Nel messaggio d'errore per `ERDB_LOCAL_BASE` mancante ([`src/posters/drenaCodaPoster.js:56`](../src/posters/drenaCodaPoster.js#L56)) il testo cita ancora il vecchio nome `yaca-drena` per `systemctl`/`journalctl`: l'unità reale è `yaca-poster-eventi.service`.
 
 ### 5.5 Quando qualcosa non funziona
 | Cosa si vede | Cosa significa | Cosa fare |
@@ -147,12 +197,13 @@ e, quando qualcosa non torna, dice perché: `motivi: http_404=6, timeout=2`, `av
 Per disattivare e rimuovere completamente il timer dal server:
 
 ```bash
-# 1. Arrestare e disabilitare il timer
-sudo systemctl stop yaca-poster-eventi.timer
-sudo systemctl disable yaca-poster-eventi.timer
+# 1. Arrestare e disabilitare i timer
+sudo systemctl stop yaca-poster-eventi.timer yaca-poster-gc.timer
+sudo systemctl disable yaca-poster-eventi.timer yaca-poster-gc.timer
 
 # 2. Rimuovere i file di configurazione systemd
-sudo rm -f /etc/systemd/system/yaca-poster-eventi.service /etc/systemd/system/yaca-poster-eventi.timer
+sudo rm -f /etc/systemd/system/yaca-poster-eventi.service /etc/systemd/system/yaca-poster-eventi.timer \
+           /etc/systemd/system/yaca-poster-gc.service /etc/systemd/system/yaca-poster-gc.timer
 
 # 3. Ricaricare systemd
 sudo systemctl daemon-reload

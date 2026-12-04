@@ -1,302 +1,273 @@
-# Motore delle Raccomandazioni: Servizio, Contratto HTTP e Modulo Pool
+# Motore delle Raccomandazioni: Servizio, Contratto HTTP e Confini
 
-Questo documento definisce l'architettura tecnica del motore di raccomandazione a grafo di YACA, il suo contratto di comunicazione HTTP tra il servizio Python e l'applicazione Node.js, l'incapsulamento della composizione dei cataloghi nel modulo Pool, e l'elenco delle trappole architetturali già pagate durante la transizione (Ticket 01, 07, 08, 12, 18, 46).
+Questo documento descrive per chi sviluppa o gestisce YACA l'architettura runtime del servizio delle raccomandazioni in Python, il contratto HTTP reale tra applicazione Node e servizio grafo, gli artefatti serviti, le regole di degrado, le misure storiche di runtime e le trappole già pagate. Per il *perché* matematico della ricetta, i pesi dei canali e i parametri misurati vedi [`ENGINE.md`](ENGINE.md); per il comportamento interno di `src/pool/` (impressioni, decadimento, filtraggio e idratazione) vedi [`ALGORITHMS.md`](ALGORITHMS.md).
 
 ---
 
 ## 🏛️ 1. Architettura dei Confini
 
-A partire dalla ristrutturazione architetturale di ottobre 2026, il calcolo delle raccomandazioni basate sui mondi e sulla diffusione del grafo è stato separato dal runtime Node:
+Nell'ecosistema YACA convivono due mondi distinti che usano la parola «grafo», più un lato storico denso archiviato. Confonderli porta a cercare gli endpoint o i file nel posto sbagliato:
+
+1. **Servizio HTTP runtime delle raccomandazioni (`yaca-graph`)** — [`services/graph/servizio.py`](../services/graph/servizio.py), porta `7862`, `mem_limit: 512m` in [`docker-compose.yml:73-100`](../docker-compose.yml#L73-L100): espone `GET /health`, `POST /scaffali` (contratto v2) e `POST /vicini` (contratto v2). Carica in sola lettura gli artefatti preparati da `/srv/yaca/services/graph/data:/app/services/graph/data:ro` ([`docker-compose.yml:92`](../docker-compose.yml#L92)). In produzione punta di default a **V46** via `YACA_TRANSIZIONE_PATH` e `YACA_VICINI_PATH` ([`docker-compose.yml:85-86`](../docker-compose.yml#L85-L86); stessi default in [`servizio.py:126-140`](../services/graph/servizio.py#L126-L140)), mantenendo i file V45 su disco e il fallback sulle variabili `V45_*` per rollback immediato ([`servizio.py:104-109`](../services/graph/servizio.py#L104-L109), [`Dockerfile:15-18`](../services/graph/Dockerfile#L15-L18)).
+2. **Costruttore offline del grafo gerarchico delle keyword (`services/keyword-graph`)** — [`services/keyword-graph/build_graph.py`](../services/keyword-graph/build_graph.py): tool manuale una-tantum (correttamente assente da `docker-compose.yml`, vedi [`services/keyword-graph/README.md:6-8`](../services/keyword-graph/README.md#L6-L8)) che genera [`src/data/hierarchical_graph.json`](../src/data/hierarchical_graph.json) (`build_graph.py:520`; struttura a 7 chiavi e versione `"2.3"` / 6.125 keyword attestate in [`services/keyword-graph/README.md:23-32`](../services/keyword-graph/README.md#L23-L32), mentre il template in [`build_graph.py:502`](../services/keyword-graph/build_graph.py#L502) riporta ancora `"2.0"`). È consumato a runtime da Node per la navigazione gerarchica delle keyword (`src/indice/HierarchicalGraph.js`) e offline dall'ingestione Trakt (`services/graph/upstream/spazi-trakt.py:128`). Il vecchio `graph_data.json` è stato rimosso il 23/07/2026 (`README.md:34-35`).
+3. **Studente denso e collocatore fuori canone (`services/graph_dense/` e `data/collocatore/`)** — [`services/graph_dense/`](../services/graph_dense/) contiene oggi cache di embedding storici e uno shim legacy (`build_graph.py` che delega a `graph.build.pipeline`), mentre i moduli di training sperimentali sono archiviati in `.scratch/graph_dense-archive/` ([`services/graph_dense/README.md:1-24`](../services/graph_dense/README.md#L1-L24)). Sul grafo vivo il modello denso agisce in due punti: offline alimenta l'arco `RRFST` nella fusione del triangolo, e per i titoli usciti dopo il freeze del canone a 76.497 nodi produce il sidecar JSON [`collocati.json`](../services/graph/data/collocatore/collocati.json), montato `:ro` in `yaca-app` ([`docker-compose.yml:55`](../docker-compose.yml#L55)) e letto da [`src/pool/semiNuovi.js`](../src/pool/semiNuovi.js) per espandere i semi sconosciuti prima della chiamata al servizio Python.
+
+> **Superata il 26/11/2026** (chiusura contratto v1 e rimozione runtime V10, [services/graph/README.md:22](../services/graph/README.md#L22)): `POST /raccomanda`, `POST /`, il modulo `motore.py` (spostato in `services/graph/_archivio-v10/`), il modello a 10 famiglie hero fisse (`HERO_STRATEGIES`) e il design a bolle `il_tuo_mondo`/`un_passo_fuori` non fanno più parte del servizio runtime.
 
 ```
-+-------------------------------------------------------------------------------+
-| CONTAINER yaca-app (Node.js)                                                  |
-|                                                                               |
-|  [Stremio Request]                                                            |
-|          |                                                                    |
-|          v                                                                    |
-|  [src/stremio/catalogHandler.js] -> [src/stremio/hybridServing.js]            |
-|          |                                                                    |
-|          v (cache-miss, non a ogni richiesta)                                 |
-|  [src/pool/composer.js] -> [src/pool/index.js] (getHeroPool: porta unica)    |
-|     |                                                                         |
-|     +--> [HERO_STRATEGIES]: graph_rows (unica strategia hero, additiva)       |
-|               |                                                               |
-|               v                                                               |
-|          [src/clients/graphClient.js] (Client HTTP axios, timeout 10s)         |
-+---------------+---------------------------------------------------------------+
-                |
-                | HTTP POST /scaffali (le righe del feed, JSON, porta 7862)
-                | HTTP POST /vicini   (i vicini dalla matrice precalcolata)
-                | HTTP GET  /health   (hash artefatto & ricetta in <1 ms)
-                v
-+-------------------------------------------------------------------------------+
-| CONTAINER yaca-graph (Python 3)                                               |
-|                                                                               |
-|  [services/graph/servizio.py] (HTTPServer nativo, single worker)              |
-|          |                                                                    |
-|          v                                                                    |
-|  [services/graph/runtime/engine.py] + [interessi.py] + [camminata.py]          |
-|          |                                                                    |
-|          v                                                                    |
-|  Volume read-only: /app/services/graph/data (:ro)                             |
-|  (/srv/yaca/services/graph/data sull'host mate - 138 MB artefatti numpy)      |
-+-------------------------------------------------------------------------------+
+┌────────────────────────────────────────────────────────────────────────────┐
+│                   APPLICAZIONE NODE.JS (yaca-app)                          │
+│                                                                            │
+│  src/stremio/shelvesResolver.js & src/pool/index.js (righeDelGrafo)        │
+│    ├─ espandiSemi (src/pool/semiNuovi.js <- collocati.json :ro)            │
+│    ├─ cache scaffali RAM+Redis (shelvesCache, CHIAVE_VERSIONE=2)          │
+│    └─ catalogDefinitionsFromShelves (src/catalog/registry.js)              │
+│                                                                            │
+│  src/ricerca/compilatore.js (semiDaGrafo)                                  │
+│                                                                            │
+│  src/clients/graphClient.js (timeout 10 s, cache /health 60 s)             │
+│    ├─ sanitizeScaffaliSeed (whitelist ALLOWED_SEED_KEYS)                   │
+│    ├─ POST /scaffali  ───────┐                                             │
+│    ├─ POST /vicini    ───────┼───────┐                                     │
+│    └─ GET  /health    ───────┼───────┼──────┐                              │
+└──────────────────────────────┼───────┼──────┼──────────────────────────────┘
+                               ▼       ▼      ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                SERVIZIO PYTHON (yaca-graph :7862, mem_limit: 512m)         │
+│                services/graph/servizio.py                                  │
+│                                                                            │
+│  ┌──────────────────────────────────────────────────────────────────────┐  │
+│  │ MOTORE V46 SERVITO (rollback immediato a V45 via env)                │  │
+│  │  • runtime/engine.py  : Engine.carica_transizione (PPR su ~1,6M archi)│  │
+│  │  • interessi.py       : clustering personale 12 passaggi + policy P2 │  │
+│  │  • tassonomia.py      : 36 etichette TF-IDF / fallback "Perché..."   │  │
+│  │  • assi.py            : filtro moltiplicativo tono / complessità     │  │
+│  │  • kids.py            : blacklist 400 keyword TMDB                   │  │
+│  └──────────────────────────────────────────────────────────────────────┘  │
+│                                      ▲                                     │
+│                                      │ lettura startup / lazy (:ro)        │
+│  /app/services/graph/data/ (bind mount da /srv/yaca/services/graph/data)   │
+│    ├─ v46-transizione/transizione-pota16.npz  (9,5 MB)                     │
+│    ├─ v46-vicini100/vicini-top100.npz         (43 MB)                      │
+│    ├─ assi-canone.npz                         (~94 KB)                     │
+│    ├─ kw-tfidf/                               (vocabolario + TF-IDF)       │
+│    ├─ keyword-bambini/blacklist.json          (400 keyword)                │
+│    └─ metadati-canone.npz                     (VOT, VAVE, POP, ANNO, ...)  │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Principi Guida del Confine
-1. **Separazione dei ruoli**: Il motore Python decide *dove guardare e in che ordine* (liste di titoli ordinate per punteggio di attivazione); il prodotto Node decide *cosa e come mostrare* (arricchimento TMDB, poster, badge, lingue, dedup e paginazione tramite [src/stremio/idratazione.js](../src/stremio/idratazione.js)).
-2. **Invocazione al cache-build**: Il servizio grafo viene interrogato esclusivamente in occasione della costruzione dei pool memorizzati (`buildSharedHeroCatalogs` in [src/pool/index.js](../src/pool/index.js#L328)), mai sul percorso caldo di una singola richiesta catalogo di Stremio.
-3. **Internalizzazione dell'artefatto**: L'artefatto del grafo non è più un file monolitico tracciato in git letto dal backend Node (come era l'antico artefatto JS `bolle.json`), ma un dettaglio binario interno al modulo Python (`services/graph/data/` montato da `/srv/yaca/services/graph/data` sull'host).
+### Perché `build/`, `recipes/` e `data/` restano fuori dal container runtime
+
+In [`docker-compose.yml:74-79`](../docker-compose.yml#L74-L79) `yaca-graph` usa esclusivamente un'immagine preconfezionata (`image: ghcr.io/...`, nessun blocco `build:` nel compose) e `.dockerignore` esclude `build/`, `recipes/` e `data/` ([`services/graph/README.md:125`](../services/graph/README.md#L125)). Il server di produzione non possiede il codice costruttore né le dipendenze di training (PyTorch, transformers, Qwen), non esegue mai build del grafo o addestramenti dello studente e legge gli artefatti preparati da un mount read-only.
 
 ---
 
 ## 📡 2. Il Contratto HTTP del Servizio (`services/graph/servizio.py`)
 
-Il servizio risponde su porta `7862` (configurabile tramite variabile d'ambiente `PORT`, default in [services/graph/servizio.py:302](../services/graph/servizio.py#L302)). Non richiede librerie esterne complesse, sfruttando il server `http.server.HTTPServer` standard di Python con single-worker sincrono.
+Il servizio HTTP in [`services/graph/servizio.py:939-1013`](../services/graph/servizio.py#L939-L1013) espone **tre** rotte vive. Qualsiasi altra rotta GET o POST (incluse le storiche `POST /raccomanda` e `POST /`, rimosse il **26/11/2026**) risponde HTTP `404` con `{"ok":false,"errore":"not found"}`.
 
-### 2.1 Endpoint `GET /health` (Emendamento E3)
-- **Implementazione**: [services/graph/servizio.py:225-240](../services/graph/servizio.py#L225-L240).
-- **Latenza di risposta**: **0.25 ms** (misurato a caldo; stringa JSON pre-serializzata in RAM all'avvio in [services/graph/servizio.py:280-288](../services/graph/servizio.py#L280-L288)).
-- **Scopo doppio**:
-  1. Funge da healthcheck per Docker/compose (`start_period: 10s`), impedendo al server Node di inviare traffico prima del caricamento in memoria.
-  2. Espone l'impronta di versione dell'artefatto e della ricetta:
-     ```json
-     {
-       "ok": true,
-       "contratto": 1,
-       "versioni": {
-         "artefatto": "f8a92...",
-         "ricetta": "e12c4..."
-       }
-     }
-     ```
-  3. Il client Node [src/clients/graphClient.js:37](../src/clients/graphClient.js#L37) interroga `/health` memorizzando la risposta in RAM per **60 secondi** (`HEALTH_CACHE_TTL_MS = 60000`). La versione viene incorporata direttamente nella chiave di cache delle raccomandazioni: quando l'artefatto viene aggiornato sul motore e il servizio riavviato, la cache del prodotto decade automaticamente senza riavviare l'app.
+### A. `GET /health` ([`servizio.py:950-960`](../services/graph/servizio.py#L950-L960))
 
-### 2.2 Endpoint `POST /vicini` (la matrice precalcolata)
+Costruita da [`costruisci_health_payload`](../services/graph/servizio.py#L340-L361) e [`stato_artefatti`](../services/graph/servizio.py#L249-L337): restituisce **HTTP 200** se `artefatti.transizione.loaded == true`, altrimenti **HTTP 503** ([`servizio.py:344, 952`](../services/graph/servizio.py#L344)). Origine di ciascun campo:
+- `ok`: booleano (`artefatti.transizione.loaded`, [`servizio.py:344`](../services/graph/servizio.py#L344));
+- `contratto`: intero fisso `1` ([`servizio.py:354`](../services/graph/servizio.py#L354));
+- `versioni.artefatto`: `engine.artefatto` da [`provenance.chiave_cache(path, pota=pota)`](../services/graph/provenance.py#L111-L122) ([`engine.py:274`](../services/graph/runtime/engine.py#L274)), oppure `null` se il motore non è caricato ([`servizio.py:346-350`](../services/graph/servizio.py#L346-L350));
+- `versioni.ricetta`: [`parametri.impronta()`](../services/graph/parametri.py#L467-L478) (primi 16 hex dello SHA-256 di `SCHEDA`, [`servizio.py:357`](../services/graph/servizio.py#L357));
+- `artefatti`: 6 voci (`transizione`, `vicini`, `assi`, `tassonomia`, `blacklist`, `grafo_v45`), ognuna con `present`, `path`, `sha` (primi 16 hex di `_provenance.sha256` o `sha256_file` da [`_estrai_sha_da_npz`](../services/graph/servizio.py#L231-L246); per `blacklist` da [`estrai_sha_blacklist`](../services/graph/kids.py#L82-L107)), `provenance` (uguale a `sha`) e `loaded`; `tassonomia` espone anche `vocab_path` ([`servizio.py:320`](../services/graph/servizio.py#L320)), `grafo_v45` ha `loaded: false` fisso e `note` ([`:329-336`](../services/graph/servizio.py#L329-L336));
+- `scarti_semi`: copia di `_SCARTI_GIORNO` (`{ giorno, film, serie, totale }`, [`servizio.py:62-76, 360`](../services/graph/servizio.py#L62-L76)), azzerato al cambio data UTC in `_registra_scarti`.
 
-I vicini di uno o più titoli, **letti dalla matrice** `vicini-top100.npz` (top-100 pesati per
-titolo, costruita offline). Non calcola niente: prende le righe dei semi, somma i pesi (chi è vicino
-a più semi sale), toglie i semi e filtra per medium.
-
-```
-POST /vicini
-  { semi: [{ tmdbId: 157336, medium: "movie" }], medium: "movie", cap: 60 }
-
-→ { contratto: 2,
-    versioni: { artefatto, ricetta, input },   // sha del triangolo da cui nasce la matrice
-    semi: { n: 1, scartati: 0 },
-    vicini: [{ tmdbId: 27205, medium: "movie", punteggio: 3.83 }, …],
-    motivi: [] }
+```json
+{
+  "ok": true,
+  "contratto": 1,
+  "versioni": { "artefatto": "transizione-pota16.npz", "ricetta": "1a2b3c4d5e6f7890" },
+  "artefatti": {
+    "transizione": { "present": true, "path": "...", "sha": "...", "provenance": "...", "loaded": true },
+    "vicini":      { "present": true, "path": "...", "sha": "...", "provenance": "...", "loaded": true },
+    "assi":        { "present": true, "path": "...", "sha": "...", "provenance": "...", "loaded": true },
+    "tassonomia":  { "present": true, "path": "...", "sha": "...", "provenance": "...", "loaded": true, "vocab_path": "..." },
+    "blacklist":   { "present": true, "path": "...", "sha": "...", "provenance": "...", "loaded": true },
+    "grafo_v45":   { "present": false, "path": "...", "sha": null,  "provenance": null,  "loaded": false,
+                     "note": "non letto a runtime (sostituito da transizione-pota16.npz e vicini-top100.npz)" }
+  },
+  "scarti_semi": { "giorno": "2026-11-28", "film": 0, "serie": 0, "totale": 0 }
+}
 ```
 
-- **Costo**: 0,02 ms per un seme, ~0,8 ms con tre (contro i 32 ms di PageRank su 60 semi).
-- **Semi fuori canone**: 200 con `motivi: ["semi fuori dal canone"]` e `semi.scartati`, non un errore.
-- **Medium**: i vicini di un film sono quasi tutti film (il grafo è omogeneo per medium per
-  costruzione, P2): chiedere le *serie* vicine di un film può dare zero. Non è un guasto; per le
-  controparti dell'altro medium il motore usa l'affinità (`calcola_sim_affinity`), non questa rotta.
-- **Allineamento**: la provenienza della matrice dichiara lo sha256 del triangolo da cui è nata;
-  `test_vicini.py` lo confronta col triangolo servito. Se il grafo cambia e la matrice no, il test
-  lo dice.
+### B. `POST /scaffali` ([`servizio.py:989-1008`](../services/graph/servizio.py#L989-L1008), [`esegui_scaffali`](../services/graph/servizio.py#L536-L936))
 
-> [!IMPORTANT]
-> **La rotta v1 `POST /raccomanda` (e il suo alias `POST /`) non esiste più** (26/11/2026): nessun
-> client la chiamava, e il suo payload — `il_tuo_mondo` / `un_passo_fuori`, i due blocchi in cui
-> tagliava la classifica — era un nome del prodotto, non una semantica. La ricerca usa `/vicini`;
-> il feed usa `/scaffali`.
+È il motore vivo della home/feed personalizzato (contratto versione `2`). Esegue clustering personale in 12 passaggi su `vicini-top100.npz`, nomina i filoni con `TASSONOMIA_36` (o fallback «Perché hai visto»), applica separazione rigorosa per medium (policy P2), ammette controparti dell'altro medium a soglia $\tau = 2,5\%$ e diffonde tramite PPR su `transizione-pota16.npz` con eventuale filtro su `tono`, `complessita`, `kids` e `anime`.
 
-### 2.3 Chi usa cosa
+**Payload atteso (`application/json`)**:
+```json
+{
+  "semi": [
+    { "key": "movie:603", "plays": 2, "eta_giorni": 12, "tipo": "loved" },
+    { "tmdbId": 1396, "medium": "series", "plays": 1, "frazione": 0.85, "watched": true }
+  ],
+  "medium": "movie",
+  "n": 16,
+  "cap": 60,
+  "esclusi": ["movie:155", 27205],
+  "tono": 0.0,
+  "complessita": 0.0,
+  "kids": false,
+  "opzioni": {
+    "tono": 0.0,
+    "complessita": 0.0,
+    "filtri": { "anime": "exclude", "kids": false }
+  }
+}
+```
 
-| Consumatore | Rotta | Perché |
+- **Validazione rigorosa dei semi (`ALLOWED_SEED_KEYS`, [`servizio.py:120-123, 678-699`](../services/graph/servizio.py#L120-L123))**: sono ammesse esclusivamente le chiavi `key`, `tmdbId`, `tmdb_id`, `medium`, `plays`, `frazione`, `tipo`, `tipi`, `eta_giorni`, `watched`, `library_only`. Qualsiasi chiave extra (es. `peso`, `recente`, `da_titolo_nuovo`) causa **HTTP 400** esplicito. `key` richiede prefisso `movie:<id>` o `tv:<id>`; se manca `key`, `medium` è obbligatorio con `tmdbId`.
+- **`n` e `cap`**: in Python `n` default è `8` ([`servizio.py:556`](../services/graph/servizio.py#L556)), `cap` default è `60` ([`:566`](../services/graph/servizio.py#L566)); Node invia `n = 16` (`SCAFFALI_PER_MODALITA` in [`src/cache/shelfKey.js:32`](../src/cache/shelfKey.js#L32)), mentre il tetto rigido di sicurezza del motore è `MAX_SCAFFALI_SERVITI = 24` ([`interessi.py:58`](../services/graph/interessi.py#L58)).
+- **Filtri `kids` e `anime`**: accettati a root o dentro `opzioni` / `opzioni.filtri` ([`servizio.py:650-662`](../services/graph/servizio.py#L650-L662)). Applicati sui candidati **prima** di restituire gli scaffali: eventuali righe rimaste senza `titoli` vengono omesse invece di essere dichiarate vuote ([`:882-902`](../services/graph/servizio.py#L882-L902)).
+
+**Specifica campi in ingresso e codici di errore (`POST /scaffali`)**:
+
+| Campo | Obbligatorio | Ammesso / Default | Rifiuto / Limite (`servizio.py`) |
+|---|---|---|---|
+| `semi` | **Sì** | `list` di oggetti con sole chiavi in `ALLOWED_SEED_KEYS` (`:120-123`); `[]` → `200` vuoto (`:665-675`) | Assente o non lista → `400` (`:545-547`); chiave extra o `key`/`tmdbId`/`plays`/`frazione`/`eta_giorni`/`watched`/`library_only`/`tipo`/`tipi` invalidi → `400` (`:680-767`); nessun limite sul numero di semi |
+| `medium` | No | `"movie"`, `"series"`, `"tv"` (`"tv"` → `"series"`) | Altri valori → `400` (`:549-554`) |
+| `n` | No | Intero `>= 1` (default `8`, `:556`) | Booleano, `< 1`, non numerico → `400` (`:557-564`); output troncato a `MAX_SCAFFALI_SERVITI = 24` ([`interessi.py:1293`](../services/graph/interessi.py#L1293)) |
+| `cap` | No | Intero `>= 1` (default `60`, `:566`) | Booleano, `< 1`, non numerico → `400` (`:567-574`); nessun clamp superiore in `servizio.py` |
+| `esclusi` | No | `list` di `str \| int` (gli interi espandono `movie:<id>` e `tv:<id>`, `:802-809`) | Non lista o elementi non `str \| int` → `400` (`:577-582`) |
+| `tono` / `cozy` | No | Numero in `[-1.0, 1.0]` (default `0.0`, letto in root o `opzioni`) | Booleano, `NaN`, fuori range → `400` (`:584-599`) |
+| `complessita` | No | Numero in `[-1.0, 1.0]` (default `0.0`, letto in root o `opzioni`) | Booleano, `NaN`, fuori range → `400` (`:600-613`) |
+| `kids` | No | `bool` o `"true"`/`"1"`/`"yes"` (default `false`, root/`opzioni`/`filtri`) | Altri valori trattati come `false` (`:80-97, 650`) |
+| `anime` | No | `"only"` \| `"exclude"` (root/`opzioni.filtri`/`filtri`) | Altri valori ignorati come `None` (`:652-659`) |
+
+Codici di risposta `POST /scaffali`: **`200`** successo ([`:666, 936`](../services/graph/servizio.py#L936)), **`400`** JSON malformato ([`:994-999`](../services/graph/servizio.py#L994-L999)) o validazione payload/semi ([`:542-767`](../services/graph/servizio.py#L542-L767)), **`503`** artefatti mancanti/non caricati (`transizione` `:616-625`, `vicini` `:628-637`, `assi` `:640-648`, `blacklist` con `kids=true` `:660-662`), **`500`** eccezione interna di `interessi.scaffali` ([`:826-827`](../services/graph/servizio.py#L826-L827)).
+
+**Risposta HTTP 200**:
+```json
+{
+  "ok": true,
+  "contratto_versione": 2,
+  "scaffali": [
+    {
+      "catalog_id": "yaca_...",
+      "nome": "Thriller psicologici",
+      "nome_display": "...",
+      "nome_fonte": "tassonomia",
+      "confidenza": 0.782,
+      "medium": "movie",
+      "anime": false,
+      "slot": 1,
+      "semi_rappresentativi": [{ "titolo": "...", "anno": 2010, "tmdbId": 11324, "plays": 2.0, "eta_giorni": 12.0 }],
+      "semi_membri": [{ "titolo": "...", "anno": 2010, "tmdbId": 11324, "medium": "movie" }],
+      "titoli": [{ "key": "movie:27205", "tmdbId": 27205, "medium": "movie", "punteggio": 0.041234, "anime": false }]
+    }
+  ],
+  "statistiche": { "semi_totali": 476, "semi_coperti": 389, "righe": 16 },
+  "diagnostica": { "semi_fuori_canone": 2, "semi_scartati": ["movie:1234567"] }
+}
+```
+La chiave `diagnostica` compare **solo** se almeno un seme era fuori canone (al più i primi 20 in `semi_scartati`, [`servizio.py:928-935`](../services/graph/servizio.py#L928-L935)). Se `semi` in ingresso è `[]`, risponde `200` con `scaffali: []` ([`:665-675`](../services/graph/servizio.py#L665-L675)).
+
+### C. `POST /vicini` ([`servizio.py:968-987`](../services/graph/servizio.py#L968-L987), [`esegui_vicini`](../services/graph/servizio.py#L434-L533))
+
+Sostituisce il vecchio uso di `POST /raccomanda` per la ricerca *«simile a»*. **Non esegue PageRank**: legge direttamente le righe dei semi dalla matrice precalcolata `vicini-top100.npz`, normalizzando ciascun seme per la propria somma di riga `_W_AFF_DEG` (`1,0` di massa per seme, [`servizio.py:493-503`](../services/graph/servizio.py#L493-L503)), somma gli score, azzera i semi stessi e filtra sul `medium` richiesto.
+
+- **Payload**: `{ "semi": [ { "tmdbId": 603, "medium": "movie" } ], "medium": "movie" | "series" | "tv", "cap": 60 }` (`cap` clamped a max `200`, [`servizio.py:463`](../services/graph/servizio.py#L463); `semi` deve essere una lista non vuota, altrimenti `400`).
+  - `semi` (obbligatorio, `list` non vuota, nessun limite massimo sul numero di semi, [`servizio.py:447-449`](../services/graph/servizio.py#L447-L449)): a differenza di `POST /scaffali`, **non** applica `ALLOWED_SEED_KEYS` e accetta stringhe `"movie:<id>"`/`"tv:<id>"` oppure oggetti `{ key }` / `{ tmdbId|tmdb_id, medium|tipo }` (con fallback al `medium` della richiesta o `"movie"`, [`_chiave_seme`](../services/graph/servizio.py#L405-L431)).
+  - `medium` (opzionale, `"movie" | "series" | "tv"`, altro → `400`, [`:451-455`](../services/graph/servizio.py#L451-L455)) e `cap` (opzionale, default `60`, intero `>= 1` altrimenti `400`, clamped a `200` con `min(cap, 200)`, [`:457-463`](../services/graph/servizio.py#L457-L463)).
+  - Codici di errore: **`400`** JSON malformato ([`:974-978`](../services/graph/servizio.py#L974-L978)) o campi invalidi ([`:444-462`](../services/graph/servizio.py#L444-L462)); **`503`** artefatto `vicini-top100.npz` mancante ([`:468-469`](../services/graph/servizio.py#L468-L469)).
+- **Risposta HTTP 200**: `{ "contratto": 2, "versioni": { ... }, "semi": { "n": 1, "scartati": 0 }, "vicini": [ { "tmdbId": 604, "medium": "movie", "punteggio": 0.123456 } ], "motivi": [] }`. Se nessun seme è nel canone risponde `200` con `vicini: []` e `motivi: ["semi fuori dal canone"]` ([`servizio.py:484-491`](../services/graph/servizio.py#L484-L491)).
+
+### Chi usa cosa nell'applicazione Node
+
+| Rotta | Chiamante lato Node | Client / Scopo |
 |---|---|---|
-| feed / hero / scaffali (`src/pool`, `shelvesResolver`) | `POST /scaffali` | 16 righe composte, etichette, waterfall: è il motore vivo |
-| ricerca (`src/ricerca/compilatore.js`, «simili X») | `POST /vicini` | una lettura di riga: 0,02–1 ms |
-| health / chiavi di cache | `GET /health` | versioni di artefatto e ricetta |
+| `POST /scaffali` | [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js), [`src/pool/index.js:481-515`](../src/pool/index.js#L481-L515) | [`graphClient.scaffali`](../src/clients/graphClient.js#L167-L226): genera gli scaffali dinamici del profilo (richiede `n = 16` per modalità) |
+| `POST /vicini` | [`src/ricerca/compilatore.js:188-233`](../src/ricerca/compilatore.js#L188-L233) (`semiDaGrafo`) | [`graphClient.vicini`](../src/clients/graphClient.js#L84-L117): recupera fino a 100 vicini da idratare preservando l'ordine del grafo |
+| `GET /health` | [`graphClient.getGraphHealthVersions`](../src/clients/graphClient.js#L41-L65), Docker `HEALTHCHECK` ([`docker-compose.yml:95-99`](../docker-compose.yml#L95-L99)) | Legge `versioni` (`artefatto`, `ricetta`) per invalidare cache scaffali/pool e verifica lo stato `ok` |
 
+---
 
-## ⚡ 3. Misure Reali di Runtime
+## ⚡ 3. Artefatti Runtime, Misure Reali e Deploy Docker
 
-I numeri seguenti sono stati misurati con benchmark su un campione reale (storia di 100 semi da cache Trakt reale, 4 liste, cap 60):
+### Inventario degli artefatti montati in `/srv/yaca/services/graph/data:ro`
 
-| Metrica | Valore Misurato | Limite / Nota |
-|---|---|---|
-| **Avvio del processo / caricamento artefatti** | **2.05 s** | Inizializza `Motore` caricando 66.259 titoli e 3.497 bolle da `transizione-potata.npz`. |
-| **Latenza `GET /health`** | **0.25 ms** | Limite di contratto: < 1 ms. |
-| **Latenza `POST /vicini`** | **0,8 ms** (3 semi) · **0,02 ms** (1 seme) | lettura della matrice: 76.497 × 76.497, 100 vicini per riga |
-| **Latenza `POST /scaffali`** | **1,5 s** p50 · **1,7 s** p95 | 16 righe composte; il PageRank batched pesa ~30 ms, il resto è composizione |
-| **Memoria RAM residente (RSS)** | **128.4 MB** | Singolo worker Python in `docker-compose.yml` (`mem_limit: 512m`). |
-| **Dimensione volume artefatto host** | **138 MB** | `/srv/yaca/services/graph/data` sul mate (contro i 666 MB completi di scarti locali). |
+| Artefatto | Path servito di default (V46) | Dimensione su disco | RAM impegnata | Rigenerazione offline |
+|---|---|---|---|---|
+| **Transizione potata** | `data/v46-transizione/transizione-pota16.npz` ([`V46.md:51`](../services/graph/V46.md#L51)) | **9,5 MB** (V45: ~10 MB) | **~34 MB** (V45, [`README.md:32,115`](../services/graph/README.md#L32)) | `PYTHONPATH=services py -m graph.runtime.prepara --pota 16` (verso `v46-*`) |
+| **Top-100 vicini** | `data/v46-vicini100/vicini-top100.npz` ([`V46.md:50`](../services/graph/V46.md#L50)) | **43 MB** (V45: 43,5–45 MB) | **~65–71 MB** (V45, [`README.md:32,116`](../services/graph/README.md#L32)) | `PYTHONPATH=services py -m graph.runtime.prepara --target vicini` |
+| **Assi Tono / Complessità** | `data/assi-canone.npz` ([`README.md:94`](../services/graph/README.md#L94)) | **~94 KB** | **~0,6 MB** (612 KB) | `PYTHONPATH=services py -m graph.assi --build` |
+| **Tassonomia keyword** | `data/kw-tfidf/` ([`servizio.py:281`](../services/graph/servizio.py#L281)) | n.d. (non annotato) | lazy al boot | pipeline offline TF-IDF |
+| **Blacklist bambini** | `data/keyword-bambini/blacklist.json` ([`servizio.py:287`](../services/graph/servizio.py#L287)) | 400 keyword | vettore `kids_ok` (76.497 bool) | modulo [`kids.py`](../services/graph/kids.py) |
+| **Metadati canone** | `data/metadati-canone.npz` ([`parametri.py:226`](../services/graph/parametri.py#L226)) | n.d. (non annotato) | caricato con `canon` / `Engine` | schema v2 (`VOT, VAVE, POP, ANNO, NEP, COZY, IMP, COLL, DIR`) |
+| **Sidecar collocatore** | `data/collocatore/collocati.json` ([`docker-compose.yml:55`](../docker-compose.yml#L55)) | JSON compatto | letto da **`yaca-app`** (`semiNuovi.js`) | `collocatore` su titoli nuovi fuori canone |
+
+> [!NOTE]
+> `data/v45-transizione/` e `data/v45-vicini100/` restano sul disco del server accanto a `v46-*`: il rollback da V46 a V45 si fa cambiando `YACA_TRANSIZIONE_PATH` e `YACA_VICINI_PATH` senza ricostruire nulla ([`V46.md:56-66`](../services/graph/V46.md#L56-L66)). Non rimuovere `v45-*` o `v46-*` nei rollback applicativi ([`README.md:131`](../services/graph/README.md#L131)).
+
+### Riferimento secco: V46 (servito) vs V45 (congelato / rollback)
+
+| Dove sta cosa | V46 (servito di default) | V45 (congelato / rollback) | Prova (`file:riga`) |
+|---|---|---|---|
+| **Transizione servita** | `services/graph/data/v46-transizione/transizione-pota16.npz` | `services/graph/data/v45-transizione/transizione-pota16.npz` | [`docker-compose.yml:85`](../docker-compose.yml#L85), [`servizio.py:130-131`](../services/graph/servizio.py#L130-L131), [`engine.py:230-234`](../services/graph/runtime/engine.py#L230-L234), [`Dockerfile:15`](../services/graph/Dockerfile#L15) |
+| **Vicini top-100** | `services/graph/data/v46-vicini100/vicini-top100.npz` | `services/graph/data/v45-vicini100/vicini-top100.npz` | [`docker-compose.yml:86`](../docker-compose.yml#L86), [`servizio.py:138-139`](../services/graph/servizio.py#L138-L139), [`interessi.py:163-164`](../services/graph/interessi.py#L163-L164), [`Dockerfile:16`](../services/graph/Dockerfile#L16) |
+| **Triangolo sorgente** | `services/graph/data/v46/v46-triangolo.npz` (280 MB, 52.048.242 archi) | `services/graph/data/v45/v45-triangolo.npz` (50.660.592 archi) | [`V46.md:28-29, 49`](../services/graph/V46.md#L28-L29), [`V45.md:40`](../services/graph/V45.md#L40), [`servizio.py:276`](../services/graph/servizio.py#L276) |
+| **Lock e pesi** | Pesi condivisi da `v45/pesi.json` (`8,4`); nessun file `.lock.json` V46 | `services/graph/recipes/V45.lock.json` + `data/v45/pesi.json` | [`V46.md:28`](../services/graph/V46.md#L28), [`V45.lock.json:1-61`](../services/graph/recipes/V45.lock.json#L1-L61), [`pesi.json:1-16`](../services/graph/data/v45/pesi.json#L1-L16), [`pipeline.py:30`](../services/graph/build/pipeline.py#L30) |
+| **Guardia e rollback** | Default del codice e del compose | Impostare `YACA_TRANSIZIONE_PATH` e `YACA_VICINI_PATH` sui path `v45-*` (fallback `V45_*`); `data/v45/` non scrivibile da `prepara.py` | [`servizio.py:106-109, 135`](../services/graph/servizio.py#L106-L109), [`V46.md:56-63`](../services/graph/V46.md#L56-L63), [`prepara.py:70-76`](../services/graph/runtime/prepara.py#L70-L76), [`interessi.py:151-157`](../services/graph/interessi.py#L151-L157) |
+
+### Misure reali di memoria e latenza (storiche datate per epoca)
+
+- **V45 standalone `servizio.py` su profilo reale `warnok` (476 semi, 30 richieste sequenziali, post-rimozione V10 del 26/11/2026, riportate in [`services/graph/README.md:31-38`](../services/graph/README.md#L31-L38))**:
+  - **RSS a riposo**: **299,1 MiB** · **Peak RSS working set**: **323,41 MiB**.
+  - **Margine container (`mem_limit: 512m`)**: **188,59 MiB** di headroom (e **76,59 MiB** sotto la soglia di guardia di 400 MB).
+  - **`POST /scaffali` warm**: **p50 = 1,525 s**, **p95 = 1,698 s** (target $\le 3,0\text{ s}$).
+  - **`POST /vicini`**: **0,02 ms** con 1 seme, **0,8 ms** con 3 semi ([`README.md:37`](../services/graph/README.md#L37)), **~1 ms** con 20 semi ([`servizio.py:442`](../services/graph/servizio.py#L442)).
+- **Misura psutil con i tre artefatti caricati (V45 pre-V46, novembre 2026, [`services/graph/README.md:133-136`](../services/graph/README.md#L133-L136))**:
+  - **Server pronto a riposo**: **216,95 MB** RSS · **Clustering completo `scaffali()` su `warnok` (476 semi, 16 righe)**: **293,51 MB** peak RSS (**218,49 MB** di margine in 512 MiB; **106,49 MB** sotto 400 MB).
+  - **Singoli componenti precalcolati (`prepara.py`, V45, [`README.md:65,73,89`](../services/graph/README.md#L65))**: `Engine.carica_transizione` pesa **190,7 MiB** peak (**1,05 s** avvio, **134 ms** / p95 **147 ms** su PageRank completo); `carica_matrice_affinita` **~418 ms / ~62 MB RAM**, laddove simmetrizzare il triangolo V45 grezzo a runtime toccava **1.007,6 MB** (clustering, OOM immediato in 512 MiB) o **~1.435 MiB** (`transizione`, `pota=16`: 1.434,9 MiB).
+- **Storico V10 (17/10/2026, ora rimosso)**: il servizio V10 su 66.259 titoli / 3.497 bolle pesava **~128,4 MB** RAM con avvio **~2,05 s** ([`ENGINE.md`](ENGINE.md)).
 
 ---
 
 ## 🛡️ 4. Regole di Degrado ed Errori
 
-1. **Il caso normale non è mai un errore**: Se l'utente non ha cronologia, o se nessun ID della
-   cronologia ricade nel canone del grafo, il servizio risponde HTTP `200` con `liste: []` (o
-   `vicini: []` per `/vicini`) e motivo esplicito: `"motivi": ["storia fuori dal canone"]` /
-   `["semi fuori dal canone"]`.
-2. **Nessun ripiego popolare**: Se la storia non trova corrispondenza, il motore **non** restituisce titoli popolari o casuali. Restituire un catalogo generico spacciato per personalizzato distrugge la fiducia dell'utente nel raccomandatore.
-3. **Artefatto non caricato**: HTTP `503` con `{"ok": false, "errore": "motore non pronto o artefatto non caricato"}`.
-4. **Richiesta non valida / JSON malformato**: HTTP `400` con spiegazione del campo non conforme.
-5. **Timeout del client**: [src/clients/graphClient.js:16](../src/clients/graphClient.js#L16) fissa un timeout di **10 secondi** (`GRAPH_TIMEOUT_MS = 10000`). Poiché il motore risponde in ~92 ms, il margine è di oltre 100x.
+| Condizione | Comportamento servizio Python (`servizio.py`) | Comportamento client Node (`graphClient.js` / chiamanti) |
+|---|---|---|
+| **Artefatto critico mancante (`transizione`, `vicini`, `assi`, `blacklist` con `kids=true`)** | Warning su `stderr` allo startup ([`servizio.py:364-391`](../services/graph/servizio.py#L364-L391)); `GET /health` -> **503** se manca `transizione`; `POST /scaffali` -> **503** con file mancante e comando di rigenerazione ([`:616-662`](../services/graph/servizio.py#L616-L662)) | [`shelvesResolver.js:220-262`](../src/stremio/shelvesResolver.js#L220-L262) degrada a `[]`; `pool` marca `graphCallFailed` con cache breve 60 s; [`compilatore.js:308-329`](../src/ricerca/compilatore.js#L308-L329) ripiega su query colonna |
+| **`kw-tfidf` mancante (`tassonomia`)** | Warning a startup; `/scaffali` resta operativo (**200**) usando il fallback «Perché hai visto …» | Trasparente |
+| **JSON malformato o chiave seme non ammessa** | **HTTP 400** esplicito con messaggio diagnostico ([`servizio.py:444-463, 542-613, 678-730`](../services/graph/servizio.py#L444-L463)) | `sanitizeScaffaliSeed` filtra preventivamente le chiavi sconosciute ([`graphClient.js:124-154`](../src/clients/graphClient.js#L124-L154)) |
+| **Semi vuoti o tutti fuori canone** | `/scaffali` con `semi: []` -> **200** `scaffali: []` ([`:665`](../services/graph/servizio.py#L665)); `/vicini` fuori canone -> **200** `vicini: []`, `motivi: ["semi fuori dal canone"]` ([`:484`](../services/graph/servizio.py#L484)). **Mai** fallback popolare dal grafo | `semiNuovi.js` espande prima via sidecar `collocati.json` i titoli nuovi; se vuoto, nessun catalogo personale generato |
+| **Timeout / servizio irraggiungibile** | `yaca-graph` isolato nel proprio container | `GRAPH_TIMEOUT_MS = 10000` (10 s) su `POST /scaffali` e `POST /vicini`; `2000 ms` su `GET /health` con cache RAM `60 s` ([`graphClient.js:20-21, 41`](../src/clients/graphClient.js#L20-L21)) |
 
 ---
 
-## 🏊 5. Il Modulo Pool (`src/pool/`)
+## 🏊 5. Confine di Integrazione con Node (`graphClient.js`, `src/pool/`, `semiNuovi.js`)
 
-Il modulo [src/pool/index.js](../src/pool/index.js) unifica in un'unica barriera architetturale la costruzione di tutti i cataloghi hero del feed:
+Questa sezione copre **solo il confine di comunicazione** tra Node.js e il servizio Python. Le logiche interne di `src/pool/` (scoring profilo, impressioni, decadimento visto, idratazione e anime policy) sono documentate in [`ALGORITHMS.md`](ALGORITHMS.md).
 
-### 5.1 La Porta Unica: `getHeroPool`
-- Firma: [src/pool/index.js:466](../src/pool/index.js#L466):
-  ```javascript
-  getHeroPool({ userId, context, mediaType, kidsMode, typeSelectors, traktToken, tmdbApiKey, userConfig, slider, sliders }) -> Promise<Object>
-  ```
-- Il routing del feed in [src/stremio/hybridServing.js](../src/stremio/hybridServing.js) delega a [src/pool/composer.js](../src/pool/composer.js) (`composeCandidateIds`), che a sua volta invoca `getHeroPool`. Nessun componente consumatore importa o invoca strategie singole.
-
-### 5.2 Strategie come Voci di una Lista (`HERO_STRATEGIES`)
-In [src/pool/index.js:156](../src/pool/index.js#L156):
-- Le 4 strategie storiche (`true_blend`, `seed_network`, `hidden_gems`, `trakt_filtered`) sono state **completamente ritirate** (Ticket 46).
-- `HERO_STRATEGIES` contiene oggi un'unica strategia attiva: **`graph_rows`**, con `additive: true`. Essa
-  estrae i semi dalla libreria (`semiDi` da `src/library/`, che dal ticket 17 consegna anche il **tipo** di
-  ogni seme), interroga il servizio Python via `graphClient.scaffali`
-  ([src/clients/graphClient.js](../src/clients/graphClient.js)), e assegna i titoli calcolati alle **dieci**
-  famiglie hero (venti cataloghi, uno per medium): `yaca_mondi`, `yaca_passo_fuori`, `yaca_uscite_nuove`,
-  `yaca_nicchia_di_qualita`, `yaca_classici`, `yaca_ultime_visioni`, `yaca_punti_incontro`,
-  `yaca_micro_cluster_1..3` (§8).
-- La tabella «ruolo del motore → catalogo» vive nel **registro** (`getHeroRuoli()`), non nel pool: le quattro
-  righe storiche hanno un ruolo che non coincide sempre con lo slug (`mondi` → `il_tuo_mondo`,
-  `passo_fuori` → `un_passo_fuori`), e i tre `punti_incontro_*` sono **una** famiglia con tre ruoli. Una riga
-  che il profilo non ha acceso **non partecipa al waterfall** (ticket 22) e si dichiara nel payload.
-
-### 5.3 Il Decimo Posto Ridotto a Uno (`getHeroPoolSpec`)
-In precedenza, gli hero erano definiti in nove posti derivati da `registry.js`, mentre `HERO_PRIORITY` viveva scollegato nel feed come decimo posto.
-Oggi [src/catalog/registry.js:303](../src/catalog/registry.js#L303) esporta `getHeroPoolSpec()`:
-- `heroPriority`: le dieci famiglie, in ordine di priorità — `['mondi', 'passo_fuori', 'uscite_nuove',
-  'nicchia_di_qualita', 'classici', 'ultime_visioni', 'punti_incontro', 'micro_cluster_1',
-  'micro_cluster_2', 'micro_cluster_3']`
-- `slugAdditivi`: le stesse dieci (tutte le righe hero sono additive)
-- `catalogs`: metadati di tutte le righe.
-Il modulo pool importa `getHeroPoolSpec()` in [src/pool/index.js:18](../src/pool/index.js#L18). Modificare, aggiungere o ritirare una riga hero richiede ora di toccare un solo file (`registry.js`).
-
-### 5.4 Invariante del Pool: Oggetti Strutturati, Mai Stringhe Scalari (Emendamento E6)
-La funzione `ensurePoolItem` ([src/pool/index.js:77](../src/pool/index.js#L77)) garantisce che ogni elemento inserito in un pool sia un oggetto completo:
-```javascript
-{
-  id: "tmdb:655",
-  tmdbId: 655,
-  type: "series",        // "movie" o "series"
-  media_type: "tv",      // "movie" o "tv"
-  toString() { return this.id; }
-}
-```
-L'uso di stringhe scalari nude (`"tmdb:655"`) è vietato: in TMDB gli ID numerici di film e serie collidono nello stesso intervallo di interi. Senza `media_type`/`type` esplicito, l'idratazione e i filtri a valle non possono distinguere un film da una serie.
+- **Scaffali dinamici (`righeDelGrafo` e `shelvesResolver`)**: in [`src/pool/index.js:378`](../src/pool/index.js#L378) `righeDelGrafo` e [`buildSharedHeroCatalogs`](../src/pool/index.js#L590) interrogano `POST /scaffali` tramite `graphClient.scaffali` con `n = SCAFFALI_PER_MODALITA` (`16`, [`src/cache/shelfKey.js:32`](../src/cache/shelfKey.js#L32)) e salvano il risultato in `shelvesCache` (RAM + Redis) usando [`buildShelfCacheKey`](../src/cache/shelfKey.js#L82). [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js) fonde i risultati di film e serie e alimenta [`catalogDefinitionsFromShelves`](../src/catalog/registry.js#L311-L328) per il manifest di Stremio.
+- **Sanitizzazione dei semi (`sanitizeScaffaliSeed`)**: [`graphClient.js:124-154`](../src/clients/graphClient.js#L124-L154) filtra ogni oggetto seme sulla whitelist `ALLOWED_SCAFFALI_SEED_KEYS` (`key`, `tmdbId`, `tmdb_id`, `medium`, `plays`, `frazione`, `tipo`, `tipi`, `eta_giorni`, `watched`, `library_only`), converte `tv -> series` e soprattutto **non inventa** `eta_giorni` se la sorgente non lo dichiara (il vecchio bug usava l'indice del seme facendo sembrare «visto oggi» un film di anni fa).
+- **Espansione semi fuori canone (`espandiSemi`)**: prima di interrogare il servizio Python, [`src/pool/index.js:475-480`](../src/pool/index.js#L475-L480) invoca [`espandiSemi`](../src/pool/semiNuovi.js#L71-L102), che legge [`collocati.json`](../services/graph/data/collocatore/collocati.json) (riletto solo a cambio `mtime`) e sostituisce ogni seme sconosciuto al canone con i suoi 16 vicini nel canone distribuendone il peso (`pesoBase * v.peso / totale`). La chiave interna `da_titolo_nuovo` viene poi rimossa da `sanitizeScaffaliSeed` prima del `POST /scaffali` per rispettare `ALLOWED_SEED_KEYS`.
+- **Contenuto storico spostato/superato**: le vecchie 10 famiglie editoriali fisse (`il_tuo_mondo`, `un_passo_fuori`, `uscite_nuove`, `nicchia_di_qualita`, `classici_imperdibili`, `punti_incontro`, `ultime_visioni`, `micro_cluster`, `mondo`), le specifiche statiche di [`getHeroPoolSpec`](../src/catalog/registry.js#L399) e `uscite-collocate.npz` (mai deployato) sono state superate dall'architettura a scaffali dinamici V45/V46.
 
 ---
 
 ## 🪤 6. Le Trappole Già Pagate
 
-Cinque trappole insidiose sono state scoperte e pagate durante lo sviluppo. Sono documentate qui affinché nessuna sessione futura debba ripagarle:
+> [!IMPORTANT]
+> **1. Chiave cache stale (`v17`, `CHIAVE_VERSIONE = 2`) e veleno a 7 giorni**
+> Ancora critica, con versioni aggiornate rispetto alle stesure storiche (`v13`/`v15`): oggi `HERO_CACHE_KEY_VERSION` è `'v17'` ([`src/pool/index.js:39`](../src/pool/index.js#L39), schema `8` a riga `141`) e `shelvesCache` usa `CHIAVE_VERSIONE = 2` ([`src/cache/shelfKey.js:41`](../src/cache/shelfKey.js#L41)), combinata con le `versioni` (`artefatto`, `ricetta`) di `GET /health`. Senza bump di versione o `artefatto`/`ricetta` nella chiave, Redis serve payload obsoleti fino al TTL nominale di 7 giorni (`RECOMMENDATIONS_CACHE_TTL_MS` in [`src/config.js:32`](../src/config.js#L32)). Inoltre su guasto del grafo (`group.graphCallFailed`), [`src/pool/index.js:718-722`](../src/pool/index.js#L718-L722) abbrevia obbligatoriamente il TTL a **60 s** per evitare il «veleno a 7 giorni» da cataloghi vuoti.
 
-### Trappola 1: La Chiave di Cache e il Veleno dei 7 Giorni (Emendamento E5)
-- **Il problema**: La cache delle raccomandazioni in Redis/RAM ha un TTL di **7 giorni** ([src/config.js:39](../src/config.js#L39), `RECOMMENDATIONS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000`). Se il servizio grafo fosse temporaneamente giù (es. durante un riavvio di Watchtower), salvare il fallimento avrebbe lasciato le righe del grafo vuote per un'intera settimana per quell'utente.
-- **La soluzione**:
-  1. `HERO_CACHE_KEY_VERSION` è stata alzata a **`v15`** ([src/pool/index.js:32](../src/pool/index.js#L32)).
-  2. La chiave di cache incorpora l'hash restituito da `GET /health` (`_art_<sha>_ric_<sha>`).
-  3. Se `graphClient.scaffali` fallisce (timeout, 503 o connessione rifiutata), il pool assegna righe vuote ma imposta `graphCallFailed = true`. In tal caso, [src/pool/index.js:433-437](../src/pool/index.js#L433-L437) salva la cache con un **TTL transitorio di soli 60 secondi**, prevenendo l'avvelenamento a lungo termine.
+> [!IMPORTANT]
+> **2. Il `cap` va applicato DOPO i filtri (lato Node e lato Python)**
+> Verificata su entrambi i confini: in Node [`idrataEImpaginaCandidati`](../src/stremio/idratazione.js#L172-L186) idrata a batch e conta gli elementi *dopo* [`cardSurvivesFilters`](../src/stremio/idratazione.js#L142) (`kidsMode`, `anime`) per non troncare prima e restituire scaffali corti o vuoti; in Python `Engine.raccomanda` applica `medium`, `esclusi`, `anime` e `kids` **prima** dell'`argpartition` top-k ([`engine.py:714-758`](../services/graph/runtime/engine.py#L714-L758)), e `esegui_scaffali` rifiltra `kids`/`anime`, allega `anime` su ciascun titolo ([`servizio.py:875`](../services/graph/servizio.py#L875)) ed elimina gli scaffali svuotati ([`servizio.py:882-902`](../services/graph/servizio.py#L882-L902)).
 
-### Trappola 2: Il Cap Prima o Dopo i Filtri (`anime: exclude`)
-- **Il problema (Ticket 38)**: Il feed eseguiva `.slice(0, 20)` sui candidati *prima* dell'idratazione e dell'applicazione dei filtri di tipo. Per un profilo con selettore `anime: 'exclude'`, se 18 dei primi 20 titoli del pool erano anime, il filtro post-fetch scartava i 18 anime lasciando solo **2 serie** nella riga di Stremio.
-- **La soluzione**: In [src/stremio/idratazione.js:155-168](../src/stremio/idratazione.js#L155-L168), i candidati vengono scorsi ed elaborati filtrandoli con `cardSurvivesFilters` ([src/stremio/idratazione.js:125](../src/stremio/idratazione.js#L125)); l'accumulo procede fino al raggiungimento di `targetCount` **a valle dei filtri**. Con la correzione, la stessa richiesta restituisce il numero pieno di card richieste (es. **20 serie su 20**).
+> [!IMPORTANT]
+> **3. `node -e` che resta appeso indefinitamente**
+> Tuttora vera: fare `require()` di moduli del prodotto (`src/pool`, `src/cache`, Mongoose/Redis) apre socket persistenti nell'event loop Node. Eseguire eventuali one-liner sempre con `timeout` e chiudendo esplicitamente con `process.exit(0)`.
 
-### Trappola 3: Il `node -e` che non esce mai
-- **Il problema**: L'importazione di moduli applicativi che dipendono da [src/cache/cacheInstances.js](../src/cache/cacheInstances.js) inizializza client `ioredis` e connessioni a database, mantenendo l'event loop di Node.js permanentemente attivo.
-- **La conseguenza**: Comandi CLI di test o diagnosi come `node -e "require('./src/api/stremio.js')"` stampano l'output e **non terminano mai**, bloccando la shell e i job di automazione indefinitamente (accaduto il 17/10/2026: 8 ore di blocco).
-- **La regola**: Qualsiasi comando `node -e` o script batch deve invocare esplicitamente `process.exit(0)` al termine dell'operazione, e qualsiasi esecuzione automatica deve essere protetta da un `timeout` a livello di shell.
+> [!IMPORTANT]
+> **4. Caricamento del triangolo grezzo in `yaca-graph` (OOM in 512 MiB)**
+> Il container ha `mem_limit: 512m` ([`docker-compose.yml:82`](../docker-compose.yml#L82)), mentre caricare e simmetrizzare `v45-triangolo.npz` tocca **1.007,6 MB** sul clustering e **~1.435 MiB** sulla transizione ([`services/graph/README.md:49-50,73`](../services/graph/README.md#L49-L50)). Per invariante architetturale [`carica_matrice_affinita`](../services/graph/interessi.py#L146-L157) solleva esplicitamente `ValueError` se riceve il path di `v45-triangolo.npz`, accettando solo l'artefatto precalcolato `vicini-top100.npz`.
 
-### Trappola 4: I Dieci Posti degli Hero
-- **Il problema**: Le righe hero avevano la propria configurazione frammentata in nove funzioni in `registry.js`, ma la priorità `HERO_PRIORITY` era cablata separatamente nel motore di raccomandazione. Modificare una riga senza allineare `HERO_PRIORITY` portava alla sparizione silenziosa del catalogo.
-- **La soluzione**: [src/catalog/registry.js:303](../src/catalog/registry.js#L303) centralizza prioritizzazione e additività in `getHeroPoolSpec()`.
-
-### Trappola 5: `tv` vs `series` e gli Identificativi
-- **Il problema**: In TMDB le serie hanno tipo `tv`, nei manifest e cataloghi Stremio si chiamano `series`, e nel parquet DuckDB gli ID sono nella forma breve senza tipo (`tmdb:<id>`, vedi [src/indice/duckDbProvider.js:286](../src/indice/duckDbProvider.js#L286)).
-- **La soluzione**: Nel contratto HTTP del grafo il medium è rigorosamente normalizzato come `"series"` o `"movie"`. Ai confini, [src/stremio/badges.js:27](../src/stremio/badges.js#L27) (`annotationKeyFor`) mappa `series` su `tv` per il lookup delle annotazioni doppiaggio.
-
----
-
-## 🚧 7. Superficie Client / Frontend
-
-> [!NOTE]
-> La superficie API esposta al frontend web usa esclusivamente le risorse pure di dominio (Ticket 10 e Ticket 11):
-> - Il client ha dismesso le chiamate infrastrutturali dirette (`/api/tmdb/*`, `/api/sync/*`, `/api/clear-cache`).
-> - Tutte le chiamate passano dalle rotte di dominio `/api/profilo/*`, `/api/configurazione/*`, `/api/ricerca` e `/api/auth/*`, protette da autenticazione cookie-session ([src/api/middleware/sessione.js](../src/api/middleware/sessione.js)) senza parametri `userId` dal client.
-
----
-
-## 🧱 8. Le righe che esistono (cantiere righe-vive, chiuso il 20/10/2026)
-
-> [!NOTE]
-> Questa sezione **non è più una destinazione**: le righe qui sotto esistono, sono servite da Stremio e sono
-> in produzione dal 20/10/2026. Il cantiere `.scratch/righe-vive/` (dettaglio in
-> [map.md](../.scratch/righe-vive/map.md) e [spec.md](../.scratch/righe-vive/spec.md)) ha ridisegnato la
-> produzione delle liste senza ricostruire la matrice sottostante.
->
-> **I cataloghi, dal registro** (`src/catalog/registry.js`, 10 famiglie × 2 medium = 20):
-> `yaca_mondi_*` · `yaca_passo_fuori_*` · `yaca_uscite_nuove_*` · `yaca_nicchia_di_qualita_*` ·
-> `yaca_classici_*` · `yaca_ultime_visioni_*` · `yaca_punti_incontro_*` · `yaca_micro_cluster_1_*` ·
-> `yaca_micro_cluster_2_*` · `yaca_micro_cluster_3_*`.
-> Il comando che lo prova: `node -e "console.log(require('./src/catalog/registry.js').getHeroPoolSpec().heroPriority)"`.
->
-> **Due cose sono dichiaratamente spente in produzione** (e lo dicono nel payload):
-> i **filtri a monte** (ticket 12) e l'**anti-monopolio saga/regista** (ticket 04) aspettano un artefatto
-> `metadati-canone.npz` con `ANIME`/`ADULTO`/`COLL`/`DIR`; quello in uso non li ha, quindi
-> `filtri: {applicato: false, motivo: …}` e i tagli restano a valle come prima. La cache
-> `uscite-collocate.npz` non c'è ancora: `uscite_nuove` esce vuota ma **dichiarata** (`fonte: canone`).
-
-1. **Bacino appiattito ("Il tuo mondo")**: Unione delle prime *K* bolle accese (≥80% della massa) e dei loro vicini in un set unico, con pavimento di qualità adattivo (`VAVE >= 6.4`, voti parametrati sul canone del profilo) e ranking combinato attivazione/voto bayesiano.
-2. **Gemme nascoste relative al profilo**: Soglie di popolarità e voti non più fisse per tutti, ma relative al baricentro del bacino dell'utente, normalizzate sulla media voto della bolla.
-3. **Classici imperdibili del tuo mondo**: High-consensus ad alta attivazione nel bacino dell'utente (70% attivazione, 30% voto bayesiano).
-4. **Recenza come selezione ("Sul filo delle ultime visioni")**: Seconda diffusione con PageRank dedicato sui soli semi recenti (`>= 3`, `ULTIME_VISIONI_MIN_SEMI`) e bacino appiattito dalle bolle accese da **quella** camminata (max 4), stesso pavimento e stesso ranking di «il tuo mondo». **Esiste nel motore** dal ticket 07 (contratto: campo `semi[].recente`, risposta: lista `ultime_visioni`, `semi.recenti`); la riga **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_ultime_visioni_movies`/`_series`), anche se spenta di default (vedi la nota qui sopra e il ticket 20). Con meno di 3 semi recenti la riga si dichiara vuota col motivo, invece di sparire.
-5. **Micro-cluster dei filoni**: Partizionamento dei semi in cluster indipendenti con diffusioni separate, per non schiacciare i gusti minoritari sotto il filone dominante. **Esiste nel motore** dal ticket 08 (righe `micro_cluster_1..3`, con `cluster_id`, `titoli_seme` e `quota_peso`): una diffusione per filone, bacino appiattito e stesso pavimento; il contratto porta `cluster_id`, `titoli_seme` e `quota_peso`, e la riga **arriva ai cataloghi Stremio** dal ticket 13 (`yaca_micro_cluster_{1,2,3}_movies`/`_series`: tre slot fissi, un filone assente lascia lo slot vuoto). Con meno di 3 semi o del 10% del peso un filone si scarta (e lo dichiara nei log); con un solo filone esce **una** riga, non tre inventate.
-6. **Punti d'incontro (Crossover)**: Media geometrica dell'attivazione tra filoni distinti per far emergere titoli ponte. **Esiste nel motore** dal ticket 09 (`punti_incontro_1..3`, `coppia_id`, `fallback`): le camminate sono quelle dei micro-cluster, quindi zero PageRank in più; con un filone solo, i due mondi più lontani che hanno semi, e se non ci sono due sponde la riga si dichiara vuota col motivo. Arriva ai cataloghi Stremio dal ticket 13, in **un solo** catalogo (`yaca_punti_incontro_movies`/`_series`): le tre coppie si uniscono senza doppioni.
-7. **Riparazione Nuove Uscite**: Collocazione offline delle uscite recenti (`collocator.py`) in cache `uscite-collocate.npz` per eliminare il vuoto sistematico e la soppressione silenziosa. **Esiste nel motore** dal ticket 10. La cache si genera con `python -m graph.uscite` (Parquet TMDB + collocatore; `vote_count >= 30`, `vote_average >= 6.2`, anno `>= USCITE_NUOVE_DAL`) **dove ci sono i Parquet e gli artefatti dei centroidi** — cioè sul mate, con `/srv/yaca/.cache/tmdb` presente — e il file prodotto va depositato in `/srv/yaca/services/graph/data/`: quel mount è **read-only** nel container, quindi il servizio non può generarlo da solo, e finché non c'è la riga degrada dichiarandolo (`fonte: canone`). A runtime `score = attivazione del mondo × confidenza × qualità bayesiana`; l'imbuto include i **vicini** dei mondi accesi. La riga è già servita da Stremio (`yaca_uscite_nuove_movies`/`_series`): con la cache si riempie di uscite vere, senza cache arriva vuota ma dichiarata.
-   - `fonte` (`collocate`/`canone`), `candidati` (cache: le uscite del medium; canone: quelle recenti nel bacino), `nel_bacino`, `gia_visti`, `senza_attivazione`, `scartati_pavimento` (scarti del builder, dal suo `meta`) e `motivo` (anche a riga piena, se la fonte è il canone).
-   - Il `punteggio` di questa riga è `att × confidenza × qualità` (~0,4-1,0), **non** `r[x]` come nelle altre righe: non va confrontato fra righe (non vengono mai mescolate in una lista), e l'`attivazione` della riga la manda il motore, come per i punti d'incontro.
-8. **Meccanismi trasversali** (tutti in produzione):
-   - **Waterfall dedup** (ticket 11): ogni titolo in una riga sola, in ordine di `specificità` (uscite 10,
-     gemme 20, classici 30, punti d'incontro 40, ultime visioni 50, micro-cluster 60, un passo fuori 70, il
-     tuo mondo 80, mondi 90). Dal ticket 22 **partecipano solo le righe accese nel profilo**: una riga che
-     nessun catalogo mostra non ruba più titoli alle righe visibili (misurato: la riga visibile teneva
-     **1/10** della sua top-10, ora **10/10**; con tutte le righe accese il comportamento è identico a prima).
-   - **Filtri a monte** (ticket 12): `opzioni.filtri = {anime, kids}` e la maschera si applica ai candidati
-     **prima** del taglio `[:cap]`. Misurato: senza, una riga serviva **0/20** titoli idonei (i primi venti
-     erano anime) mentre 165 idonei stavano più sotto; con la maschera **20/20**. Oggi è **inerte** perché
-     l'artefatto non ha `ANIME`/`ADULTO` (vedi la nota qui sopra), e lo dichiara.
-   - **Anti-monopolio saga/regista** (ticket 04): cap 1 per collezione e 2 per regista nei primi 20 slot, con
-     la regola «Dune» (dentro una saga si tiene il titolo con anno minore fra i non visti); inerte finché
-     l'artefatto non ha `COLL`/`DIR`.
-   - **Impressioni** (ticket 14 + 21): i titoli mostrati in pagina 1 per ≥3 giorni e mai visti scendono con
-     `0.85^giorni`; ogni titolo porta un **alpha del giorno** (`1 ± 5%`, deterministico da giorno+id) che muove
-     l'ordine di giorno in giorno, e il decadimento è **azzerato** se il titolo non è in home da 4 giorni
-     (`RESET_GIORNI_FUORI`, soglia misurata). Mai una cancellazione: la riga si riordina.
-
-   - **Il waterfall esiste** dal ticket 11: ogni riga porta `specificita` (uscite 10, gemme 20, classici 30, punti d'incontro 40, ultime visioni 50, micro-cluster 60, un passo fuori 70, il tuo mondo 80, mondi 90) e `doppioni_tolti` (le **copie evitate**, non i titoli persi), e le righe pescano in quell'ordine. Ogni titolo va alla riga **più specifica** che lo contiene; l'unica eccezione è «il tuo mondo» × micro-cluster (una, `WATERFALL_SOVRAPPOSIZIONE_MICRO`): se il filone porta un titolo che è anche fra i migliori del mondo e nessuna riga più specifica l'ha già preso, resta anche in «il tuo mondo». Le due colonne 70/90 non sono nel §9.1 della specifica: `un_passo_fuori` pesca dai vicini (più stretto del bacino di «il tuo mondo») e i `mondo_*` sono altri mondi, quindi vengono dopo. Una riga che perde titoli porta `doppioni_tolti`; se scende sotto il target dichiara anche `corta` e il motivo aggiornato (`N copie gia' in righe piu' specifiche, restano x/y`).
-   - **Le impressioni si rileggono dal ticket 14.** `src/profile/impressions.js` scriveva da sempre i titoli
-     serviti in pagina 1 e nessuno li rileggeva: dieci giorni di Stremio mostravano la stessa prima pagina.
-     Ora `leggiImpressioniRecenti` (finestra **14 giorni**, giorni *distinti*) alimenta
-     `src/pool/impressioni.js`, che applica `punteggio × 0.85^giorni` ai titoli con **≥3 giorni** in home
-     **mai visti** — dopo la cache delle righe, quindi nessuna invalidazione del grafo. Costo: una query per
-     chiamata di `getHeroPool` (i 20 cataloghi in un `$in`) e una **memo di 60 s** per utente/profilo/media,
-     perché `composer` chiama il pool una volta per catalogo. Non si cancella niente: si riordina, e la riga resta intera.
-     **Taratura misurata** (sonda `probe-ticket-14-impressioni.js`, rimossa dopo la chiusura del ticket 14): con i punteggi del grafo in
-     banda stretta (il #1 vale 1.00, il #20 vale 0.77), `0.85^1 = 0.85` basta già a far scendere **tutti** i
-     dieci titoli di ieri sotto la banda 11-20. In pratica: nei primi due giorni non cambia nulla (sotto
-     soglia), dal terzo la prima pagina si rinnova **tutta**. Se il prodotto vuole continuità, la leva è il
-     tetto all'esponente o il fattore, non la soglia dei giorni.
-   - **La taratura (ticket 21)**: il decadimento resta `0.85^giorni`, ma con due aggiunte. (1) Ogni titolo
-     porta un **alpha del giorno** — `1 ± 5%`, hash deterministico di `giorno UTC + id` — che muove l'ordine
-     delle prime pagine di giorno in giorno: due richieste nello stesso giorno danno lo stesso ordine, il
-     giorno dopo no, e nessun titolo cambia riga. (2) **Reset**: il decadimento vale solo se il titolo è
-     ancora in home; se non compare in pagina 1 da **4 giorni** torna al punteggio pieno. La soglia è
-     misurata, non scelta a occhio: con 2 giorni la pagina faceva il pendolo (92 rientri su 10 giornate,
-     restavano 7,6/20 titoli da ieri), con 4 si calma (53 rientri, 10,7/20) e i titoli utili tornano.
-     Sonda: `probe-ticket-21-taratura.js` (rimossa dall'albero dopo la chiusura del ticket 21; sta nella storia di git).
+> [!IMPORTANT]
+> **5. Disallineamento `tv` / `series` / `tmdb:<id>` e chiavi extra sui semi**
+> Il canone Python codifica le serie come `tv:<id>` ([`servizio.py:405-430`](../services/graph/servizio.py#L405-L430)), mentre Node/Stremio usa `"series"` (`"tv"` nelle annotazioni di [`src/stremio/badges.js:27-40`](../src/stremio/badges.js#L27-L40) e [`mapDuckDbRowToMeta`](../src/indice/duckDbProvider.js#L283-L295) con `id`). `servizio.py` e `graphClient.js` convertono sempre `"tv" <-> "series"`; attenzione anche alle chiavi dei semi verso `POST /scaffali`, perché qualsiasi chiave non in `ALLOWED_SEED_KEYS` fallisce con HTTP `400`.
