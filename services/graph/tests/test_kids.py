@@ -24,6 +24,7 @@ from graph import canon as K
 from graph import kids as _kids
 from graph import servizio
 from graph.runtime import Engine
+from conftest import richiedi_storia
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,7 @@ def clean_v45_singletons():
 
 @pytest.fixture(scope="module")
 def carverclan_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = K.storia_trakt("carverclan", ordine="recente")
+    chiavi, _, plays, eta = richiedi_storia("carverclan")
     return [
         {
             "key": str(k),
@@ -51,7 +52,7 @@ def carverclan_seeds() -> list[dict[str, Any]]:
 
 @pytest.fixture(scope="module")
 def warnok_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    chiavi, _, plays, eta = richiedi_storia("warnok")
     return [
         {
             "key": str(k),

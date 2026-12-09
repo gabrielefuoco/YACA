@@ -25,6 +25,29 @@ from graph import canon as K
 from graph import servizio
 
 
+def _semi_da_trakt(utente: str) -> list[dict[str, Any]]:
+    """I semi di un utente Trakt, o uno SKIP DICHIARATO se la cache locale non c'è.
+
+    La cache `.cache/trakt/users/` non è versionata (1,3 GB) e si ricostruisce con
+    `services/graph/fetch/fetch-trakt-users.js`, che ricava gli utenti dagli autori delle liste
+    popolari. Il 09/12/2026 è stata persa e il rifetch mirato dei tre utenti delle fixture ha
+    risposto **403** (la cronologia pubblica non è più leggibile con la sola api-key): quindi i
+    test che dipendono da questi utenti non possono girare su una macchina senza la cache.
+
+    Non si lasciano rossi: un test rosso per ambiente nasconde le regressioni vere (è la stessa
+    regola della mappa `confini`, «le sonde sbagliano più del codice»). Si dichiara lo skip.
+    """
+    if not (K.TK / f"show-{utente}.json").exists() and not (K.TK / f"movie-{utente}.json").exists():
+        pytest.skip(f"cache Trakt assente per '{utente}' ({K.TK}): vedi fetch-trakt-users.js")
+    chiavi, _, plays, eta = K.storia_trakt(utente, ordine="recente")
+    if len(chiavi) == 0:
+        pytest.skip(f"cronologia Trakt vuota per '{utente}' ({K.TK})")
+    return [
+        {"key": str(k), "plays": float(pl), "eta_giorni": float(et)}
+        for k, pl, et in zip(chiavi, plays, eta)
+    ]
+
+
 @pytest.fixture(autouse=True)
 def clean_v45_singletons():
     """Assicura che lo stato dei singleton sia pulito tra i test."""
@@ -34,41 +57,17 @@ def clean_v45_singletons():
 
 @pytest.fixture(scope="module")
 def warnok_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = K.storia_trakt("warnok", ordine="recente")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("warnok")
 
 
 @pytest.fixture(scope="module")
 def carverclan_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = K.storia_trakt("carverclan", ordine="recente")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("carverclan")
 
 
 @pytest.fixture(scope="module")
 def sangam456_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = K.storia_trakt("sangam456", ordine="recente")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("sangam456")
 
 
 # ------------------------------------------------------------------------------

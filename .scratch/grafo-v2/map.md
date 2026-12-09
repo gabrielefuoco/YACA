@@ -84,3 +84,27 @@ smentito (22,29% → 20,67%).
 | 08 | Accorpamento: RBO, merge pre-PPR sui centroidi, attenuazione | open | 05 |
 | 09 | Cap della watchlist: massa `library` ≤ 25% | open | 03 |
 | 10 | Parametri e documentazione congelati con l'IC 95% | open | tutti |
+| 11 | Le fixture pytest non dipendono più da una cache non versionata | open | — |
+
+## Incidente del 09/12/2026 — `.cache/` e parte di `services/graph/data` svuotate
+
+Durante l'integrazione del ticket 01, per far girare i test nel worktree ho creato due **junction** Windows
+(`services/graph/data` e `.cache` → i bersagli nel checkout principale). `slaves integrate` ha poi tentato di
+rimuovere il worktree: git ha **seguito le junction** e ha svuotato i bersagli prima di fallire con
+`Invalid argument`.
+
+**Perso (solo cache di sviluppo, nessun file versionato, nessun dato di prodotto):**
+`collocatore/` (1,2 GB, artefatto locale del collocatore), `kw-tfidf/`, `assi-canone.npz`,
+`keyword-bambini/`, `anime_mapping.json`, e tutta `.cache/` (1,3 GB di Trakt + DuckDB/Parquet TMDB locali +
+MovieLens).
+
+**Ripristinato dal mate** (`/srv/yaca/services/graph/data`, che è la fonte di verità degli artefatti serviti):
+`assi-canone.npz`, `kw-tfidf/`, `keyword-bambini/`; e `.cache/trakt/users` con il **campione da 180 utenti**
+(`/tmp/trakt_banco`, seed `20261208`) che è esattamente quello che il banco usa.
+
+**Non ripristinabile:** i 4.452 utenti Trakt (Trakt risponde 403 sulla cronologia pubblica) → ticket 11;
+`collocatore/` locale (rigenerabile offline); `.cache/tmdb` (ricopiabile dal volume `yaca_tmdb` del mate).
+
+**Regola nuova, da non ripetere:** mai creare junction dentro un worktree che verrà integrato. Se i test
+hanno bisogno dei dati, si copiano (o si usa `PYTHONPATH` verso il checkout principale), e le junction si
+rimuovono **prima** di `slaves integrate`. Vale anche per `slaves gc`.

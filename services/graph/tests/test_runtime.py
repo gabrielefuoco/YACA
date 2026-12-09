@@ -35,6 +35,7 @@ import scipy.sparse as sp
 
 from graph.runtime import Engine, DEFAULT_CAP
 from graph import provenance as _PV
+from conftest import richiedi_storia
 
 
 @pytest.fixture(scope="module")
@@ -628,7 +629,7 @@ def test_raccomanda_multi_equivalenza_numerica_e_ordinamento(engine):
     from graph import canon as K
     from graph import interessi as I
 
-    chiavi, _, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    chiavi, _, plays, eta = richiedi_storia("warnok")
     semi = [{"key": str(k), "plays": float(pl), "eta_giorni": float(et)} for k, pl, et in zip(chiavi, plays, eta)]
 
     w_aff = I.carica_matrice_affinita()
@@ -769,7 +770,7 @@ def test_scaffali_singolo_batched_walk_zero_chiamate_singole(engine):
     from graph import canon as K
     from graph import interessi as I
 
-    chiavi, _, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    chiavi, _, plays, eta = richiedi_storia("warnok")
     semi = [{"key": str(k), "plays": float(pl), "eta_giorni": float(et)} for k, pl, et in zip(chiavi, plays, eta)]
 
     w_aff = I.carica_matrice_affinita()
