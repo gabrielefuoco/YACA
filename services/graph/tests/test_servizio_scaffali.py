@@ -420,9 +420,14 @@ def test_schema_risposta_esatto(sangam456_seeds):
     assert status == 200
 
     # 1. Chiavi di primo livello ESATTE
-    assert set(res.keys()) == {"ok", "contratto_versione", "scaffali", "statistiche"}
+    # `versioni` è stata aggiunta dal ticket 01 della mappa grafo-v2 (09/12/2026): il client Node la
+    # usa nella chiave della cache degli scaffali, e senza di lei doveva ricadere su una cache di
+    # 60 s che può essere disallineata rispetto alla risposta appena ricevuta. È un campo in più:
+    # `contratto_versione` resta 2, e questa lista resta il blocco anti-regressione.
+    assert set(res.keys()) == {"ok", "contratto_versione", "versioni", "scaffali", "statistiche"}
     assert res["ok"] is True
     assert res["contratto_versione"] == 2
+    assert set(res["versioni"].keys()) == {"artefatto", "ricetta"}
 
     # 2. Chiavi di statistiche ESATTE
     assert set(res["statistiche"].keys()) == {"semi_totali", "semi_coperti", "righe"}
@@ -723,3 +728,28 @@ def test_passata_residua_aumenta_copertura_e_righe(carverclan_seeds, monkeypatch
     for sh in con["scaffali"]:
         assert sh["titoli"], f"riga vuota: {sh['catalog_id']}"
         assert all(t["medium"] == sh["medium"] for t in sh["titoli"])
+
+
+# ------------------------------------------------------------------------------
+# 14. Ticket 01 (mappa grafo-v2): /scaffali dichiara le versioni che hanno prodotto la risposta
+# ------------------------------------------------------------------------------
+def test_scaffali_espone_le_versioni(warnok_seeds):
+    """`versioni` deve stare in `/scaffali` come sta in `/health` e `/vicini`.
+
+    PERCHÉ: il client Node la usa nella chiave della cache degli scaffali. Senza questo campo
+    doveva ricadere su `getGraphHealthVersionsCached()` — una cache di 60 s che può essere
+    disallineata rispetto alla risposta appena ricevuta, cioè il manifest di Stremio poteva
+    restare fermo su un grafo che non c'era più.
+    """
+    from graph import parametri as P
+
+    status, res = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 2, "cap": 20})
+    assert status == 200
+    assert "versioni" in res, "la risposta di /scaffali non dichiara le versioni"
+    versioni = res["versioni"]
+    assert set(versioni) == {"artefatto", "ricetta"}
+    assert versioni["ricetta"] == P.impronta()
+    # `artefatto` è il nome dell'artefatto di transizione servito (come in /health), non null
+    assert versioni["artefatto"], "versioni.artefatto non può essere vuoto: la transizione è caricata"
+    # il contratto non cambia: `versioni` è un campo in più, non una versione nuova
+    assert res["contratto_versione"] == 2

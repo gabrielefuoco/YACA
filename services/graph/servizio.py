@@ -925,6 +925,17 @@ def esegui_scaffali(
     risposta = {
         "ok": True,
         "contratto_versione": 2,
+        # Ticket 01 della mappa grafo-v2: `versioni` c'era in /health e in /vicini ma NON qui, e il
+        # client Node la usa come parte della chiave della cache degli scaffali. Senza, il client
+        # doveva ricadere su `getGraphHealthVersionsCached()` — una cache di 60 s che può essere
+        # disallineata rispetto alla risposta appena ricevuta (cioè: il manifest di Stremio poteva
+        # restare fermo su un grafo che non c'era più, fino a 60 s dopo un deploy).
+        # `artefatto` = la transizione che ha prodotto QUESTI punteggi; `ricetta` = l'impronta degli
+        # iperparametri. È un campo in più: `contratto_versione` resta 2.
+        "versioni": {
+            "artefatto": getattr(engine, "artefatto", None) if engine is not None else None,
+            "ricetta": P.impronta(),
+        },
         "scaffali": scaffali_out,
         "statistiche": {
             "semi_totali": int(len(semi_raw)),

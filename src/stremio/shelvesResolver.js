@@ -103,12 +103,23 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
 
     // 2. Controllo cache RAM in-memory del pool per medium
     // Stessa chiave del pool, modalità compresa: le cinque modalità condividono lo userId.
+    // Ticket 01: le versioni del grafo entrano nella chiave della cache RAM; se sono scadute
+    // si interroga GET /health (cache 60s) prima di fidarsi della RAM o di Redis.
+    const versioniGrafo = typeof graphClient.getGraphHealthVersions === 'function'
+        ? await graphClient.getGraphHealthVersions().catch(() => null)
+        : null;
+    const versioniEffettive = (versioniGrafo && versioniGrafo.artefatto && versioniGrafo.ricetta)
+        ? versioniGrafo
+        : (typeof graphClient.getGraphHealthVersionsCached === 'function'
+            ? graphClient.getGraphHealthVersionsCached()
+            : null);
+
     const chiaveProfilo = chiaveCacheScaffali(idProfilo, userConfig);
     const chiaveUtente = chiaveCacheScaffali(userId, userConfig);
-    const cachedMovie = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'movie') : null)
-        || (chiaveUtente ? getCachedProfileShelves(chiaveUtente, 'movie') : null);
-    const cachedSeries = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'series') : null)
-        || (chiaveUtente ? getCachedProfileShelves(chiaveUtente, 'series') : null);
+    const cachedMovie = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'movie', versioniEffettive) : null)
+        || (chiaveUtente ? getCachedProfileShelves(chiaveUtente, 'movie', versioniEffettive) : null);
+    const cachedSeries = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'series', versioniEffettive) : null)
+        || (chiaveUtente ? getCachedProfileShelves(chiaveUtente, 'series', versioniEffettive) : null);
 
     const hasCachedMovie = Array.isArray(cachedMovie) && cachedMovie.length > 0;
     const hasCachedSeries = Array.isArray(cachedSeries) && cachedSeries.length > 0;
@@ -183,6 +194,7 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
                 return [];
             }
 
+            const versioniGrafoIgnote = !(versioniEffettive && versioniEffettive.artefatto && versioniEffettive.ricetta);
             const chiaveScaffali = buildShelfCacheKey({
                 semi: semiPerScaffali,
                 medium: med,
@@ -190,17 +202,18 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
                 cap,
                 n: SCAFFALI_PER_MODALITA,
                 modo: modoPool?.modo,
-                versioni: typeof graphClient.getGraphHealthVersionsCached === 'function'
-                    ? graphClient.getGraphHealthVersionsCached()
-                    : undefined
+                versioni: versioniEffettive || undefined
             });
 
-            const resScaffali = await shelvesCache.getOrFetch(chiaveScaffali, () => graphClient.scaffali(semiPerScaffali, {
+            const eseguiScaffali = () => graphClient.scaffali(semiPerScaffali, {
                 medium: med,
                 opzioni: opzioniScaffali,
                 cap,
                 n: SCAFFALI_PER_MODALITA
-            }));
+            });
+            const resScaffali = versioniGrafoIgnote
+                ? await eseguiScaffali()
+                : await shelvesCache.getOrFetch(chiaveScaffali, eseguiScaffali);
 
             if (resScaffali && Array.isArray(resScaffali.scaffali)) {
                 return resScaffali.scaffali.map(s => ({
@@ -240,13 +253,17 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
         const merged = mergeShelves(movieShelves, seriesShelves);
 
         // Invariante: aggiorna la cache per medium solo per i risultati calcolati ex-novo
+        // (se le versioni restano ignote, setCachedProfileShelves fa bypass).
+        const versioniDopoFetch = (typeof graphClient.getGraphHealthVersionsCached === 'function'
+            ? graphClient.getGraphHealthVersionsCached()
+            : null) || versioniEffettive;
         if (!hasCachedMovie && movieShelves.length > 0) {
-            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, movieShelves, 'movie');
-            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, movieShelves, 'movie');
+            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, movieShelves, 'movie', versioniDopoFetch);
+            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, movieShelves, 'movie', versioniDopoFetch);
         }
         if (!hasCachedSeries && seriesShelves.length > 0) {
-            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, seriesShelves, 'series');
-            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, seriesShelves, 'series');
+            if (chiaveProfilo) setCachedProfileShelves(chiaveProfilo, seriesShelves, 'series', versioniDopoFetch);
+            if (chiaveUtente) setCachedProfileShelves(chiaveUtente, seriesShelves, 'series', versioniDopoFetch);
         }
 
         if (merged.length > 0) {
