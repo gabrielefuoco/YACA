@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from graph.parametri import TASSONOMIA_MIN_MEMBRI
+
 
 @dataclass(frozen=True)
 class TaxonomyEntry:
@@ -579,12 +581,6 @@ def assegna_etichetta_cluster(
     if tassonomia is None:
         tassonomia = TASSONOMIA_36
 
-    candidates: list[tuple[TaxonomyEntry, float]] = []
-    for entry in tassonomia:
-        ok, conf = valuta_cluster(cluster_evidence, entry)
-        if ok:
-            candidates.append((entry, conf))
-
     repr_seeds = cluster_evidence.get("repr_seeds", [])
 
     def format_phv() -> str:
@@ -595,6 +591,27 @@ def assegna_etichetta_cluster(
         elif len(repr_seeds) >= 3:
             return f"Perché hai visto {repr_seeds[0]}, {repr_seeds[1]} e {repr_seeds[2]}"
         return "Perché hai visto i tuoi titoli recenti"
+
+    # UNA VOCE TASSONOMICA HA BISOGNO DI QUALCUNO CHE LA SOSTENGA.
+    #
+    # Il criterio della copertura (>= 50% dei membri con una keyword della voce) è un MAGGIORITARIO:
+    # su due membri, una sola keyword di UN titolo fa il 50% e prende il nome. Misurato sui profili
+    # reali: {Robin Hood, Alex Cross} è diventato «Docufiction true crime» (per via di `serial killer`
+    # di Alex Cross) e {House of the Dragon, Wonder Man} è diventato «Sitcom animate» (per via di
+    # `workplace comedy`). Due nomi sbagliati con la massima confidenza.
+    # Sotto `TASSONOMIA_MIN_MEMBRI` membri il nome non si dà: si usa il fallback trasparente, che
+    # elenca i titoli che l'utente riconosce. Meglio «Perché hai visto Robin Hood e Alex Cross» di un
+    # genere inventato: l'utente sa cosa ha visto, non sa cosa significa «docufiction».
+    min_membri = TASSONOMIA_MIN_MEMBRI
+    if int(cluster_evidence.get("size", 0)) < int(min_membri):
+        return format_phv(), "perche_hai_visto", 0.0, None
+
+    candidates: list[tuple[TaxonomyEntry, float]] = []
+    for entry in tassonomia:
+        ok, conf = valuta_cluster(cluster_evidence, entry)
+        if ok:
+            candidates.append((entry, conf))
+
 
     if not candidates:
         return format_phv(), "perche_hai_visto", 0.0, None

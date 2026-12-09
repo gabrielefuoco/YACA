@@ -53,6 +53,108 @@ di runtime, è definito qui come costante di modulo visibile ed esplicita.
 """
 
 
+def _rarita_da_voti(voti) -> np.ndarray | None:
+    """L'AUTO-INFORMAZIONE DEL CANONE, normalizzata in (0, 1] e allineata alle righe.
+
+    PERCHÉ ESISTE. Il punteggio servito era **solo massa** (`cand[idx]`): la camminata non sa
+    distinguere «questo titolo assorbe massa perché è ovunque» da «questo titolo assorbe massa
+    perché è esattamente il tuo gusto». Canon ha già lo strumento (`canon.auto_informazione`,
+    -log2 della probabilità di popolarità) ma lo usava solo come **arbitro di misura**: nel
+    percorso servito non entrava. Qui entra, come moltiplicatore.
+
+    La normalizzazione è affine sull'auto-informazione (quindi lineare in BIT) e schiacciata in
+    (0, 1] con un epsilon: il moltiplicatore può SOLO ridurre, mai gonfiare, e a
+    `RARITA_GAMMA = 0` vale esattamente 1 su ogni titolo (comportamento identico a prima).
+    L'epsilon evita lo zero esatto, che renderebbe indistinguibile la coda della coda.
+
+    Args:
+        voti: vote_count TMDB per riga (`metadati-canone.npz` -> `VOT`).
+
+    Returns:
+        Array `(N,)` in (0, 1], oppure `None` se i voti non sono disponibili (motore inerte).
+    """
+    if voti is None:
+        return None
+    v = np.maximum(np.asarray(voti, dtype=np.float64), 0.0) + 1.0
+    si = -np.log2(v / v.sum())
+    lo = float(np.min(si))
+    hi = float(np.max(si))
+    if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+        return None
+    x = (si - lo) / (hi - lo)                     # 1 = il piu' raro, 0 = il piu' popolare
+    eps = 1e-6
+    return (eps + (1.0 - eps) * x).astype(np.float64)   # in [eps, 1]: non supera mai 1
+
+
+def _qualita_da_voti(voti, vave) -> np.ndarray | None:
+    """Il termine di QUALITA' bayesiano, gia' dichiarato in `parametri.py` (V10, `motore.py`).
+
+    PERCHÉ ESISTE. La rarità da sola non distingue «poco votato perché è nuovo» da «poco votato perché
+    nessuno l'ha voluto vedere»: misurato sul profilo reale di prova, con la sola rarità entrava
+    «I dominatori dell'universo» (1987) e la mediana `VAVE` del servito **scendeva** da 7,70 a 7,58.
+    Il termine di qualità è la formula bayesiana di V10 — `bayes = (M*C + voti*voto) / (M + voti)`
+    modulata da `RANKING_BAYES_BASE` ed `RANKING_BAYES_EXP` — cioè un parametro **già misurato e
+    dichiarato**, non un'aggiunta nuova: il percorso V46 servito l'aveva semplicemente perso.
+
+    Args:
+        voti: vote_count TMDB per riga.
+        vave: voto medio TMDB per riga.
+
+    Returns:
+        Array `(N,)` di moltiplicatori positivi, oppure `None` se i metadati mancano.
+    """
+    if voti is None or vave is None:
+        return None
+    v = np.maximum(np.asarray(voti, dtype=np.float64), 0.0)
+    a = np.nan_to_num(np.asarray(vave, dtype=np.float64), nan=0.0)
+    m_conf = float(getattr(P, "BAYESIAN_M", 300.0))
+    c_priore = float(getattr(P, "BAYESIAN_C", 6.5))
+    bayes = (m_conf * c_priore + v * a) / (m_conf + v)
+    base = float(getattr(P, "RANKING_BAYES_BASE", 7.0)) or 7.0
+    esp = float(getattr(P, "RANKING_BAYES_EXP", 1.5))
+    return np.power(bayes / base, esp)
+
+
+def _applica_modulazione(
+    cand: np.ndarray,
+    rarita,
+    gamma: float,
+    qualita=None,
+    delta: float = 0.0,
+    esenti=None,
+) -> np.ndarray:
+    """`cand * rarita**gamma * qualita**delta`, con le uscite dichiarate che la rendono innocua.
+
+    Si applica al vettore dei punteggi PRIMA dei filtri (nessun -inf è ancora stato scritto),
+    quindi non c'è alcun `-inf * 0` da gestire. Con `gamma <= 0` e `delta <= 0`, o con i vettori
+    assenti o di forma sbagliata, la funzione restituisce l'ingresso **identico**: è la leva per
+    misurare il prima/dopo senza due versioni del codice.
+
+    `esenti` sono le righe dei SEMI, che restano al punteggio non modulato. La ragione non è
+    cosmetica: il seme è già tuo, e la sua posizione in classifica non è una raccomandazione ma
+    un diagnostico. Modulandolo, una serie popolare e vista per intero finiva sotto una serie
+    di nicchia vista a metà (misurato: 0,052 contro 0,0997), cioè il termine di rarità avrebbe
+    riscritto il peso dei segnali — che è un'altra cosa e ha già la sua misura (`pesi_semi`).
+    """
+    g = float(gamma or 0.0)
+    d = float(delta or 0.0)
+    usa_r = g > 0.0 and rarita is not None and getattr(rarita, "shape", None) == cand.shape
+    usa_q = d > 0.0 and qualita is not None and getattr(qualita, "shape", None) == cand.shape
+    if not usa_r and not usa_q:
+        return cand
+    mod = cand
+    if usa_r:
+        mod = mod * np.power(rarita, g)
+    if usa_q:
+        mod = mod * np.power(qualita, d)
+    if esenti is not None:
+        idx = np.asarray(esenti, dtype=np.int64)
+        if idx.size:
+            mod[idx] = cand[idx]
+    return mod
+
+
+
 class Engine:
     """Motore di raccomandazione sparso basato su camminata PageRank personalizzata."""
 
@@ -112,6 +214,8 @@ class Engine:
             self.is_tv = np.asarray(canon_is_tv, dtype=bool)
             meta = K.metadati()
             self.nep = np.asarray(meta["NEP"], dtype=np.float64)
+            self.rarita = _rarita_da_voti(meta.get("VOT"))
+            self.qualita = _qualita_da_voti(meta.get("VOT"), meta.get("VAVE"))
             self.anime = np.asarray(meta["ANIME"], dtype=bool) if ("ANIME" in meta and meta["ANIME"] is not None) else np.zeros(n, dtype=bool)
             try:
                 self.tono, self.complessita = _assi.carica_assi()
@@ -129,6 +233,8 @@ class Engine:
             self.row_of = {k: i for i, k in enumerate(self.keys)}
             self.is_tv = np.zeros(n, dtype=bool)
             self.nep = np.ones(n, dtype=np.float64)
+            self.rarita = np.ones(n, dtype=np.float64)
+            self.qualita = np.ones(n, dtype=np.float64)
             self.anime = np.zeros(n, dtype=bool)
             self.tono = np.zeros(n, dtype=np.float32)
             self.complessita = np.zeros(n, dtype=np.float32)
@@ -630,6 +736,47 @@ class Engine:
 
         return final_rows, final_pesi, semi_fuori_canone
 
+    def diffusione(self, semi: list | tuple) -> np.ndarray | None:
+        """La camminata su un insieme di semi come VETTORE DENSO, senza il taglio top-k.
+
+        PERCHÉ ESISTE. `raccomanda` restituisce i migliori k, ma per far pesare TUTTI i semi del profilo
+        dentro ogni riga serve il vettore completo: è la base con cui si mescola la camminata del singolo
+        cluster (`PROFILO_PESO`). Il vettore esce **già modulato** da rarità e qualità (con i semi esenti),
+        perché è così che entra nel punteggio: mescolare un vettore modulato con uno grezzo produrrebbe
+        una scala incoerente fra le due componenti.
+
+        Args:
+            semi: lista di specifiche seme (qualsiasi forma ammessa da `_prepara_semi_vettore`).
+
+        Returns:
+            Array denso `(N,)` di massa, oppure `None` se nessun seme è nel canone.
+        """
+        if self.Tr is None:
+            raise RuntimeError(
+                "Nessun grafo caricato nell'Engine: invocare prima 'Engine.carica()' "
+                "o 'Engine.carica_transizione()'."
+            )
+        final_rows, final_pesi, _ = self._prepara_semi_vettore(semi)
+        if not final_rows:
+            return None
+        r = _cam.ppr(
+            self.Tr,
+            seme=final_rows,
+            pesi=final_pesi,
+            alpha=P.ALPHA,
+            iters=P.ITER,
+            normalizza=True,
+            tol=getattr(P, "PPR_TOL", 1e-5),
+        )
+        return _applica_modulazione(
+            r,
+            getattr(self, "rarita", None),
+            getattr(P, "RARITA_GAMMA", 0.0),
+            qualita=getattr(self, "qualita", None),
+            delta=getattr(P, "RARITA_QUALITA_DELTA", 0.0),
+            esenti=final_rows,
+        )
+
     def raccomanda(
         self,
         semi: list | tuple,
@@ -711,6 +858,14 @@ class Engine:
         )
 
         cand = r.copy()
+        cand = _applica_modulazione(
+            cand,
+            self.rarita,
+            getattr(P, "RARITA_GAMMA", 0.0),
+            qualita=getattr(self, "qualita", None),
+            delta=getattr(P, "RARITA_QUALITA_DELTA", 0.0),
+            esenti=final_rows,
+        )
 
         # Applicazione filtro medium prima del cap
         if medium == "movie":
@@ -784,6 +939,8 @@ class Engine:
         complessita: float | Sequence[float] = 0.0,
         anime: bool | str | Sequence[bool | str | None] | None = None,
         kids: bool | Sequence[bool] = False,
+        base: np.ndarray | None = None,
+        base_peso: float = 0.0,
     ) -> list[list[dict]]:
         """Esegue una camminata Personalized PageRank batched per B liste di semi.
 
@@ -946,6 +1103,37 @@ class Engine:
                 continue
 
             cand = R[:, u_idx].copy()
+            cand = _applica_modulazione(
+                cand,
+                getattr(self, "rarita", None),
+                getattr(P, "RARITA_GAMMA", 0.0),
+                qualita=getattr(self, "qualita", None),
+                delta=getattr(P, "RARITA_QUALITA_DELTA", 0.0),
+                esenti=unique_rows_pesi[u_idx][0],
+            )
+            # Il contributo del profilo INTERO (tutti i semi, anche quelli che non hanno formato un
+            # cluster servito, e anche quelli dell'altro medium).
+            #
+            # NON è una somma di masse: è un RIORDINO GATED dentro il bacino che la riga già propone.
+            # Perché: misurato sul profilo di prova, la somma lineare `(1-p)*cluster + p*profilo`
+            # importava titoli da fuori l'interesse — nella riga «Animazione d'autore» (Ghibli, Kon,
+            # Miyazaki) entravano «Bac Nord» e «French Connection» (3 titoli nuovi su 13 al 10%, 17 su
+            # 24 al 30%). La causa è che la massa del profilo è concentrata su dieci film popolari,
+            # quindi anche una frazione piccola pesa più della coda del cluster.
+            # Con il gate il profilo può solo spostare l'ordine dei migliori `PROFILO_GATE` candidati
+            # del cluster: l'identità della riga resta, e i segnali di tutto il profilo contano lo stesso.
+            p_base = float(base_peso or 0.0)
+            if base is not None and p_base > 0.0 and getattr(base, "shape", None) == cand.shape:
+                gate = int(getattr(P, "PROFILO_GATE", 0) or 0)
+                if 0 < gate < cand.size:
+                    soglia = np.partition(cand, cand.size - gate)[cand.size - gate]
+                    maschera = cand >= soglia
+                else:
+                    maschera = np.ones(cand.size, dtype=bool)
+                c_max = float(cand[maschera].max()) if maschera.any() else 0.0
+                b_max = float(base[maschera].max()) if maschera.any() else 0.0
+                if c_max > 0.0 and b_max > 0.0:
+                    cand = cand / c_max + p_base * (base * maschera) / b_max
             med_j = med_list[j]
             if med_j == "movie":
                 cand[self.is_tv] = -np.inf
