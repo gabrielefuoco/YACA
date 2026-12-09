@@ -841,7 +841,9 @@ def esegui_scaffali(
     scaffali_out = []
     covered_seeds = set()
     for sh in shelves:
-        covered_seeds.update(sh.seeds_indices)
+        # Le mini-righe sono righe di servizio per semi isolati, non interessi coperti dai cluster.
+        if not getattr(sh, "is_miniriga", False):
+            covered_seeds.update(sh.seeds_indices)
         semi_rappresentativi_out = [
             {
                 "titolo": str(sr["titolo"]),

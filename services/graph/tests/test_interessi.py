@@ -617,3 +617,195 @@ def test_shelf_anime_attribute_and_threshold():
     )
     assert sh.anime is True
 
+
+# ==============================================================================
+# 12. MINI-RIGHE PER SEMI `loved` / `liked` ISOLATI (Ticket 04a)
+# ==============================================================================
+
+def _mondo_sintetico_minirighe(monkeypatch):
+    """Costruisce un Engine e una matrice W_aff sintetici e offline con 2 cluster e 12 nodi isolati."""
+    from graph import camminata as _cam
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.runtime import Engine
+
+    n_nodes = 400
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+    titles[8] = "Film Amato Uno"
+    titles[9] = "Film Piaciuto Due"
+    titles[10] = "Film Watchlist Tre"
+    titles[11] = "Film Visto Quattro"
+    titles[12] = "Film Amato Cinque"
+    titles[13] = "Film Amato Sei"
+    titles[14] = "Film Piaciuto Sette"
+
+    # W_aff:
+    # - Cluster A (0..3) condividono vicini 20..24
+    # - Cluster B (4..7) condividono vicini 25..29
+    # - Nodi 8..19 hanno ciascuno un vicino disgiunto (380..391), quindi restano isolati.
+    w_rows, w_cols, w_vals = [], [], []
+    for s in range(4):
+        for c in range(20, 25):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(25, 30):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 20)):
+        c = 380 + idx
+        w_rows.extend([s, c])
+        w_cols.extend([c, s])
+        w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    # Tr: ogni cluster e ogni seme isolato punta a 25 candidati disgiunti in 30..379
+    t_rows, t_cols, t_vals = [], [], []
+    for s in range(0, 4):
+        for c in range(30, 55):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(55, 80):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 20)):
+        base_c = 80 + idx * 25
+        for c in range(base_c, base_c + 25):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = np.zeros(n_nodes, dtype=bool)
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": np.zeros(n_nodes, dtype=bool),
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+    return eng, W_aff
+
+
+def test_miniriga_isolato_loved_e_liked(monkeypatch):
+    """Un seme isolato `loved` o `liked` genera una mini-riga dedicata in coda da <= 20 titoli."""
+    from graph import parametri as P
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi = (
+        [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [
+            {"key": "movie:108", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+            {"key": "movie:109", "tipo": "liked", "plays": 1.0, "eta_giorni": 2.0},
+        ]
+        + [{"key": f"movie:{114 + i}", "tipo": "library", "library_only": True} for i in range(6)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 4  # 2 cluster + 2 mini-righe
+
+    mini_loved = serviti[2]
+    mini_liked = serviti[3]
+
+    assert mini_loved.nome == "Perché hai amato Film Amato Uno"
+    assert mini_loved.nome_fonte == "perche_hai_visto"
+    assert mini_loved.confidenza == 0.0
+    assert mini_loved.catalog_id == "yaca_108_movie"
+    assert mini_loved.size == 1
+    assert len(mini_loved.semi_membri) == 1
+    assert mini_loved.semi_membri[0]["tmdbId"] == 108
+    assert 1 <= len(mini_loved.titoli) <= int(P.MINIRIGHE_CAP)
+    assert len(mini_loved.titoli) == 20
+    assert mini_loved.is_miniriga is True
+
+    assert mini_liked.nome == "Perché ti è piaciuto Film Piaciuto Due"
+    assert mini_liked.nome_fonte == "perche_hai_visto"
+    assert mini_liked.confidenza == 0.0
+    assert mini_liked.catalog_id == "yaca_109_movie"
+    assert len(mini_liked.titoli) <= int(P.MINIRIGHE_CAP)
+    assert mini_liked.is_miniriga is True
+
+
+def test_miniriga_isolato_library_e_watched_non_producono_nulla(monkeypatch):
+    """Un seme isolato `library` o `watched` NON genera alcuna mini-riga."""
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi = (
+        [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [
+            {"key": "movie:110", "tipo": "library", "plays": 1.0, "library_only": True},
+            {"key": "movie:111", "tipo": "watched", "plays": 1.0, "eta_giorni": 5.0},
+        ]
+        + [{"key": f"movie:{114 + i}", "tipo": "library", "library_only": True} for i in range(6)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 2
+    assert all(not sh.is_miniriga for sh in serviti)
+    membri_tutti = {m["tmdbId"] for sh in serviti for m in sh.semi_membri}
+    assert 110 not in membri_tutti
+    assert 111 not in membri_tutti
+
+
+def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):
+    """Le mini-righe restano dentro il budget `n` e non superano `MINIRIGHE_MAX` (= 3)."""
+    from graph import parametri as P
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi_base = [
+        {"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)}
+        for i in range(8)
+    ]
+    semi_isolati = [
+        {"key": "movie:108", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+        {"key": "movie:109", "tipo": "liked", "plays": 1.0, "eta_giorni": 2.0},
+        {"key": "movie:112", "tipo": "loved", "plays": 1.0, "eta_giorni": 3.0},
+        {"key": "movie:113", "tipo": "loved", "plays": 1.0, "eta_giorni": 4.0},
+        {"key": "movie:114", "tipo": "liked", "plays": 1.0, "eta_giorni": 5.0},
+        {"key": "movie:115", "tipo": "library", "library_only": True},
+        {"key": "movie:116", "tipo": "library", "library_only": True},
+        {"key": "movie:117", "tipo": "library", "library_only": True},
+    ]
+
+    # (1) Con budget n = 2 gia' pieno dai 2 cluster, nessuna mini-riga puo' sforare n
+    serviti_pieno = scaffali(eng, semi_base + semi_isolati, n=2, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti_pieno) == 2
+    assert all(not sh.is_miniriga for sh in serviti_pieno)
+
+    # (2) Con budget n = 10 e 5 isolati forti, al massimo MINIRIGHE_MAX (3) mini-righe
+    serviti_max = scaffali(eng, semi_base + semi_isolati, n=10, medium="movie", W_aff=W_aff, cap=60)
+    mini = [sh for sh in serviti_max if sh.is_miniriga]
+    assert len(mini) == int(P.MINIRIGHE_MAX) == 3
+    assert len(serviti_max) == 2 + 3
+    # Le mini-righe sono in coda dopo le righe normali
+    assert [sh.is_miniriga for sh in serviti_max] == [False, False, True, True, True]
+
+

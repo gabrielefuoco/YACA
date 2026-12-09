@@ -293,6 +293,15 @@ SCHEDA = [
      "Tetto di righe che la passata residua puo' aggiungere: senza tetto un profilo frammentato "
      "riempirebbe la home di righe da due titoli.",
      "services/graph/interessi.py"),
+    ("MINIRIGHE_MAX", 3, "DICHIARATO",
+     "Tetto di mini-righe dedicate per semi `loved` o `liked` isolati (Ticket 04a): vanno in coda "
+     "all'ordinamento e dentro il budget `n`, senza contare i semi in `semi_coperti` come interessi. "
+     "Un isolato `library` o `watched` non genera mini-riga (una lista di desideri non e' un gusto).",
+     "services/graph/interessi.py"),
+    ("MINIRIGHE_CAP", 20, "DICHIARATO",
+     "Numero massimo di titoli serviti da una mini-riga per seme isolato `loved`/`liked` (Ticket 04a): "
+     "20 invece di 60 perche' e' una riga dedicata a un singolo titolo forte, non un intero cluster.",
+     "services/graph/interessi.py"),
     ("CANONE_METADATI_VERSIONE", 2, "DICHIARATO",
      "Versione del formato metadati-canone.npz (1: base con VOT, VAVE, POP, ANNO, NEP, COZY, IMP; "
      "2: aggiunti array per-titolo COLL e DIR per anti-monopolio saga e regista, Ticket 18).",
