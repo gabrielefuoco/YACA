@@ -235,6 +235,12 @@ _TFIDF_KW_PATH: tuple[str, str] | None = None
 
 NOISE_KEYWORDS: frozenset[str] = frozenset({"duringcreditsstinger", "aftercreditsstinger"})
 
+# Le fonti di nome che valgono da "etichetta": `keyword` (Regola 1 del ticket 07) e `tassonomia`
+# (Regola 2). Il resto e' il fallback «Perché hai visto». Serve in QUATTRO punti che decidono
+# topologia e selezione: senza, una riga nominata dalla Regola 1 finiva nel ramo del fallback,
+# veniva bisecata se aveva piu' di 12 semi e non entrava nemmeno fra i candidati -> non servita.
+FONTI_NOMINATE: tuple[str, ...] = ("tassonomia", "keyword")
+
 
 def carica_matrice_affinita(path: str | Path | None = None) -> sp.csr_matrix:
     """Carica lazily l'artefatto compatto precalcolato dei top-100 vicini non potati (7.6M archi, ~62 MB RAM).
@@ -775,7 +781,7 @@ def clusters(
         ev, macro_med = build_evidence(m_indices)
         nome_base, nome_fonte, conf, matched_entry = assegna_etichetta_cluster(ev)
 
-        if nome_fonte == "tassonomia":
+        if nome_fonte in FONTI_NOMINATE:
             if sz >= min_cluster_size:
                 return [{
                     "seeds": m_indices,
@@ -1336,7 +1342,7 @@ def scaffali(
         # Restringi ai candidati top-K per massa (proxy con catalogo identico verificato per budget n)
         K_tax = max(16, 2 * n)
         K_perche = max(8, n)
-        tax_cands = [s for s in eligible if s.nome_fonte == "tassonomia"][:K_tax]
+        tax_cands = [s for s in eligible if s.nome_fonte in FONTI_NOMINATE][:K_tax]
         perche_cands = [s for s in eligible if s.nome_fonte == "perche_hai_visto"][:K_perche]
         eligible_cands = tax_cands + perche_cands
 
@@ -1384,7 +1390,7 @@ def scaffali(
         seen_tax_labels: set[str] = set()
         seen_colls: set[int] = set()
 
-        for tier_source in ("tassonomia", "perche_hai_visto"):
+        for tier_source in (*FONTI_NOMINATE, "perche_hai_visto"):
             if len(chosen) >= n:
                 break
 
@@ -1398,7 +1404,7 @@ def scaffali(
                     if any(c is cand for c in chosen):
                         continue
                     # (a) Al massimo 1 scaffale per etichetta tassonomica nel profilo
-                    if cand.nome_fonte == "tassonomia" and cand.nome in seen_tax_labels:
+                    if cand.nome_fonte in FONTI_NOMINATE and cand.nome in seen_tax_labels:
                         continue
                     # (b) Family dedupe
                     if cand.dom_coll is not None and cand.dom_coll in seen_colls:
@@ -1429,7 +1435,7 @@ def scaffali(
 
                 chosen.append(best_cand)
                 covered_seeds.update(best_cand.seeds_indices)
-                if best_cand.nome_fonte == "tassonomia":
+                if best_cand.nome_fonte in FONTI_NOMINATE:
                     seen_tax_labels.add(best_cand.nome)
                 if best_cand.dom_coll is not None:
                     seen_colls.add(best_cand.dom_coll)
