@@ -752,3 +752,122 @@ def test_scaffali_espone_le_versioni(warnok_seeds):
     assert versioni["artefatto"], "versioni.artefatto non può essere vuoto: la transizione è caricata"
     # il contratto non cambia: `versioni` è un campo in più, non una versione nuova
     assert res["contratto_versione"] == 2
+
+
+# ------------------------------------------------------------------------------
+# 15. Ticket 04a: mini-righe `loved`/`liked` non entrano in `semi_coperti`
+# ------------------------------------------------------------------------------
+def test_miniriga_non_conta_in_semi_coperti(monkeypatch):
+    """`semi_coperti` conta solo i semi coperti dai cluster, non le mini-righe di servizio."""
+    import numpy as np
+    import scipy.sparse as sp
+    from graph import camminata as _cam
+    from graph import interessi as I
+    from graph.runtime import Engine
+
+    n_nodes = 350
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+    titles[8] = "Film Amato Uno"
+    titles[9] = "Film Watchlist Due"
+
+    w_rows, w_cols, w_vals = [], [], []
+    for s in range(4):
+        for c in range(20, 25):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(25, 30):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 17)):
+        c = 330 + idx
+        w_rows.extend([s, c])
+        w_cols.extend([c, s])
+        w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    t_rows, t_cols, t_vals = [], [], []
+    for s in range(0, 4):
+        for c in range(30, 55):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(55, 80):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 17)):
+        base_c = 80 + idx * 25
+        for c in range(base_c, base_c + 25):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = np.zeros(n_nodes, dtype=bool)
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": np.zeros(n_nodes, dtype=bool),
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+    monkeypatch.setattr(servizio, "get_assi_canone", lambda: (eng.tono, eng.complessita))
+
+    semi_cluster = (
+        [{"tmdbId": 100 + i, "medium": "movie", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [{"tmdbId": 110 + i, "medium": "movie", "tipo": "library", "library_only": True} for i in range(8)]
+    )
+    semi_con_loved = semi_cluster + [
+        {"tmdbId": 108, "medium": "movie", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+        {"tmdbId": 109, "medium": "movie", "tipo": "library", "library_only": True},
+    ]
+
+    st_base, res_base = servizio.esegui_scaffali(
+        {"semi": semi_cluster, "medium": "movie", "n": 8},
+        engine=eng,
+        W_aff=W_aff,
+    )
+    st_con, res_con = servizio.esegui_scaffali(
+        {"semi": semi_con_loved, "medium": "movie", "n": 8},
+        engine=eng,
+        W_aff=W_aff,
+    )
+
+    assert st_base == 200 and st_con == 200
+    assert res_base["statistiche"]["semi_coperti"] == 8
+    assert any(sh["nome"] == "Perché hai amato Film Amato Uno" for sh in res_con["scaffali"])
+    assert not any("Film Watchlist Due" in sh["nome"] for sh in res_con["scaffali"])
+    assert res_con["statistiche"]["semi_coperti"] == res_base["statistiche"]["semi_coperti"] == 8
+    assert res_con["statistiche"]["righe"] == res_base["statistiche"]["righe"] + 1
+    mini_out = next(sh for sh in res_con["scaffali"] if sh["nome"] == "Perché hai amato Film Amato Uno")
+    assert len(mini_out["titoli"]) <= 20
+    assert mini_out["slot"] == len(res_con["scaffali"])
+
