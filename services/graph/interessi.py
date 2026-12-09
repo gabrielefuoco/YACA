@@ -32,7 +32,9 @@ import scipy.sparse as sp
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
+from graph import camminata as _cam
 from graph import canon as K
+from graph import parametri as _P
 from graph import provenance as _PV
 from graph.runtime import Engine
 from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, assegna_etichetta_cluster, valuta_cluster
@@ -56,6 +58,111 @@ from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, assegna_etichetta_clu
 #   - a tau = 20.0%: si scende a 80 righe tot (perdita controparti horror/crime)
 TAU_CONTROPARTE: float = 0.025  # 2.5% permissiva
 MAX_SCAFFALI_SERVITI: int = 24  # tetto di righe per profilo (era 16)
+
+
+# ==============================================================================
+# CAP ANTI-MONOPOLIO (Ticket 04), riportati nel percorso SERVITO
+# ==============================================================================
+
+def _param(nome: str, default):
+    """Legge un iperparametro a runtime, distinguendo «assente» da «zero».
+
+    L'idioma `getattr(P, nome, default) or default` sembra innocuo e non lo è: con `or`, uno `0`
+    diventa il default, quindi la leva per SPEGNERE una funzione non esiste. È il difetto che ha
+    falsato la prima misura di questa passata (la passata residua non si spegneva e le due corse
+    sembravano identiche). Qui `None` = assente; qualunque altro valore, zero compreso, si rispetta.
+    """
+    v = getattr(_P, nome, None)
+    return default if v is None else v
+
+
+def cap_saga_attivo() -> bool:
+    """Il cap per saga vale se il parametro e' > 0 (0 o None lo spengono: la leva per misurare)."""
+    return int(getattr(_P, "DIVERSITA_SAGA_MAX", 0) or 0) > 0
+
+
+def cap_regista_attivo() -> bool:
+    """Il cap per regista vale se il parametro e' > 0."""
+    return int(getattr(_P, "DIVERSITA_REGISTA_MAX", 0) or 0) > 0
+
+
+def _diversifica_titoli(engine: Engine, titoli: list[dict], cap: int) -> list[dict]:
+    """Applica i cap anti-saga/anti-regista ai primi `DIVERSITA_SLOT_MAX` slot di una riga.
+
+    PERCHÉ ESISTE. `DIVERSITA_SAGA_MAX=1` e `DIVERSITA_REGISTA_MAX=2` erano dichiarati in
+    `parametri.py` e consumati solo da `motore.py`, archiviato con la V10: nel percorso V46
+    servito i cap erano **dichiarati e inerti**. Il risultato si vedeva: sette Harry Potter di
+    fila in una riga reale, e sul banco (100 utenti) il p90 dei titoli della stessa saga nei
+    primi 20 era 4 con massimo 7.
+
+    La selezione è greedy sull'ordine della camminata (che è già quello servito): si scorrono i
+    candidati, si scarta chi viola un cap, si riempie fino a `cap`. Oltre `DIVERSITA_SLOT_MAX`
+    slot nessun cap: la coda di una riga non è una vetrina.
+
+    Se l'artefatto non espone `COLL`/`DIR` (metadati vecchi) la funzione restituisce l'ingresso
+    **identico**: la degradazione è dichiarata e non silenziosa (la dichiara `canon.metadati`).
+
+    Args:
+        engine: Engine con `row_of` per tradurre le chiavi in righe del canone.
+        titoli: lista di dict con `key`, nell'ordine della camminata.
+        cap: lunghezza massima della riga servita.
+
+    Returns:
+        Lista di al più `cap` titoli, cap rispettati nei primi slot.
+    """
+    saga_max = int(getattr(_P, "DIVERSITA_SAGA_MAX", 0) or 0)
+    regista_max = int(getattr(_P, "DIVERSITA_REGISTA_MAX", 0) or 0)
+    slot_max = int(getattr(_P, "DIVERSITA_SLOT_MAX", 0) or 0)
+    if (saga_max <= 0 and regista_max <= 0) or slot_max <= 0 or not titoli:
+        return titoli
+
+    meta = K.metadati()
+    coll = meta.get("COLL")
+    dir_ = meta.get("DIR")
+    if coll is None and dir_ is None:
+        return titoli
+
+    def riga(titolo: dict) -> int | None:
+        chiave = titolo.get("key")
+        if not chiave:
+            return None
+        r = engine.row_of.get(str(chiave))
+        return int(r) if r is not None and 0 <= int(r) < engine.n else None
+
+    per_saga: Counter[int] = Counter()
+    per_regista: Counter[int] = Counter()
+    scelti: list[dict] = []
+    rimandati: list[dict] = []
+
+    for titolo in titoli:
+        if len(scelti) >= int(cap):
+            break
+        r = riga(titolo)
+        dentro_testa = len(scelti) < slot_max
+        if not dentro_testa or r is None:
+            scelti.append(titolo)
+            continue
+        c = int(coll[r]) if coll is not None else 0
+        d = int(dir_[r]) if dir_ is not None else 0
+        if c > 0 and saga_max > 0 and per_saga[c] >= saga_max:
+            rimandati.append(titolo)
+            continue
+        if d > 0 and regista_max > 0 and per_regista[d] >= regista_max:
+            rimandati.append(titolo)
+            continue
+        scelti.append(titolo)
+        if c > 0:
+            per_saga[c] += 1
+        if d > 0:
+            per_regista[d] += 1
+
+    # Se il cap ha lasciato dei buchi e ci sono titoli rimandati, si riempie con quelli
+    # (l'ordine della camminata resta: nessun titolo inventato, nessuno spostato in testa).
+    for titolo in rimandati:
+        if len(scelti) >= int(cap):
+            break
+        scelti.append(titolo)
+    return scelti
 
 # Soglia sotto la quale l'intero profilo ha meno semi del floor di scaffali (n=8).
 # In questi profili ultra-corti (GAP 3, es. carverclan con 7 semi o test con singolo seme),
@@ -503,6 +610,7 @@ def clusters(
     W_aff: sp.csr_matrix | None = None,
     micro_tau: float = 0.02,
     macro_tau: float = 0.03,
+    floor_min: int | None = None,
 ) -> list[Shelf]:
     """Genera la lista completa dei cluster/scaffali ammissibili (Steps 1-8 della ricetta).
 
@@ -551,6 +659,10 @@ def clusters(
     # Regola GAP 3: quando l'intero profilo ha meno semi del floor di scaffali,
     # un cluster di 1+ semi omogenei per medium può essere servito come riga.
     min_cluster_size = 1 if is_tiny_profile else floor
+    # `floor_min`: override dichiarato per la PASSATA RESIDUA (parametri.RESIDUI_FLOOR). È l'unico
+    # modo di servire un interesse di due titoli senza abbassare il floor per TUTTO il profilo.
+    if floor_min is not None:
+        min_cluster_size = max(1, min(1 if is_tiny_profile else floor, int(floor_min)))
 
     # Carica metadati canone
     meta = K.metadati()
@@ -928,6 +1040,14 @@ def scaffali(
     """
     if cand_cap is None:
         cand_cap = cap
+    # DUE cose diverse, e prima erano la stessa:
+    #   · `lunghezza_riga` = quanti titoli escono nella riga servita (non cresce MAI: il cap
+    #     anti-monopolio riordina, non allunga);
+    #   · `cand_cap` = quanti candidati chiede la camminata. Con i cap attivi serve un margine,
+    #     altrimenti un titolo scartato lascia un buco e la riga esce corta.
+    lunghezza_riga = int(cand_cap)
+    if cap_saga_attivo() or cap_regista_attivo():
+        cand_cap = lunghezza_riga + int(getattr(_P, "DIVERSITA_CANDIDATI_EXTRA", 0))
     if not semi:
         return []
 
@@ -937,6 +1057,10 @@ def scaffali(
     plays_list: list[float] = []
     chiavi: list[str] = []
     fuori_canone: list[str] = []
+    # Le specifiche ORIGINALI dei semi entrati nel canone, allineate a `righe`. Servono alla camminata
+    # di profilo: così il tipo di segnale (loved/liked/watched/library) viaggia fino a `pesi_semi` senza
+    # doverlo re-interpretare qui — e senza il `peso` esplicito che lo scavalca.
+    spec_validi: list[Any] = []
 
     for idx, s in enumerate(semi):
         r_idx = None
@@ -968,6 +1092,7 @@ def scaffali(
             eta_list.append(s_eta)
             plays_list.append(s_plays)
             chiavi.append(engine.keys[r_idx])
+            spec_validi.append(s)
         else:
             # Il seme non e' nel canone: si conta E si nomina. Un conteggio senza il nome
             # dice che il buco esiste; il nome dice quale titolo lo ha aperto.
@@ -1024,14 +1149,28 @@ def scaffali(
             sh.consistenza = 0.0
 
     # Calcolo pesi semi per eventuale modalità weighted_support
+    #
+    # IL TIPO DI SEGNALE CONTA (era il difetto). Fino a ieri questo peso era `min(plays,3)` / `1+2*frac`,
+    # cioè SOLO ri-visioni ed episodi: un film in watchlist e un film amato pesavano identici (1,00),
+    # mentre `parametri.PESO_TIPO` dichiara loved 3 / liked 2 / library 1. La causa non era qui ma nella
+    # chiamata alla camminata, che passava un `peso` esplicito e scavalcava la formula; ora il tipo viaggia
+    # e il peso si calcola con la STESSA funzione del motore, così greedy e camminata non divergono.
     if weighted_support:
         nep_arr = engine.nep[righe_arr] if len(engine.nep) > 0 else np.ones(len(righe_arr))
         is_tv_arr = np.array([k.startswith("tv:") for k in chiavi])
-        seed_weights = np.where(
+        base_w = np.where(
             is_tv_arr & (nep_arr > 1.0),
             1.0 + 2.0 * np.minimum(plays_arr / nep_arr, 1.0),
             np.minimum(plays_arr, 3.0),
         )
+        seed_weights = np.empty(len(righe_arr), dtype=float)
+        for i, spec in enumerate(spec_validi):
+            tipo_i = spec.get("tipo") if isinstance(spec, dict) else None
+            if tipo_i is None and isinstance(spec, dict):
+                tipo_i = spec.get("tipi")
+            seed_weights[i] = (
+                _cam.calcola_peso_segnale(float(base_w[i]), tipo_i) if tipo_i else float(base_w[i])
+            )
         for sh in eligible:
             sh.weighted_support = float(sum(seed_weights[idx] for idx in sh.seeds_indices))
 
@@ -1083,27 +1222,42 @@ def scaffali(
             return bool(parent_shelf.anime)
         return False
 
+    # LA CAMMINATA DEL PROFILO INTERO (tutti i semi, anche quelli che non hanno formato un cluster
+    # e anche quelli dell'altro medium). Entra nel punteggio di OGNI riga col peso dichiarato
+    # `PROFILO_PESO`: è così che «nessun seme va buttato» e che il cross-medium contribuisce senza
+    # mescolare i medium nella riga (il filtro medium resta applicato dopo).
+    r_profilo = None
+    profilo_peso = float(_param("PROFILO_PESO", 0.0))
+    if profilo_peso > 0.0:
+        try:
+            r_profilo = engine.diffusione(list(spec_validi))
+        except Exception as exc:  # degradazione dichiarata: senza profilo le righe restano cluster-only
+            print(f"[Scaffali] camminata di profilo non disponibile: {exc}", flush=True)
+            r_profilo = None
+    if r_profilo is None:
+        profilo_peso = 0.0
+
     # ONE BATCHED WALK: prepara semi per tutti i candidati ammissibili (primari + controparti)
     # prima della selezione greedy, così top10_cands e titoli finali derivano dalla stessa camminata.
-    batch_semi_primaries = [
-        [
-            {"key": chiavi[i], "tipo": "watched", "peso": float(seed_weights[i]) if weighted_support else 1.0}
-            for i in sh.seeds_indices
-        ]
-        for sh in eligible_cands
-    ]
+    #
+    # IL TIPO VIAGGIA (niente `peso` esplicito): passando `peso` si scavalcava `pesi_semi`, quindi
+    # `PESO_TIPO` (loved 3 / liked 2 / library 1) non aveva effetto e i film pesavano tutti 1,00.
+    def _semi_riga(indici) -> list[dict]:
+        out = []
+        for i in indici:
+            spec = spec_validi[i] if i < len(spec_validi) else None
+            voce = dict(spec) if isinstance(spec, dict) else {}
+            voce["key"] = chiavi[i]
+            out.append(voce)
+        return out
+
+    batch_semi_primaries = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
     batch_medium_primaries = [sh.medium for sh in eligible_cands]
     batch_anime_primaries = [_calcola_anime(sh) for sh in eligible_cands]
 
     m_cands = len(eligible_cands)
     if medium is None:
-        batch_semi_counterparts = [
-            [
-                {"key": chiavi[i], "tipo": "watched", "peso": float(seed_weights[i]) if weighted_support else 1.0}
-                for i in sh.seeds_indices
-            ]
-            for sh in eligible_cands
-        ]
+        batch_semi_counterparts = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
         batch_medium_counterparts = ["series" if sh.medium == "movie" else "movie" for sh in eligible_cands]
         batch_anime_counterparts = [_calcola_anime(sh) for sh in eligible_cands]
         all_batch_semi = batch_semi_primaries + batch_semi_counterparts
@@ -1124,11 +1278,13 @@ def scaffali(
         complessita=complessita,
         anime=all_batch_anime,
         kids=kids,
+        base=r_profilo,
+        base_peso=profilo_peso,
     )
 
     # Assegna titoli e top10_cands ai candidati direttamente dall'unico batched PPR
     for i, sh in enumerate(eligible_cands):
-        sh.titoli = all_recs[i]
+        sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga)
         sh.top10_cands = set(r["key"] for r in sh.titoli[:10])
         if medium is None:
             sh._recs_counterpart = all_recs[m_cands + i]
@@ -1193,6 +1349,127 @@ def scaffali(
 
     if not chosen:
         return []
+
+    # ==========================================================================================
+    # PASSATA RESIDUA: i semi che non sono entrati in nessun cluster servito.
+    #
+    # PERCHÉ ESISTE. Il floor adattivo (min 4) scarta gli interessi piccoli, e sul profilo di prova
+    # scartava 9 semi film su 18 (tutti i più specifici: Ghibli, Kon, Miyazaki) e 9 serie su 29 (tutte
+    # le non-anime). Con `PROFILO_PESO` quei semi pesano già nel punteggio; qui si fa un passo in più:
+    # si ri-clusterizzano con `RESIDUI_FLOOR` e, se i loro TITOLI RESTITUITI non somigliano a una riga
+    # già scelta, diventano una riga. Se somigliano, i semi vengono ACCORPATI a quella riga: era la
+    # richiesta («vediamo se tra i restituiti c'è vicinanza e in caso li accorpiamo/de-duplichiamo»).
+    # La vicinanza si misura sui titoli, non sull'affinità dei semi: due semi lontani possono restituire
+    # le stesse cose, ed è quello che conta per non duplicare una riga.
+    # ==========================================================================================
+    def _jaccard_titoli(a: list[dict], b: list[dict], quanti: int = 20) -> float:
+        sa = {t.get("key") for t in a[:quanti] if t.get("key")}
+        sb = {t.get("key") for t in b[:quanti] if t.get("key")}
+        if not sa or not sb:
+            return 0.0
+        return len(sa & sb) / float(len(sa | sb))
+
+    residui_aggiunti = 0
+    residui_accorpati = 0
+    jaccard_accorpa = float(_param("RESIDUI_JACCARD_ACCORPA", 0.40))
+    floor_residuo = int(_param("RESIDUI_FLOOR", 2))
+    max_residui = int(_param("RESIDUI_MAX_RIGHE", 6))
+    indici_residui = [i for i in range(len(chiavi)) if i not in covered_seeds]
+
+    if len(indici_residui) >= floor_residuo and max_residui > 0:
+        righe_res = np.asarray([righe_arr[i] for i in indici_residui], dtype=np.int64)
+        try:
+            res_eligible = clusters(
+                engine,
+                righe=righe_res,
+                medium=medium,
+                eta=[eta_list[i] for i in indici_residui],
+                plays=[plays_list[i] for i in indici_residui],
+                W_aff=W_aff,
+                micro_tau=micro_tau,
+                macro_tau=macro_tau,
+                floor_min=floor_residuo,
+            )
+        except Exception as exc:  # degradazione dichiarata, non silenziosa
+            print(f"[Scaffali] passata residua non disponibile: {exc}", flush=True)
+            res_eligible = []
+
+        if res_eligible:
+            res_eligible.sort(key=lambda s: (-s.size, -s.consistenza))
+            res_eligible = res_eligible[:max_residui]
+            # Semi in indici GLOBALI (quelli di `clusters` sono locali a `righe_res`).
+            res_indices_globali = [
+                [indici_residui[j] for j in sh.seeds_indices] for sh in res_eligible
+            ]
+            res_recs = engine.raccomanda_multi(
+                [_semi_riga(g) for g in res_indices_globali],
+                cap=cand_cap,
+                medium=[sh.medium for sh in res_eligible],
+                esclusi=tutti_esclusi,
+                tono=tono,
+                complessita=complessita,
+                kids=kids,
+                base=r_profilo,
+                base_peso=profilo_peso,
+            )
+            for sh, glob, recs in zip(res_eligible, res_indices_globali, res_recs):
+                titoli_res = _diversifica_titoli(engine, recs, lunghezza_riga)
+                if not titoli_res:
+                    continue
+                # 1. vicinanza con le righe già scelte (e con le residue già accettate)
+                vicina = None
+                for gia in chosen:
+                    if gia.medium != sh.medium:
+                        continue
+                    if _jaccard_titoli(titoli_res, gia.titoli) >= jaccard_accorpa:
+                        vicina = gia
+                        break
+                if vicina is not None:
+                    # accorpa: il seme entra nella riga che già lo rappresenta, non se ne serve una nuova
+                    for i in glob:
+                        voce = {
+                            "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
+                            "medium": sh.medium,
+                            "titolo": str(titles[righe_arr[i]]) if titles is not None else chiavi[i],
+                            "anno": int(years[righe_arr[i]]) if years is not None else 0,
+                        }
+                        if not any(m.get("tmdbId") == voce["tmdbId"] and m.get("medium") == voce["medium"]
+                                   for m in vicina.semi_membri):
+                            vicina.semi_membri.append(voce)
+                            vicina.size = len(vicina.semi_membri)
+                        if i not in vicina.seeds_indices:
+                            vicina.seeds_indices.append(i)
+                    residui_accorpati += 1
+                    continue
+                # 2. riga nuova. Le righe residue stanno DENTRO il budget `n` chiesto dal chiamante:
+                # `n` è un budget, non un punto di partenza. Con un profilo ricco il residuo non entra
+                # (le righe ci sono già); con un profilo che perde pezzi il residuo è ciò che riempie.
+                if len(chosen) >= int(n):
+                    break
+                sh.titoli = titoli_res
+                sh.top10_cands = {r["key"] for r in sh.titoli[:10]}
+                sh.seeds_indices = list(glob)
+                sh.r_comb = 500.0 + residui_aggiunti
+                sh.min_eta = 1e9
+                sh.anime = _calcola_anime(sh)
+                sh.semi_membri = [
+                    {
+                        "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
+                        "medium": sh.medium,
+                        "titolo": str(titles[righe_arr[i]]) if titles is not None else chiavi[i],
+                        "anno": int(years[righe_arr[i]]) if years is not None else 0,
+                    }
+                    for i in glob
+                ]
+                sh.size = len(sh.semi_membri)
+                chosen.append(sh)
+                residui_aggiunti += 1
+
+    if diagnostica is not None:
+        diagnostica["semi_ignorati"] = [chiavi[i] for i in indici_residui]
+        diagnostica["residui_righe"] = residui_aggiunti
+        diagnostica["residui_accorpati"] = residui_accorpati
+        diagnostica["profilo_walk"] = r_profilo is not None
 
     # Step 9: Ordinamento per esposizione UI:
     # Slot 1 = freshest named shelf, il resto dei named per r_comb;
@@ -1266,7 +1543,7 @@ def scaffali(
                     dom_coll=sh.dom_coll,
                     _ratio=ratio,
                 )
-                sh_c.titoli = recs_c
+                sh_c.titoli = _diversifica_titoli(engine, recs_c, lunghezza_riga)
                 sh_c.anime = _calcola_anime(sh_c, parent_shelf=sh)
 
                 # DEFECT 2: Il suffisso medium viene aggiunto SOLO quando la controparte esiste nel set servito

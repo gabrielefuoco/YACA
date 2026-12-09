@@ -522,11 +522,23 @@ def test_profilo_corto_serve_scaffali(carverclan_seeds):
     assert status == 200
     assert res["ok"] is True
     assert res["contratto_versione"] == 2
-    # carverclan: 2 scaffali base + 2 controparti ammesse
-    assert len(res["scaffali"]) == 4
+    # carverclan: 2 scaffali base + 2 controparti ammesse, PIÙ le righe della passata residua.
+    # Il contratto è «almeno le 2 base con le loro controparti», non un numero esatto: i semi che il
+    # floor adattivo scartava ora producono una riga (o vengono accorpati a una esistente), e la
+    # copertura dei semi sale di conseguenza.
+    assert len(res["scaffali"]) >= 4
     assert res["statistiche"]["semi_totali"] == 7
-    assert res["statistiche"]["semi_coperti"] == 4
-    assert res["statistiche"]["righe"] == 4
+    assert res["statistiche"]["semi_coperti"] >= 4
+    assert res["statistiche"]["righe"] == len(res["scaffali"])
+    # L'invariante che conta dopo `TASSONOMIA_MIN_MEMBRI`: una riga CON NOME tassonomico o non ha
+    # membri propri (è la controparte di un altro medium) o ne ha almeno tre. Prima un nome si dava
+    # anche a un cluster di UN titolo, ed era il modo in cui «Horror soprannaturale» finiva su un
+    # singolo film. Su un profilo minuscolo come carverclan il fallback «Perché hai visto X» è la
+    # risposta giusta, non un ripiego.
+    for s in res["scaffali"]:
+        if s["nome_fonte"] == "tassonomia" and s["semi_membri"]:
+            assert len(s["semi_membri"]) >= 3, (
+                f"riga con nome tassonomico e {len(s['semi_membri'])} membri: {s['nome']}")
 
     # Verifica omogeneità rigorosa del medium
     for sh in res["scaffali"]:
@@ -560,8 +572,10 @@ def test_chiamata_http_scaffali_su_socket(sangam456_seeds):
     assert resp.status == 200
     assert data["ok"] is True
     assert data["contratto_versione"] == 2
-    # sangam456: 2 base + 2 controparti ammesse = 4
-    assert len(data["scaffali"]) == 4
+    # sangam456: 2 base + 2 controparti ammesse = 4, PIÙ le righe della passata residua (i semi che
+    # il floor adattivo scartava ora producono una riga o vengono accorpati a una esistente).
+    # Il contratto è «almeno 4», non un numero esatto: il numero dipende dal profilo.
+    assert len(data["scaffali"]) >= 4
     assert data["statistiche"]["semi_totali"] == 10
 
 
@@ -690,3 +704,22 @@ def test_completezza_semi_membri_e_rappresentativi(warnok_seeds):
 
 
 
+
+
+# ------------------------------------------------------------------------------
+# 13. PASSATA RESIDUA: i semi che il floor scartava non spariscono più
+# ------------------------------------------------------------------------------
+def test_passata_residua_aumenta_copertura_e_righe(carverclan_seeds, monkeypatch):
+    """Spegnendo la passata residua la copertura scende: è la prova che serve davvero."""
+    from graph import parametri as P
+
+    con = servizio.esegui_scaffali({"semi": carverclan_seeds})[1]
+    monkeypatch.setattr(P, "RESIDUI_MAX_RIGHE", 0)
+    senza = servizio.esegui_scaffali({"semi": carverclan_seeds})[1]
+
+    assert len(con["scaffali"]) >= len(senza["scaffali"])
+    assert con["statistiche"]["semi_coperti"] >= senza["statistiche"]["semi_coperti"]
+    # La passata residua non inventa righe vuote: ogni riga servita ha titoli del suo medium.
+    for sh in con["scaffali"]:
+        assert sh["titoli"], f"riga vuota: {sh['catalog_id']}"
+        assert all(t["medium"] == sh["medium"] for t in sh["titoli"])

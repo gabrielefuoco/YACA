@@ -214,19 +214,99 @@ SCHEDA = [
     ("RANKING_BAYES_EXP", 1.5, "DICHIARATO",
      "Esponente di modulazione della qualita' nel ranking combinato (Ticket 03).",
      "services/graph/motore.py"),
+    ("RARITA_GAMMA", 0.50, "MISURATO",
+     "Esponente dell'auto-informazione nel punteggio: score = r * SI(i)**gamma * Q(i)**delta. SI e' -log2 "
+     "della probabilita' di popolarita' (canon.auto_informazione), normalizzata in (0, 1] perche' possa "
+     "solo ridurre, mai gonfiare; a gamma = 0 il comportamento e' identico a prima (multiplier 1). "
+     "MISURATO DUE VOLTE, e la seconda misura ha CORRETTO la prima. "
+     "(a) banco della CAMMINATA (20 posti per utente, banco4.py): gamma 0,75 era il ginocchio, recall "
+     "3,12% -> 3,23% con delta 1,0. "
+     "(b) banco degli SCAFFALI (320 posti per utente, il percorso servito vero, banco_scaffali2.py): con "
+     "cap e passata residua attivi la curva e' piu' bassa e il ginocchio si sposta — gamma 0 -> recall "
+     "22,29% · slot-testa 43%; gamma 0,50 -> 21,93% · 38%; gamma 0,75 con delta 0,5 -> 20,01% · 33%; "
+     "gamma 0,75 con delta 1,0 -> 20,67% · 34%. Quindi 0,50 costa 0,36 punti (-1,6% relativo) e toglie "
+     "5 punti di popolarita'; a 0,75 il prezzo triplica senza guadagno.",
+     "banco: 100 utenti Trakt, banco_scaffali.py + banco_scaffali2.py"),
+    ("RARITA_QUALITA_DELTA", 1.0, "MISURATO",
+     "Esponente del termine di qualita' bayesiano gia' dichiarato (BAYESIAN_M/C, RANKING_BAYES_BASE/EXP): "
+     "Q(i) = (bayes_i / 7,0) ** 1,5. Non e' un parametro nuovo inventato: e' la formula del ranking "
+     "combinato che viveva in motore.py (V10) e che il percorso V46 servito aveva perso. Serve perche' la "
+     "rarita' da sola non distingue 'poco votato perche' nuovo' da 'poco votato perche' brutto'. "
+     "Griglia misurata (gamma, delta) -> recall@20 / quota top-5% / mediana VAVE del servito: "
+     "(0;0) 3,12% / 57% / 7,70 · (0,75;0) 2,96% / 41% / 7,58 · (0,75;1) 3,23% / 51% / 7,90 · "
+     "(1;1) 3,17% / 46% / 7,90. Il recall pesato per rarita' passa da 2,94% (base) a 3,09%.",
+     "banco: 100 utenti Trakt, banco4.py"),
     ("DIVERSITA_SLOT_MAX", 20, "DICHIARATO",
-     "Numero di slot di testa di una riga del grafo a cui si applicano i cap anti-monopolio (Ticket 04).",
-     "services/graph/motore.py"),
+     "Numero di slot di testa di una riga del grafo a cui si applicano i cap anti-monopolio (Ticket 04). "
+     "Applicato in interessi.py DOPO la camminata: fino a ieri il consumatore era motore.py (ora in "
+     "_archivio-v10), quindi nel percorso V46 servito i cap erano DICHIARATI E INERTI.",
+     "services/graph/interessi.py"),
     ("DIVERSITA_SAGA_MAX", 1, "DICHIARATO",
-     "Massimo numero di titoli per singola collection_id TMDB nei primi slot di una riga (Ticket 04).",
-     "services/graph/motore.py"),
+     "Massimo numero di titoli per singola collection_id TMDB nei primi slot di una riga (Ticket 04). "
+     "Misurato sul banco (100 utenti): senza cap il p90 dei titoli della stessa saga nei primi 20 e' 4 e il "
+     "massimo 7 (sette Harry Potter di fila in una riga reale); con il cap sono 1 e 1. Costo: recall@20 "
+     "3,58 -> 3,55% sui film, 3,12 -> 3,00% su tutto il canone.",
+     "services/graph/interessi.py"),
     ("DIVERSITA_REGISTA_MAX", 2, "DICHIARATO",
      "Massimo numero di titoli per singolo regista nei primi slot di una riga (Ticket 04).",
-     "services/graph/motore.py"),
+     "services/graph/interessi.py"),
+    ("PROFILO_PESO", 0.0, "MISURATO (il banco lo spegne)",
+     "Quanta parte del punteggio di OGNI riga viene dalla camminata del PROFILO INTERO (tutti i semi, "
+     "anche quelli che non hanno formato un cluster servito, e anche quelli dell'altro medium) invece che "
+     "dal solo cluster che genera la riga. "
+     "MISURATO col banco degli scaffali (100 utenti, split 70/30, per medium, 320 posti per utente) e il "
+     "verdetto e' NEGATIVO: alzarlo COSTA recall e rende il servito PIU' popolare, non meno. "
+     "p = 0,00 -> recall 20,67% · slot-testa 34%; p = 0,15 -> 20,47% · 35%; p = 0,30 -> 20,18% · 36%. "
+     "La ragione e' quella che aveva gia' bocciato la normalizzazione per l'utente medio: la massa del "
+     "profilo e' concentrata sul nucleo popolare, e mescolarla spinge verso quel nucleo. "
+     "La leva resta nel codice (con PROFILO_GATE) perche' e' il canale del CROSS-MEDIUM, ma il valore "
+     "servito e' 0. Il requisito «nessun seme va buttato» lo soddisfa la PASSATA RESIDUA, che a livello "
+     "di banco VALE: 19,06% -> 20,67% di recall e 11,2 -> 13,4 righe servite (a densita' marginale piu' "
+     "bassa, 36% di quella media: e' il prezzo di un ripiego).",
+     "services/graph/interessi.py + runtime/engine.py + banco_scaffali.py"),
+    ("PROFILO_GATE", 200, "DICHIARATO (da misurare)",
+     "Quanti candidati di una riga il profilo puo' RIORDINARE. Il contributo del profilo non e' una "
+     "somma di masse ma un riordino gated dentro il bacino che il cluster gia' propone: senza gate la "
+     "somma lineare importava titoli da fuori l'interesse (misurato: nella riga «Animazione d'autore» "
+     "entravano «Bac Nord» e «French Connection», 3 titoli nuovi su 13 al 10% e 17 su 24 al 30%). "
+     "Con 200 il profilo ha spazio per spostare l'ordine, non per sostituire la riga. 0 = nessun gate "
+     "(somma su tutto il catalogo, sconsigliato).",
+     "services/graph/runtime/engine.py"),
+    ("DIVERSITA_CANDIDATI_EXTRA", 40, "DICHIARATO",
+     "Quanti candidati in piu' chiede la camminata quando i cap anti-monopolio sono attivi: senza margine "
+     "il cap scarta titoli e la riga esce corta, che e' peggio del monopolio. La riga servita resta di "
+     "`cap` titoli: il margine serve solo a riempire gli slot che il cap ha liberato.",
+     "services/graph/interessi.py"),
+    ("RESIDUI_FLOOR", 2, "DICHIARATO",
+     "Soglia minima di semi per la PASSATA RESIDUA: i semi che non entrano in nessun cluster servito "
+     "vengono ri-clusterizzati con questa soglia piu' bassa. Il floor adattivo (min 4) li scartava; con 2 "
+     "un interesse di due titoli puo' ancora diventare una riga. Non sostituisce `PROFILO_PESO`: quello "
+     "li fa pesare sempre nel punteggio, questa li fa anche vedere.",
+     "services/graph/interessi.py"),
+    ("RESIDUI_JACCARD_ACCORPA", 0.40, "DICHIARATO",
+     "Se la riga residua ha il 40% o piu' dei suoi primi 20 titoli in comune con una riga gia' scelta, "
+     "NON si serve: i suoi semi vengono accorpati a quella riga (sarebbe un doppione). La vicinanza si "
+     "misura sui TITOLI RESTITUITI, non sull'affinita' dei semi: due semi lontani possono restituire le "
+     "stesse cose, ed e' quello che conta per non duplicare.",
+     "services/graph/interessi.py"),
+    ("RESIDUI_MAX_RIGHE", 6, "DICHIARATO",
+     "Tetto di righe che la passata residua puo' aggiungere: senza tetto un profilo frammentato "
+     "riempirebbe la home di righe da due titoli.",
+     "services/graph/interessi.py"),
     ("CANONE_METADATI_VERSIONE", 2, "DICHIARATO",
      "Versione del formato metadati-canone.npz (1: base con VOT, VAVE, POP, ANNO, NEP, COZY, IMP; "
      "2: aggiunti array per-titolo COLL e DIR per anti-monopolio saga e regista, Ticket 18).",
      "services/graph/canon.py"),
+    ("TASSONOMIA_MIN_MEMBRI", 3, "DICHIARATO (da misurare)",
+     "Sotto questo numero di membri un cluster NON riceve un nome tassonomico: si usa il fallback "
+     "«Perché hai visto X e Y». Il criterio della tassonomia è una COPERTURA MAGGIORITARIA (>= 50% dei "
+     "membri con una keyword della voce), e su due membri una sola keyword di UN titolo fa il 50%: "
+     "misurato sui profili reali, {Robin Hood, Alex Cross} diventava «Docufiction true crime» (keyword "
+     "`serial killer` di Alex Cross) e {House of the Dragon, Wonder Man} diventava «Sitcom animate» "
+     "(keyword `workplace comedy`), entrambi con confidenza piena. Con 3 membri la maggioranza richiede "
+     "almeno due titoli d'accordo, che è il minimo per dire «un filone». Valore da confermare sul banco: "
+     "la domanda giusta è «il nome resta giusto su 3 membri?», non «quanti nomi si perdono».",
+     "services/graph/tassonomia.py"),
     ("MIN_TITOLI_MONDO", 5, "INVENTATO",
      "Quanti titoli non visti deve avere un mondo perche' valga come catalogo a se'. Nato dal motore: "
      "la selezione prendeva il mondo 3379 (4 titoli) e la sua lista ne mostrava UNO. Il primo mondo, "

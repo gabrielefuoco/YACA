@@ -98,6 +98,23 @@ Costruita da [`costruisci_health_payload`](../services/graph/servizio.py#L340-L3
 
 È il motore vivo della home/feed personalizzato (contratto versione `2`). Esegue clustering personale in 12 passaggi su `vicini-top100.npz`, nomina i filoni con `TASSONOMIA_36` (o fallback «Perché hai visto»), applica separazione rigorosa per medium (policy P2), ammette controparti dell'altro medium a soglia $\tau = 2,5\%$ e diffonde tramite PPR su `transizione-pota16.npz` con eventuale filtro su `tono`, `complessita`, `kids` e `anime`.
 
+**Il punteggio servito non è più «solo massa»** (08/12/2026). Per ogni candidato (`runtime/engine.py`, `_applica_modulazione`):
+
+```
+score(i | riga) = r_i**(1-p) · (r_profilo_i / max)^p · SI(i)^RARITA_GAMMA · Q(i)^RARITA_QUALITA_DELTA
+```
+
+- `r_i` è la massa PPR del **cluster** che genera la riga; il secondo fattore è il contributo del **profilo intero**, spento (`PROFILO_PESO = 0`) perché il banco l'ha bocciato: alzarlo costa recall e rende il servito *più* popolare. Quando è acceso agisce solo dentro `PROFILO_GATE = 200` candidati (riordina, non importa).
+- `SI` è l'auto-informazione (`canon.auto_informazione`), normalizzata in `(0, 1]` perché possa solo ridurre; `RARITA_GAMMA = 0,50`.
+- `Q` è il bayesiano del ranking V10 (`BAYESIAN_M/C`, `RANKING_BAYES_*`), `RARITA_QUALITA_DELTA = 1,0`: senza di lui la rarità promuove i B-movie poco votati.
+- I **semi** restano esenti da ogni modulazione: il loro punteggio è un diagnostico, non una raccomandazione.
+
+**I cap anti-monopolio sono vivi** (`interessi._diversifica_titoli`): `DIVERSITA_SAGA_MAX = 1` e `DIVERSITA_REGISTA_MAX = 2` sui primi `DIVERSITA_SLOT_MAX = 20` slot, con `DIVERSITA_CANDIDATI_EXTRA = 40` di margine perché il cap riordina e non accorcia la riga. Fino all'08/12/2026 erano dichiarati in `parametri.py` e consumati solo da `motore.py` (archiviato in `_archivio-v10`): inerti, con sette Harry Potter di fila in una riga reale.
+
+**La passata residua** (`RESIDUI_*`) ri-clusterizza con `floor = 2` i semi che il floor adattivo scarta, e ne fa righe nuove **solo se** i loro titoli non somigliano (Jaccard sui primi 20 ≥ `RESIDUI_JACCARD_ACCORPA = 0,40`) a una riga già scelta; altrimenti li **accorpa** a quella. Le righe residue stanno dentro il budget `n`, non sopra.
+
+**I nomi hanno una soglia**: `TASSONOMIA_MIN_MEMBRI = 3`. Sotto tre membri il cluster non riceve un'etichetta tassonomica ma il fallback «Perché hai visto X e Y», perché la copertura keyword è maggioritaria e su due membri una keyword di un solo titolo fa il 50%.
+
 **Payload atteso (`application/json`)**:
 ```json
 {

@@ -915,6 +915,13 @@ def esegui_scaffali(
             "titoli": titoli_out,
         })
 
+    # Gli slot si rinumerano DOPO l'omissione. Prima restavano quelli calcolati a monte, quindi
+    # un profilo a cui i filtri svuotavano le prime due righe riceveva «slot 3, 4, 5» senza 1 e 2:
+    # il client li mostrava con un buco e nessuno capiva perché. Lo slot è la posizione servita,
+    # non la posizione calcolata.
+    for posizione, scaffale in enumerate(scaffali_out, 1):
+        scaffale["slot"] = posizione
+
     risposta = {
         "ok": True,
         "contratto_versione": 2,
