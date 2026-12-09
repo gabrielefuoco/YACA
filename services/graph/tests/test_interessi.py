@@ -4,19 +4,21 @@ VERIFICHE COPERTE:
 1. Matching di tassonomia su cluster sintetici:
    - match univoco ad alta confidenza («Anime shōnen», «Dramma d'epoca»);
    - fallback trasparente «Perché hai visto» in assenza di match o pareggio.
-2. Calcolo deterministico dell'adaptive floor:
-   - formula: min(4, max(2, ceil(semi_clusterizzati / 4)));
-   - 10 semi -> floor 3, 7 semi -> floor 2, 4 semi -> floor 2, >=20 semi -> floor 4.
+2. Guardia di ammissione per coesione e segnali `library`:
+   - `|C| = 2`: coesione >= 0.16; `|C| >= 3`: coesione >= 0.14;
+   - cluster 100% `library`: coesione >= 0.22.
 3. Budget greedy con fixture manuale:
    - verifica che l'algoritmo selezioni per semi scoperti (copertura) e NON per rango;
    - rispetto dei vincoli di non duplicazione tassonomica, family dedupe e overlap.
 4. Stabilità del catalog_id:
    - stesso cluster con permutazione dell'ordine dei semi produce lo stesso identificatore identico.
-5. Determinismo della bisezione:
-   - due esecuzioni consecutive su una matrice producono partizioni identiche.
+5. Correlation Clustering (S1, S2, determinismo, min_pair_guard, staple-diet split > 25):
+   - S1 (4x4, caso Harry Potter / AHX-Léon) -> `[[0, 1], [2, 3]]` e NON `[[0, 1, 2, 3]]`;
+   - S2 (3x3, caso Animazione d'autore) -> `[[0, 1, 2]]`;
+   - determinismo, guardia `_enforce_min_pair` e valvola staple-diet (> 25 semi).
 6. Test a grafo intero escluso di default e attivabile con YACA_SLOW=1 su `warnok`:
    - <= 6 scaffali;
-   - nessun singolo scaffale > 40 semi;
+   - nessun singolo scaffale > 25 semi;
    - zero duplicati di catalog_id;
    - zero duplicati di nome etichetta all'interno del profilo.
 """
@@ -34,8 +36,11 @@ import scipy.sparse as sp
 from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, valuta_cluster, assegna_etichetta_cluster
 from graph.interessi import (
     Shelf,
-    calcola_adaptive_floor,
-    bisect_cluster,
+    _cluster_ammesso,
+    _enforce_min_pair,
+    _staple_diet_split,
+    cluster_cohesion,
+    cluster_correlation,
     scaffali,
     jaccard,
 )
@@ -125,26 +130,44 @@ def test_tassonomia_fallback_perche_hai_visto():
 
 
 # ==============================================================================
-# 2. TEST CALCOLO ADAPTIVE FLOOR
+# 2. TEST GUARDIA DI AMMISSIONE (COESIONE E CLUSTER 100% LIBRARY)
 # ==============================================================================
 
-def test_calcola_adaptive_floor():
-    """Verifica che la soglia si adatti deterministicamente alla lunghezza della storia."""
-    # Profilo 10 semi -> soglia 3 (min(4, max(2, ceil(10/4))) = 3)
-    assert calcola_adaptive_floor(10) == 3
-    # Profilo 7 semi -> soglia 2 (ceil(7/4) = 2)
-    assert calcola_adaptive_floor(7) == 2
-    # Profilo 4 semi -> soglia 2
-    assert calcola_adaptive_floor(4) == 2
-    # Profilo 2 semi -> soglia 2
-    assert calcola_adaptive_floor(2) == 2
-    # Profilo vuoto -> soglia 2
-    assert calcola_adaptive_floor(0) == 2
-    # Profilo 16 semi -> soglia 4
-    assert calcola_adaptive_floor(16) == 4
-    # Profilo lungo >= 20 semi -> soglia 4 (cap fisso a 4)
-    assert calcola_adaptive_floor(20) == 4
-    assert calcola_adaptive_floor(458) == 4
+def test_guardia_ammissione_coesione_e_library():
+    """Verifica le soglie di ammissione per |C|=2 (0.16), |C|>=3 (0.14) e 100% library (0.22)."""
+    # Matrice 3x3: coppia (0,1)=0.143 (<0.16), (0,1,2) con coesione 0.15 (>=0.14)
+    S_pair = np.array([
+        [1.0, 0.143, 0.0],
+        [0.143, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    assert _cluster_ammesso(S_pair, [0, 1], None, 0.16, 0.14, 0.22) is False
+
+    S_pair_ok = np.array([
+        [1.0, 0.16, 0.0],
+        [0.16, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    assert _cluster_ammesso(S_pair_ok, [0, 1], None, 0.16, 0.14, 0.22) is True
+
+    # 100% library richiede >= 0.22
+    S_lib = np.array([
+        [1.0, 0.20, 0.20],
+        [0.20, 1.0, 0.20],
+        [0.20, 0.20, 1.0],
+    ], dtype=np.float64)
+    all_lib = [{"tipo": "library"}, {"tipo": "library"}, {"tipo": "library"}]
+    mixed_sig = [{"tipo": "library"}, {"tipo": "watched"}, {"tipo": "library"}]
+    assert _cluster_ammesso(S_lib, [0, 1, 2], all_lib, 0.16, 0.14, 0.22) is False
+    assert _cluster_ammesso(S_lib, [0, 1, 2], mixed_sig, 0.16, 0.14, 0.22) is True
+
+    # |C| >= 3 non solo-library passa con >= 0.14
+    S_tri = np.array([
+        [1.0, 0.145, 0.145],
+        [0.145, 1.0, 0.145],
+        [0.145, 0.145, 1.0],
+    ], dtype=np.float64)
+    assert _cluster_ammesso(S_tri, [0, 1, 2], mixed_sig, 0.16, 0.14, 0.22) is True
 
 
 # ==============================================================================
@@ -255,30 +278,69 @@ def test_catalog_id_stability():
 
 
 # ==============================================================================
-# 5. TEST DETERMINISMO BISEZIONE
+# 5. TEST CORRELATION CLUSTERING (CASI DEL SENIOR S1/S2, DETERMINISMO E SPLIT)
 # ==============================================================================
 
-def test_deterministic_bisection():
-    """Verifica che bisect_cluster sia deterministico a parità di input."""
-    class DummyEngine:
-        def __init__(self, n: int):
-            # Matrice sintetica a blocchi
-            data = [1.0, 0.9, 0.9, 1.0, 0.1, 0.1, 0.1, 0.1, 1.0, 0.8, 0.8, 1.0]
-            rows = [0, 0, 1, 1, 0, 1, 2, 3, 2, 2, 3, 3]
-            cols = [0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 2, 3]
-            self.Tr = sp.csr_matrix((data, (rows, cols)), shape=(4, 4), dtype=np.float32)
+def test_correlation_clustering_s1_harry_potter():
+    """S1 (4x4, caso Harry Potter): deve separare [0,1] (AHX/Léon) da [2,3] (HP/LotR)."""
+    S1 = np.array([
+        [1.000, 0.443, 0.000, 0.044],
+        [0.443, 1.000, 0.030, 0.056],
+        [0.000, 0.030, 1.000, 0.200],
+        [0.044, 0.056, 0.200, 1.000],
+    ], dtype=np.float64)
+    valid, isolated = cluster_correlation(S1, theta=0.14)
+    assert valid == [[0, 1], [2, 3]]
+    assert isolated == []
 
-    dummy = DummyEngine(4)
-    righe = np.array([0, 1, 2, 3], dtype=np.int64)
-    cluster = [0, 1, 2, 3]
 
-    c1_first, c2_first = bisect_cluster(dummy, righe, cluster)
-    c1_second, c2_second = bisect_cluster(dummy, righe, cluster)
+def test_correlation_clustering_s2_animazione():
+    """S2 (3x3, caso Animazione d'autore): deve restituire [[0,1,2]]."""
+    S2 = np.array([
+        [1.000, 0.804, 0.575],
+        [0.804, 1.000, 0.411],
+        [0.575, 0.411, 1.000],
+    ], dtype=np.float64)
+    valid, isolated = cluster_correlation(S2, theta=0.14)
+    assert valid == [[0, 1, 2]]
+    assert isolated == []
+    coh, worst = cluster_cohesion(S2, [0, 1, 2])
+    assert abs(coh - 0.5966667) < 1e-4
+    assert abs(worst - 0.411) < 1e-4
 
-    assert c1_first == c1_second
-    assert c2_first == c2_second
-    assert len(c1_first) + len(c2_first) == len(cluster)
-    assert set(c1_first).isdisjoint(set(c2_first))
+
+def test_correlation_clustering_deterministic_and_guards():
+    """Verifica determinismo, guardia anti-diametro _enforce_min_pair e staple-diet split (>25)."""
+    # Matrice deterministica (18x18 per coprire anche ramo greedy oltre milp_max_comp=16)
+    rng = np.random.default_rng(123)
+    M = rng.uniform(0.0, 0.35, (18, 18))
+    M = (M + M.T) / 2.0
+    np.fill_diagonal(M, 1.0)
+    v1, i1 = cluster_correlation(M, theta=0.14)
+    v2, i2 = cluster_correlation(M, theta=0.14)
+    assert v1 == v2
+    assert i1 == i2
+
+    # Guardia _enforce_min_pair: triangolo con coppia (0,2)=0.000 < 0.02 viene spezzato
+    S_diam = np.array([
+        [1.0, 0.30, 0.00],
+        [0.30, 1.0, 0.25],
+        [0.00, 0.25, 1.0],
+    ], dtype=np.float64)
+    pieces = _enforce_min_pair(S_diam, [0, 1, 2], 0.02)
+    assert len(pieces) == 2
+    assert all(cluster_cohesion(S_diam, p)[1] >= 0.02 for p in pieces)
+
+    # Valvola staple-diet split (>25 semi): 28 semi in due sottogeneri (14+14) con ponte a 0.16
+    S_big = np.full((28, 28), 0.16, dtype=np.float64)
+    S_big[:14, :14] = 0.45
+    S_big[14:, 14:] = 0.45
+    np.fill_diagonal(S_big, 1.0)
+    parts = _staple_diet_split(S_big, list(range(28)), theta=0.14, max_semi=25, delta_theta=0.05,
+                               milp_max_comp=16, min_pair_guard=0.02)
+    assert len(parts) == 2
+    assert sorted(parts) == [list(range(14)), list(range(14, 28))]
+    assert all(len(p) <= 25 for p in parts)
 
 
 # ==============================================================================
@@ -308,9 +370,9 @@ def test_real_chain_warnok_acceptance():
     assert len(serviti) <= 6
     assert len(serviti) == 6  # warnok è lungo e qualifica 6 scaffali
 
-    # 2. Nessun singolo scaffale supera 40 semi (Staple-diet split rispettato)
+    # 2. Nessun singolo scaffale supera 25 semi (Staple-diet split rispettato)
     for sh in serviti:
-        assert sh.size <= 40, f"Scaffale «{sh.nome}» supera 40 semi (size={sh.size})"
+        assert sh.size <= 25, f"Scaffale «{sh.nome}» supera 25 semi (size={sh.size})"
 
     # 3. Nessun catalog_id duplicato
     cat_ids = [sh.catalog_id for sh in serviti]

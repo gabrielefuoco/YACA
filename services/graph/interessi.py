@@ -2,20 +2,19 @@
 
 PERCHÉ ESISTE.
 Le raccomandazioni piatte o le partizioni monolitiche non riflettono la varietà dei consumi
-di un utente. Questo modulo implementa la ricetta congelata a 12 passi (V45 / Ticket 05 & 08):
-1. Matrice di affinità: similarità coseno sulle borse top-100 vicini nel grafo V45 non potato (W = M + M.T);
-2. Micro-clustering: hierarchical agglomerative clustering (Average Linkage) a soglia di distanza 0.02;
-3. Macro-merge: aggregazione agglomerativa sui centroidi micro con arresto rigido a tau = 0.03;
-4. Staple-diet split: bisezione ricorsiva di qualsiasi macro > 40 semi (eliminazione delle diete monolitiche);
-5. Unnameable rule: bisezione dei macro non nominabili > 12 semi; i gruppi <= 12 semi rimangono come fallback;
-6. Adaptive floor: soglia minima variabile soglia = min(4, max(2, ceil(semi_clusterizzati / 4)));
-7. Eligibility: ammissibilità se interesse nominato (tassonomia) o piccolo gruppo (fallback «Perché hai visto»);
-8. Medium: separazione film/serie per scaffale con waiver sui cluster ultra-piccoli (< 3 semi);
-9. Ordering display: Slot 1 = interesse più fresco (min_eta minimo), Slot 2..N ordinati per rango combinato;
-10. Budget N = 6: speso in modo ingordo (greedy) massimizzando i semi scoperti (con 1 voce per etichetta,
-    family dedupe e overlap Jaccard < 0.5);
-11. Naming: tassonomia curata a 36 voci e fallback trasparente «Perché hai visto <2-3 semi>»;
-12. Catalog ID: identificatore stabile legato al contenuto `yaca_<top_representative_tmdbId>_<medium>`.
+di un utente. Questo modulo implementa il clustering tramite Correlation Clustering (Ticket 03):
+1. Matrice di affinità: similarità coseno sulle borse top-100 vicini nel grafo non potato (`W_aff`);
+2. Correlation Clustering ibrido (`theta = 0.14`): componenti connesse di `G+ = {S_ij >= theta}`,
+   MILP esatto (`scipy.optimize.milp`) su componenti `<= 16`, greedy + local search 1-nodo sopra,
+   con guardia anti-diametro `_enforce_min_pair(0.02)` (sostituisce `micro_clustering`, `macro_merge`,
+   `bisect_cluster`, `unnameable rule` e `calcola_adaptive_floor`);
+3. Staple-diet split (valvola > 25 semi): ri-partizione ricorsiva via Correlation Clustering con
+   `theta' = theta + 0.05` sulla stessa matrice `S`;
+4. Guardia di ammissione: per `|C| = 2` coesione >= 0.16; per `|C| >= 3` >= 0.14; cluster 100%
+   `library` >= 0.22;
+5. Medium: separazione rigorosa film/serie per scaffale (Policy P2);
+6. Budget greedy per copertura, cap anti-monopolio (`_diversifica_titoli`), naming tassonomico
+   a 36 voci con fallback «Perché hai visto <2-3 semi>» e `catalog_id` stabile.
 """
 from __future__ import annotations
 
@@ -29,8 +28,8 @@ from typing import Any, Iterable, Sequence
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.spatial.distance import squareform
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse.csgraph import connected_components
 
 from graph import camminata as _cam
 from graph import canon as K
@@ -411,14 +410,10 @@ def _carica_tfidf_keywords(dir_path: str | Path | None = None) -> tuple[list[str
 
 
 # ==============================================================================
-# FUNZIONI CORE PER AFFINITÀ, CLUSTERING E BISEZIONE
+# FUNZIONI CORE PER AFFINITÀ E CORRELATION CLUSTERING (Ticket 03)
 # ==============================================================================
-
-def calcola_adaptive_floor(n_semi_clusterizzati: int) -> int:
-    """Calcola la soglia minima adattiva: min(4, max(2, ceil(semi_clusterizzati / 4)))."""
-    if n_semi_clusterizzati <= 0:
-        return 2
-    return min(4, max(2, math.ceil(n_semi_clusterizzati / 4)))
+# Rimossi in Ticket 03: `calcola_adaptive_floor`, `micro_clustering`, `macro_merge`,
+# `bisect_cluster` e la `unnameable rule` (> 12 semi).
 
 
 def jaccard(s1: set, s2: set) -> float:
@@ -476,111 +471,321 @@ def calcola_sim_affinity(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
     return np.clip(S, 0.0, 1.0)
 
 
-def micro_clustering(sim: np.ndarray, min_affinity: float = 0.02) -> tuple[list[list[int]], list[int]]:
-    """Step 2: Linkage gerarchico Average Linkage a soglia 0.02, min_size >= 2."""
-    n = sim.shape[0]
+def cluster_cohesion(S: np.ndarray, members: list[int]) -> tuple[float, float]:
+    """Ritorna (coesione_media, coppia_peggiore) per un cluster di size >= 2."""
+    m = len(members)
+    if m < 2:
+        return 1.0, 1.0
+    sub = S[np.ix_(members, members)]
+    iu = np.triu_indices(m, k=1)
+    vals = sub[iu]
+    return float(vals.mean()), float(vals.min())
+
+
+def _cc_milp_component(sub_S: np.ndarray, theta: float) -> list[list[int]]:
+    """Risolve Correlation Clustering esattamente su una componente piccola (m <= 16)."""
+    m = sub_S.shape[0]
+    if m == 1:
+        return [[0]]
+    if m == 2:
+        return [[0, 1]] if sub_S[0, 1] >= theta else [[0], [1]]
+
+    pairs = [(i, j) for i in range(m) for j in range(i + 1, m)]
+    pair_idx = {p: k for k, p in enumerate(pairs)}
+    n_vars = len(pairs)
+
+    c = np.array([-(float(sub_S[i, j]) - theta) for i, j in pairs], dtype=np.float64)
+
+    rows, cols, data = [], [], []
+    r_id = 0
+    for i in range(m):
+        for j in range(i + 1, m):
+            ij = pair_idx[(i, j)]
+            for k in range(j + 1, m):
+                ik = pair_idx[(i, k)]
+                jk = pair_idx[(j, k)]
+                for a, b, d in ((ij, jk, ik), (ij, ik, jk), (ik, jk, ij)):
+                    rows.extend((r_id, r_id, r_id))
+                    cols.extend((a, b, d))
+                    data.extend((1.0, 1.0, -1.0))
+                    r_id += 1
+
+    A = sp.csr_matrix((data, (rows, cols)), shape=(r_id, n_vars), dtype=np.float64)
+    constraints = LinearConstraint(A, -np.inf, np.ones(r_id, dtype=np.float64))
+    integrality = np.ones(n_vars, dtype=np.int8)
+    bounds = Bounds(np.zeros(n_vars), np.ones(n_vars))
+
+    res = milp(c=c, integrality=integrality, bounds=bounds, constraints=constraints)
+    if not res.success or res.x is None:
+        return _cc_greedy_component(sub_S, theta)
+
+    adj = np.zeros((m, m), dtype=np.int8)
+    for (i, j), val in zip(pairs, res.x):
+        if val > 0.5:
+            adj[i, j] = adj[j, i] = 1
+    n_comp, labels = connected_components(sp.csr_matrix(adj), directed=False)
+    groups: list[list[int]] = [[] for _ in range(n_comp)]
+    for node, lbl in enumerate(labels):
+        groups[int(lbl)].append(node)
+    return groups
+
+
+def _cc_greedy_component(sub_S: np.ndarray, theta: float) -> list[list[int]]:
+    """Greedy agglomerativo su guadagno netto + Local Search 1-node (deterministico)."""
+    m = sub_S.shape[0]
+    W = sub_S.astype(np.float64) - float(theta)
+    np.fill_diagonal(W, 0.0)
+
+    clusters: list[list[int]] = [[i] for i in range(m)]
+    # Matrice delle somme inter-cluster G[a, b] per evitare O(m^3) slice np.ix_ in Python puro.
+    G = W.copy()
+    mask = np.triu(np.ones((m, m), dtype=bool), k=1)
+    score = np.where(mask, G, -np.inf)
+
+    # Fase 1: merge finche' il guadagno netto somma_{i in A, j in B} (S_ij - theta) > 0
+    for _ in range(m - 1):
+        flat = int(np.argmax(score))
+        a, b = divmod(flat, m)
+        if float(score[a, b]) <= 1e-12:
+            break
+        clusters[a] = sorted(clusters[a] + clusters[b])
+        clusters[b] = []
+        G[a, :] += G[b, :]
+        G[:, a] += G[:, b]
+        G[a, a] = 0.0
+        mask[b, :] = False
+        mask[:, b] = False
+        score[a, a + 1:] = np.where(mask[a, a + 1:], G[a, a + 1:], -np.inf)
+        score[:a, a] = np.where(mask[:a, a], G[:a, a], -np.inf)
+        score[b, :] = -np.inf
+        score[:, b] = -np.inf
+
+    clusters = [c for c in clusters if c]
+
+    # Fase 2: Local Search deterministica (sposta singolo nodo se aumenta l'obiettivo)
+    node_to_c = [0] * m
+    for cid, members in enumerate(clusters):
+        for u in members:
+            node_to_c[u] = cid
+
+    C_sum = np.zeros((m, len(clusters)), dtype=np.float64)
+    for cid, members in enumerate(clusters):
+        C_sum[:, cid] = W[:, members].sum(axis=1)
+
+    improved = True
+    max_passes = 20
+    while improved and max_passes > 0:
+        improved = False
+        max_passes -= 1
+        for u in range(m):
+            cur_c = node_to_c[u]
+            cur_gain = float(C_sum[u, cur_c])
+            best_target = cur_c
+            best_delta = 0.0
+            if -cur_gain > best_delta + 1e-12 and len(clusters[cur_c]) > 1:
+                best_delta = -cur_gain
+                best_target = -1
+            deltas = C_sum[u, :] - cur_gain
+            for cid, members in enumerate(clusters):
+                if cid == cur_c or not members:
+                    continue
+                delta = float(deltas[cid])
+                if delta > best_delta + 1e-12:
+                    best_delta = delta
+                    best_target = cid
+            if best_target != cur_c:
+                clusters[cur_c].remove(u)
+                C_sum[:, cur_c] -= W[:, u]
+                if best_target == -1:
+                    clusters.append([u])
+                    C_sum = np.hstack([C_sum, W[:, u:u + 1]])
+                    node_to_c[u] = len(clusters) - 1
+                else:
+                    clusters[best_target].append(u)
+                    clusters[best_target].sort()
+                    C_sum[:, best_target] += W[:, u]
+                    node_to_c[u] = best_target
+                improved = True
+
+    return [sorted(c) for c in clusters if c]
+
+
+def _enforce_min_pair(S: np.ndarray, members: list[int], min_pair: float) -> list[list[int]]:
+    """Se la coppia peggiore del cluster e' < min_pair, bipartisce rispetto ai due poli."""
+    if len(members) <= 2 or min_pair <= 0.0:
+        return [members]
+    _, worst = cluster_cohesion(S, members)
+    if worst >= min_pair:
+        return [members]
+
+    sub = S[np.ix_(members, members)]
+    m = len(members)
+    iu = np.triu_indices(m, k=1)
+    k_min = int(np.argmin(sub[iu]))
+    p1, p2 = int(iu[0][k_min]), int(iu[1][k_min])
+
+    g1, g2 = [members[p1]], [members[p2]]
+    for idx in range(m):
+        if idx in (p1, p2):
+            continue
+        if sub[idx, p1] >= sub[idx, p2]:
+            g1.append(members[idx])
+        else:
+            g2.append(members[idx])
+    return _enforce_min_pair(S, sorted(g1), min_pair) + _enforce_min_pair(S, sorted(g2), min_pair)
+
+
+def cluster_correlation(
+    S: np.ndarray,
+    theta: float = 0.14,
+    milp_max_comp: int = 16,
+    min_pair_guard: float = 0.02,
+) -> tuple[list[list[int]], list[int]]:
+    """Correlation Clustering esatto su componenti <= 16, greedy+LS oltre.
+
+    `min_pair_guard` applica uno split ricorsivo se una coppia interna e' < soglia.
+    """
+    n = S.shape[0]
     if n < 2:
         return [], list(range(n))
 
-    sim_off = sim - np.eye(n)
-    max_sim = np.max(sim_off, axis=1)
-    connected = [i for i in range(n) if max_sim[i] >= min_affinity]
-    isolated = [i for i in range(n) if max_sim[i] < min_affinity]
+    pos_adj = (S >= theta).astype(np.int8)
+    np.fill_diagonal(pos_adj, 0)
+    n_comp, labels = connected_components(sp.csr_matrix(pos_adj), directed=False)
 
-    if len(connected) < 2:
-        return [], list(range(n))
+    valid: list[list[int]] = []
+    isolated: list[int] = []
 
-    sub_sim = sim[np.ix_(connected, connected)]
-    d = np.clip(1.0 - sub_sim, 0.0, 1.0)
-    np.fill_diagonal(d, 0.0)
+    for cid in range(n_comp):
+        nodes = np.where(labels == cid)[0].tolist()
+        if len(nodes) == 1:
+            isolated.append(nodes[0])
+            continue
+        sub_S = S[np.ix_(nodes, nodes)]
+        if len(nodes) <= milp_max_comp:
+            local_groups = _cc_milp_component(sub_S, theta)
+        else:
+            local_groups = _cc_greedy_component(sub_S, theta)
 
-    Z = linkage(squareform(d), method="average")
-    raw_labels = fcluster(Z, t=1.0 - min_affinity, criterion="distance")
+        for grp in local_groups:
+            global_grp = sorted(nodes[i] for i in grp)
+            if len(global_grp) >= 2:
+                for piece in _enforce_min_pair(S, global_grp, min_pair_guard):
+                    if len(piece) >= 2:
+                        valid.append(piece)
+                    else:
+                        isolated.extend(piece)
+            else:
+                isolated.extend(global_grp)
 
-    label_to_members: dict[int, list[int]] = {}
-    for local_idx, label in enumerate(raw_labels):
-        global_idx = connected[local_idx]
-        label_to_members.setdefault(label, []).append(global_idx)
-
-    valid = [members for members in label_to_members.values() if len(members) >= 2]
-    singletons = [members[0] for members in label_to_members.values() if len(members) < 2]
-
-    valid.sort(key=len, reverse=True)
-    unclustered = sorted(isolated + singletons)
-    return valid, unclustered
+    valid.sort(key=lambda c: (-len(c), -cluster_cohesion(S, c)[0], c[0]))
+    isolated.sort()
+    return valid, isolated
 
 
-def macro_merge(
-    engine: Engine,
-    righe: np.ndarray,
-    micros: list[list[int]],
-    tau: float = 0.03,
+def _seme_solo_library(spec: Any) -> bool:
+    """True se il seme ha esclusivamente segnale `library` (nessun watched/liked/loved)."""
+    if spec is None or isinstance(spec, (int, float)):
+        return False
+    signals: set[str] = set()
+    watched_flag: bool | None = None
+    items = spec if isinstance(spec, (list, tuple, set)) else [spec]
+    for it in items:
+        if isinstance(it, dict):
+            for key_name in ("tipo", "type"):
+                s_val = it.get(key_name)
+                if s_val:
+                    signals.add(str(s_val).lower())
+            for list_key in ("tipi", "signals"):
+                sub_val = it.get(list_key)
+                if isinstance(sub_val, str):
+                    signals.add(sub_val.lower())
+                elif isinstance(sub_val, (list, tuple, set)):
+                    for sub in sub_val:
+                        sub_name = sub.get("type", sub.get("tipo")) if isinstance(sub, dict) else sub
+                        if sub_name:
+                            signals.add(str(sub_name).lower())
+            if it.get("watched") is True:
+                watched_flag = True
+            elif it.get("watched") is False and not signals:
+                watched_flag = False
+                signals.add("library")
+            if it.get("library_only"):
+                signals.add("library")
+        elif isinstance(it, str):
+            signals.add(it.strip().lower())
+    if watched_flag is True:
+        signals.add("watched")
+    other_signals = signals - {"library"}
+    if other_signals:
+        return False
+    return "library" in signals
+
+
+def _cluster_ammesso(
+    S: np.ndarray,
+    members: list[int],
+    tipi: Sequence[Any] | None,
+    coh_pair_min: float,
+    coh_min: float,
+    coh_lib_min: float,
+) -> bool:
+    """Guardia di ammissione (Ticket 03 / §A.4):
+
+    - |C| = 2: coesione >= coh_pair_min (0.16)
+    - |C| >= 3: coesione >= coh_min (0.14)
+    - cluster 100% `library`: coesione >= coh_lib_min (0.22)
+    """
+    m = len(members)
+    if m < 2:
+        return True
+    coh, _ = cluster_cohesion(S, members)
+    soglia = coh_pair_min if m == 2 else coh_min
+    if tipi is not None and all(_seme_solo_library(tipi[i]) for i in members):
+        soglia = max(soglia, coh_lib_min)
+    return coh >= soglia
+
+
+def _staple_diet_split(
+    S: np.ndarray,
+    members: list[int],
+    theta: float,
+    max_semi: int,
+    delta_theta: float,
+    milp_max_comp: int,
+    min_pair_guard: float,
 ) -> list[list[int]]:
-    """Step 3: Aggregazione agglomerativa dei centroidi micro con arresto a tau = 0.03."""
-    m = len(micros)
-    if m <= 1:
-        return [list(c) for c in micros]
-
-    V = engine.Tr[righe, :]
-    norms = np.array(np.sqrt(V.multiply(V).sum(axis=1))).ravel()
-    norms[norms == 0] = 1.0
-    V_norm = sp.diags(1.0 / norms) @ V
-
-    c_vecs = []
-    for c in micros:
-        v_c = np.array(V_norm[c, :].sum(axis=0)).ravel()
-        norm_c = np.linalg.norm(v_c)
-        if norm_c == 0:
-            norm_c = 1.0
-        c_vecs.append(v_c / norm_c)
-    C_norm = np.array(c_vecs)
-
-    S = C_norm @ C_norm.T
-    d = np.clip(1.0 - S, 0.0, 1.0)
-    np.fill_diagonal(d, 0.0)
-
-    Z = linkage(squareform(d), method="average")
-    labels = fcluster(Z, t=1.0 - tau, criterion="distance")
-
-    groups: dict[int, list[int]] = {}
-    for micro_idx, lbl in enumerate(labels):
-        groups.setdefault(lbl, []).append(micro_idx)
-
-    macros = []
-    for micro_indices in groups.values():
-        m_seeds: list[int] = []
-        for mi in micro_indices:
-            m_seeds.extend(micros[mi])
-        macros.append(m_seeds)
-
-    macros.sort(key=len, reverse=True)
-    return macros
-
-
-def bisect_cluster(engine: Engine, righe: np.ndarray, cluster_indices: list[int]) -> tuple[list[int], list[int]]:
-    """Bisezione deterministica di un cluster sulla propria struttura coseno interna."""
-    if len(cluster_indices) < 2:
-        return list(cluster_indices), []
-    sub_righe = righe[cluster_indices]
-    V = engine.Tr[sub_righe, :]
-    norms = np.array(np.sqrt(V.multiply(V).sum(axis=1))).ravel()
-    norms[norms == 0] = 1.0
-    V_norm = sp.diags(1.0 / norms) @ V
-    S = (V_norm @ V_norm.T).toarray()
-    d = np.clip(1.0 - S, 0.0, 1.0)
-    np.fill_diagonal(d, 0.0)
-
-    Z = linkage(squareform(d), method="average")
-    labels = fcluster(Z, t=2, criterion="maxclust")
-    c1 = [cluster_indices[i] for i in range(len(cluster_indices)) if labels[i] == 1]
-    c2 = [cluster_indices[i] for i in range(len(cluster_indices)) if labels[i] == 2]
-
-    # Fallback deterministico nel caso degenere in cui un lato sia vuoto
-    if len(c1) == 0 or len(c2) == 0:
-        half = len(cluster_indices) // 2
-        c1 = cluster_indices[:half]
-        c2 = cluster_indices[half:]
-    return c1, c2
+    """Valvola staple-diet (> max_semi): ri-partiziona con Correlation Clustering a theta alzato."""
+    if len(members) <= max_semi:
+        return [members]
+    theta_next = theta + delta_theta
+    if theta_next >= 1.0:
+        return [members[i:i + max_semi] for i in range(0, len(members), max_semi)]
+    sub_S = S[np.ix_(members, members)]
+    sub_valid, _ = cluster_correlation(
+        sub_S,
+        theta=theta_next,
+        milp_max_comp=milp_max_comp,
+        min_pair_guard=min_pair_guard,
+    )
+    out: list[list[int]] = []
+    for grp in sub_valid:
+        global_grp = sorted(members[i] for i in grp)
+        if len(global_grp) > max_semi:
+            out.extend(
+                _staple_diet_split(
+                    S,
+                    global_grp,
+                    theta_next,
+                    max_semi,
+                    delta_theta,
+                    milp_max_comp,
+                    min_pair_guard,
+                )
+            )
+        else:
+            out.append(global_grp)
+    return out
 
 
 # ==============================================================================
@@ -608,22 +813,25 @@ def clusters(
     eta: Sequence[float] | None = None,
     plays: Sequence[float] | None = None,
     W_aff: sp.csr_matrix | None = None,
-    micro_tau: float = 0.02,
-    macro_tau: float = 0.03,
+    theta: float | None = None,
     floor_min: int | None = None,
+    tipi: Sequence[Any] | None = None,
 ) -> list[Shelf]:
-    """Genera la lista completa dei cluster/scaffali ammissibili (Steps 1-8 della ricetta).
+    """Genera la lista dei cluster/scaffali ammissibili via Correlation Clustering (Ticket 03).
 
     Args:
         engine: Istanza di Engine caricata (camminata PPR su grafo potato).
         righe: Indici di riga canonici dei semi nel grafo.
         medium: Filtro medium opzionale ("movie", "series", o None per entrambi).
-        eta: Giorni trascorsi dall'interazione per ciascun seme (opzionale, default 0.0).
+        eta: Giorni trascorsi dall'interazione per ciascun seme (opzionale, default NaN).
         plays: Numero di visualizzazioni per ciascun seme (opzionale, default 1.0).
         W_aff: Matrice non potata opzionale (se None, caricata lazily via `carica_matrice_affinita`).
+        theta: Soglia di pareggio Correlation Clustering (default `parametri.CLUSTERING_THETA = 0.14`).
+        floor_min: Override opzionale per la passata residua (`parametri.RESIDUI_FLOOR`).
+        tipi: Sequenza opzionale di specifiche/tipi segnale allineata a `righe`.
 
     Returns:
-        Lista di `Shelf` ammissibili (size >= floor, medium conforme, etichettati).
+        Lista di `Shelf` ammissibili (guardia di coesione + medium conforme + etichetta).
     """
     righe_arr = np.asarray(righe, dtype=np.int64)
     n_seeds = len(righe_arr)
@@ -634,35 +842,55 @@ def clusters(
     eta_arr = np.asarray(eta, dtype=np.float64) if eta is not None else np.full(n_seeds, np.nan)
     plays_arr = np.asarray(plays, dtype=np.float64) if plays is not None else np.ones(n_seeds, dtype=np.float64)
 
+    theta_val = float(_param("CLUSTERING_THETA", 0.14)) if theta is None else float(theta)
+    milp_max_comp = int(_param("CLUSTERING_MILP_MAX_COMP", 16))
+    min_pair_guard = float(_param("CLUSTERING_MIN_PAIR_GUARD", 0.02))
+    coh_pair_min = float(_param("CLUSTERING_COESIONE_COPPIA_MIN", 0.16))
+    coh_min = float(_param("CLUSTERING_COESIONE_MIN", 0.14))
+    coh_lib_min = float(_param("CLUSTERING_COESIONE_SOLO_LIBRARY", 0.22))
+    staple_max = int(_param("CLUSTERING_STAPLE_MAX_SEMI", 25))
+    staple_delta = float(_param("CLUSTERING_STAPLE_DELTA_THETA", 0.05))
+
     # 1. Matrice di affinità
     if W_aff is None:
         W_aff = carica_matrice_affinita()
     S = calcola_sim_affinity(righe_arr, W_aff)
 
-    # 2. Micro-clustering
-    micros, _ = micro_clustering(S, min_affinity=micro_tau)
+    # 2. Correlation Clustering
+    valid, _ = cluster_correlation(
+        S,
+        theta=theta_val,
+        milp_max_comp=milp_max_comp,
+        min_pair_guard=min_pair_guard,
+    )
     is_tiny_profile = n_seeds < TINY_PROFILE_FLOOR
 
-    if not micros:
+    if not valid:
         if is_tiny_profile:
-            # Profilo minuscolo (GAP 3, es. test con singolo seme): ciascun seme forma un micro-gruppo
-            raw_macros = [[i] for i in range(n_seeds)]
+            # Profilo minuscolo (GAP 3, es. test con singolo seme): ciascun seme forma un gruppo
+            raw_clusters = [[i] for i in range(n_seeds)]
         else:
             return []
     else:
-        # 3. Macro-merge
-        raw_macros = macro_merge(engine, righe_arr, micros, tau=macro_tau)
+        # Valvola staple-diet split (> 25 semi) via Correlation Clustering con theta + 0.05
+        raw_clusters = []
+        for grp in valid:
+            raw_clusters.extend(
+                _staple_diet_split(
+                    S,
+                    grp,
+                    theta_val,
+                    staple_max,
+                    staple_delta,
+                    milp_max_comp,
+                    min_pair_guard,
+                )
+            )
 
-    # Conteggio semi clusterizzati per floor adattivo
-    clustered_seeds = set(idx for m in raw_macros for idx in m)
-    floor = calcola_adaptive_floor(len(clustered_seeds))
-    # Regola GAP 3: quando l'intero profilo ha meno semi del floor di scaffali,
-    # un cluster di 1+ semi omogenei per medium può essere servito come riga.
-    min_cluster_size = 1 if is_tiny_profile else floor
-    # `floor_min`: override dichiarato per la PASSATA RESIDUA (parametri.RESIDUI_FLOOR). È l'unico
-    # modo di servire un interesse di due titoli senza abbassare il floor per TUTTO il profilo.
+    # Nessun floor adattivo: minimo 2 semi per interesse (1 su profili minuscoli < 8 semi)
+    min_cluster_size = 1 if is_tiny_profile else 2
     if floor_min is not None:
-        min_cluster_size = max(1, min(1 if is_tiny_profile else floor, int(floor_min)))
+        min_cluster_size = max(1, min(min_cluster_size, int(floor_min)))
 
     # Carica metadati canone
     meta = K.metadati()
@@ -716,50 +944,24 @@ def clusters(
         }
         return ev, m_med
 
-    # Step 4 & 5: Staple Diet Split (>40) + Unnameable Rule (>12)
-    def eval_macro(m_indices: list[int]) -> list[dict[str, Any]]:
+    eligible_raw: list[dict[str, Any]] = []
+    for m_indices in raw_clusters:
         sz = len(m_indices)
-        # Step 4: Staple-diet split: any macro > 40 is bisected recursively
-        if sz > 40:
-            c1, c2 = bisect_cluster(engine, righe_arr, m_indices)
-            return eval_macro(c1) + eval_macro(c2)
-
+        if sz < min_cluster_size:
+            continue
+        if not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
+            continue
         ev, macro_med = build_evidence(m_indices)
         nome_base, nome_fonte, conf, matched_entry = assegna_etichetta_cluster(ev)
-
-        if nome_fonte == "tassonomia":
-            if sz >= min_cluster_size:
-                return [{
-                    "seeds": m_indices,
-                    "size": sz,
-                    "medium": macro_med,
-                    "nome": nome_base,
-                    "nome_fonte": nome_fonte,
-                    "conf": conf,
-                    "matched_entry": matched_entry.nome if matched_entry else None,
-                }]
-            return []
-        else:
-            # Step 5: Unnameable rule (>12 bisected, <= 12 stays as fallback)
-            if sz > 12:
-                c1, c2 = bisect_cluster(engine, righe_arr, m_indices)
-                return eval_macro(c1) + eval_macro(c2)
-            else:
-                if sz >= min_cluster_size:
-                    return [{
-                        "seeds": m_indices,
-                        "size": sz,
-                        "medium": macro_med,
-                        "nome": nome_base,
-                        "nome_fonte": nome_fonte,
-                        "conf": conf,
-                        "matched_entry": None,
-                    }]
-                return []
-
-    eligible_raw: list[dict[str, Any]] = []
-    for m in raw_macros:
-        eligible_raw.extend(eval_macro(m))
+        eligible_raw.append({
+            "seeds": m_indices,
+            "size": sz,
+            "medium": macro_med,
+            "nome": nome_base,
+            "nome_fonte": nome_fonte,
+            "conf": conf,
+            "matched_entry": matched_entry.nome if (nome_fonte == "tassonomia" and matched_entry) else None,
+        })
 
     # Filtro o split per medium se richiesto con omogeneità rigorosa (nessuna eccezione)
     tassonomia_map = {e.nome: e for e in TASSONOMIA_36}
@@ -802,6 +1004,8 @@ def clusters(
                 m_indices = pruned_indices
 
             if len(m_indices) < min_cluster_size:
+                continue
+            if not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
                 continue
 
             m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
@@ -1004,8 +1208,6 @@ def scaffali(
     engine: Engine,
     semi: Sequence[Any],
     n: int = 8,
-    micro_tau: float = 0.02,
-    macro_tau: float = 0.03,
     medium: str | None = None,
     W_aff: sp.csr_matrix | None = None,
     label_merge: bool = False,
@@ -1109,7 +1311,7 @@ def scaffali(
     plays_arr = np.asarray(plays_list, dtype=np.float32)
     eta_arr = np.asarray(eta_list, dtype=np.float32)
 
-    # 1. Ottieni tutti i cluster ammissibili (Steps 1-8)
+    # 1. Ottieni tutti i cluster ammissibili (Correlation Clustering)
     eligible = clusters(
         engine,
         righe=righe_arr,
@@ -1117,8 +1319,7 @@ def scaffali(
         eta=eta_list,
         plays=plays_list,
         W_aff=W_aff,
-        micro_tau=micro_tau,
-        macro_tau=macro_tau,
+        tipi=spec_validi,
     )
     if not eligible:
         return []
@@ -1386,9 +1587,8 @@ def scaffali(
                 eta=[eta_list[i] for i in indici_residui],
                 plays=[plays_list[i] for i in indici_residui],
                 W_aff=W_aff,
-                micro_tau=micro_tau,
-                macro_tau=macro_tau,
                 floor_min=floor_residuo,
+                tipi=[spec_validi[i] for i in indici_residui],
             )
         except Exception as exc:  # degradazione dichiarata, non silenziosa
             print(f"[Scaffali] passata residua non disponibile: {exc}", flush=True)

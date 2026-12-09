@@ -293,6 +293,44 @@ SCHEDA = [
      "Tetto di righe che la passata residua puo' aggiungere: senza tetto un profilo frammentato "
      "riempirebbe la home di righe da due titoli.",
      "services/graph/interessi.py"),
+    # ---------------------------------------------------------------- clustering (Ticket 03)
+    # Rimossi dal meccanismo di clustering di `interessi.py` (non presenti qui ma prima cablati nel
+    # codice): `micro_tau=0.02`, `macro_tau=0.03`, `bisect_cluster`, `calcola_adaptive_floor` e la
+    # `unnameable rule` (>12 semi). Sostituiti da Correlation Clustering su `calcola_sim_affinity`.
+    ("CLUSTERING_THETA", 0.14, "DICHIARATO",
+     "Soglia di affinita' di pareggio nel Correlation Clustering su `calcola_sim_affinity` (Ticket 03, "
+     "decisione del proprietario 09/12/2026): separa Harry Potter/LotR da AHX/Leon su S1, eliminando "
+     "le catene di micro_tau=0.02 e la doppia metrica di macro_merge/bisect_cluster.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_MILP_MAX_COMP", 16, "DICHIARATO",
+     "Taglia massima di componente connessa del grafo positivo G+ risolta esattamente via MILP "
+     "(scipy.optimize.milp); oltre 16 nodi si usa greedy agglomerativo + local search 1-nodo "
+     "(Ticket 03, §A.1).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_MIN_PAIR_GUARD", 0.02, "DICHIARATO",
+     "Guardia anti-diametro (_enforce_min_pair): se un cluster contiene una coppia interna con "
+     "affinita' < 0.02 viene bipartito ricorsivamente rispetto ai due poli (Ticket 03, §A.1-A.2).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_COESIONE_COPPIA_MIN", 0.16, "DICHIARATO",
+     "Guardia di ammissione per cluster di taglia |C| = 2: coesione media minima >= 0.16 "
+     "(decisione del proprietario 09/12/2026, Ticket 03; respinge coppie deboli come 0.143).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_COESIONE_MIN", 0.14, "DICHIARATO",
+     "Guardia di ammissione per cluster di taglia |C| >= 3: coesione media minima >= 0.14 "
+     "(decisione del proprietario 09/12/2026, Ticket 03).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_COESIONE_SOLO_LIBRARY", 0.22, "DICHIARATO",
+     "Guardia di ammissione per cluster composti al 100% da semi `library` (nessun titolo "
+     "visto/amato/piaciuto): richiede coesione media >= 0.22 (Ticket 03, §A.4).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_STAPLE_MAX_SEMI", 25, "DICHIARATO",
+     "Valvola staple-diet split (abbassata da > 40 a > 25 semi): oltre questa soglia il cluster "
+     "viene ri-partizionato tramite Correlation Clustering con theta alzato (Ticket 03, §A.5).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_STAPLE_DELTA_THETA", 0.05, "DICHIARATO",
+     "Incremento ricorsivo di theta applicato nello staple-diet split (> 25 semi) al posto di "
+     "bisect_cluster (Ticket 03, §A.5).",
+     "services/graph/interessi.py"),
     ("CANONE_METADATI_VERSIONE", 2, "DICHIARATO",
      "Versione del formato metadati-canone.npz (1: base con VOT, VAVE, POP, ANNO, NEP, COZY, IMP; "
      "2: aggiunti array per-titolo COLL e DIR per anti-monopolio saga e regista, Ticket 18).",

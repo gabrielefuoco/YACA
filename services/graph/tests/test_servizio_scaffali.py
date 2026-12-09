@@ -572,11 +572,15 @@ def test_chiamata_http_scaffali_su_socket(sangam456_seeds):
     assert resp.status == 200
     assert data["ok"] is True
     assert data["contratto_versione"] == 2
-    # sangam456: 2 base + 2 controparti ammesse = 4, PIÙ le righe della passata residua (i semi che
-    # il floor adattivo scartava ora producono una riga o vengono accorpati a una esistente).
-    # Il contratto è «almeno 4», non un numero esatto: il numero dipende dal profilo.
-    assert len(data["scaffali"]) >= 4
+    # Con Correlation Clustering (theta=0.14, guardia |C|=2 >= 0.16), sangam456 (10 semi)
+    # produce i soli cluster realmente coesi (1 coppia + eventuale controparte = >= 1 riga),
+    # invece delle catene a micro_tau=0.02 che gonfiavano il conteggio a >= 4.
+    assert len(data["scaffali"]) >= 1
     assert data["statistiche"]["semi_totali"] == 10
+    assert data["statistiche"]["righe"] == len(data["scaffali"])
+    for sh in data["scaffali"]:
+        assert sh["titoli"], f"riga vuota via HTTP: {sh['catalog_id']}"
+        assert all(t["medium"] == sh["medium"] for t in sh["titoli"])
 
 
 # ------------------------------------------------------------------------------
