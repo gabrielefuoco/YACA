@@ -150,8 +150,8 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
         || userConfig?.scaffali
         || profile?.shelves
         || profile?.scaffali
-        || (profile?.id ? getCachedProfileShelves(profile.id) : null)
-        || (userConfig?.userId ? getCachedProfileShelves(userConfig.userId) : null)
+        || (profile?.id ? getCachedProfileShelves(profile.id, null, options?.graphVersions) : null)
+        || (userConfig?.userId ? getCachedProfileShelves(userConfig.userId, null, options?.graphVersions) : null)
         || [];
 
     const heroCatalogs = catalogDefinitionsFromShelves(shelvesList);

@@ -41,9 +41,30 @@ const HERO_CACHE_KEY_VERSION = 'v17';
 // Flag architetturale: i cataloghi serviti dipendono esclusivamente dagli scaffali del grafo.
 // Il mapping dei 10 ruoli editoriali storici resta dormiente dietro questo flag per compatibilità con i test storici.
 
-// Invariante (Ticket V45): la cache degli scaffali dinamici mantiene al più una voce
-// per (profilo, medium). La scrittura di un medium preserva sempre l'altro.
+// Invariante (Ticket V45 + Ticket 01): la cache degli scaffali dinamici mantiene al più una voce
+// per (profilo, medium, artefatto, ricetta). La scrittura di un medium preserva sempre l'altro.
+// Se le versioni del grafo sono ignote, non si legge né si scrive in cache (bypass).
 const cachedProfileShelves = new Map();
+
+function resolveGraphVersions(versioni) {
+    const v = versioni !== undefined
+        ? versioni
+        : (typeof graphClient.getGraphHealthVersionsCached === 'function'
+            ? graphClient.getGraphHealthVersionsCached()
+            : null);
+    if (!v || !v.artefatto || !v.ricetta) return null;
+    return {
+        artefatto: String(v.artefatto),
+        ricetta: String(v.ricetta)
+    };
+}
+
+function buildProfileShelvesKey(key, versioni) {
+    if (!key) return null;
+    const v = resolveGraphVersions(versioni);
+    if (!v) return null;
+    return `${String(key)}::${v.artefatto}|${v.ricetta}`;
+}
 
 function normalizeShelfMedium(medium, catalogId = null) {
     if (medium) {
@@ -58,9 +79,9 @@ function normalizeShelfMedium(medium, catalogId = null) {
     return 'movie';
 }
 
-function setCachedProfileShelves(key, shelves, explicitMedium = null) {
-    if (!key) return;
-    const strKey = String(key);
+function setCachedProfileShelves(key, shelves, explicitMedium = null, versioni = undefined) {
+    const strKey = buildProfileShelvesKey(key, versioni);
+    if (!strKey) return;
     let mediumMap = cachedProfileShelves.get(strKey);
     if (!mediumMap || !(mediumMap instanceof Map)) {
         mediumMap = new Map();
@@ -98,9 +119,9 @@ function setCachedProfileShelves(key, shelves, explicitMedium = null) {
     }
 }
 
-function getCachedProfileShelves(key, medium = null) {
-    if (!key) return null;
-    const strKey = String(key);
+function getCachedProfileShelves(key, medium = null, versioni = undefined) {
+    const strKey = buildProfileShelvesKey(key, versioni);
+    if (!strKey) return null;
     const mediumMap = cachedProfileShelves.get(strKey);
     if (!mediumMap || !(mediumMap instanceof Map)) return null;
 
@@ -118,7 +139,12 @@ function getCachedProfileShelves(key, medium = null) {
 
 function clearCachedProfileShelves(key = null) {
     if (key) {
-        cachedProfileShelves.delete(String(key));
+        const prefix = String(key);
+        for (const k of cachedProfileShelves.keys()) {
+            if (k === prefix || k.startsWith(`${prefix}::`)) {
+                cachedProfileShelves.delete(k);
+            }
+        }
     } else {
         cachedProfileShelves.clear();
     }
@@ -377,7 +403,8 @@ function convertiSemiPerGrafo(seeds, { medium = 'movie', animePolicy = 'neutral'
  */
 async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { traktAvailable: false, ids: [] } }) {
 
-    const med = ctx.mediaType === 'movie' ? 'movie' : 'series';
+    const med = ctx.mediaType === 'movie' ? 'movie'
+        : (ctx.mediaType === 'series' || ctx.mediaType === 'tv' ? 'series' : null);
 
     try {
         const { semiDi } = require('../library');
@@ -416,7 +443,13 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 visti.add(id);
                 // I semi Trakt non hanno una data nel payload di oggi: entrano fra i semi, mai fra i recenti.
                 // Nessuna data per i semi Trakt: l'età si omette, non si inventa con l'indice.
-                semi.push({ tmdbId: id, medium: med, tipo: 'liked', plays: 1 });
+                //
+                // RAMO MORTO, e resta: entrambi i chiamanti di `righeDelGrafo` passano
+                // `rawTraktResult: { traktAvailable: false, ids: [] }`, quindi questo ciclo non gira mai.
+                // Il `medium` qui sotto è un'INVENZIONE: un seme Trakt non dichiara se è film o serie, e
+                // `med` vale `null` nelle modalità generale/anime/bambini (dove prima del ticket 01 valeva
+                // 'series'). Chi riaccende questo ramo deve risolvere il medium, non ereditare il default.
+                semi.push({ tmdbId: id, medium: med || 'movie', tipo: 'liked', plays: 1 });
                 traktCount++;
             }
         }
@@ -554,7 +587,10 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 const chiave = ctx.context
                     ? chiaveCache(ctx.context, ctx.userConfig)
                     : chiaveCache(ctx.userId, ctx.userConfig);
-                if (chiave) setCachedProfileShelves(chiave, shelfSummary, ctx.mediaType);
+                const versioniScaffali = (resScaffali?.versioni && resScaffali.versioni.artefatto && resScaffali.versioni.ricetta)
+                    ? resScaffali.versioni
+                    : undefined;
+                if (chiave) setCachedProfileShelves(chiave, shelfSummary, ctx.mediaType, versioniScaffali);
                 console.log(`[Scaffali] ${ctx.mediaType}: serviti ${scaffali.length} scaffali dinamici dal grafo`);
                 return;
             }
@@ -682,7 +718,7 @@ function toHeroDesc(args, keyOrDesc) {
         || (modiAbilitati() ? slidersDelPool({ userConfig: args?.userConfig }) : null)
         || args?.userConfig?.activeProfileSettings?.sliders
         || args?.userConfig?.activeProfileSettings?.slider;
-    const shelvesList = args?.shelves || args?.scaffali || (args?.context ? getCachedProfileShelves(args.context) : null) || (args?.userId ? getCachedProfileShelves(args.userId) : null);
+    const shelvesList = args?.shelves || args?.scaffali || (args?.context ? getCachedProfileShelves(args.context, null, args?.graphVersions) : null) || (args?.userId ? getCachedProfileShelves(args.userId, null, args?.graphVersions) : null);
     return {
         nome: 'heroes',
         versione: HERO_CACHE_KEY_VERSION,
