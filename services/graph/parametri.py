@@ -247,8 +247,15 @@ SCHEDA = [
      "massimo 7 (sette Harry Potter di fila in una riga reale); con il cap sono 1 e 1. Costo: recall@20 "
      "3,58 -> 3,55% sui film, 3,12 -> 3,00% su tutto il canone.",
      "services/graph/interessi.py"),
-    ("DIVERSITA_REGISTA_MAX", 2, "DICHIARATO",
-     "Massimo numero di titoli per singolo regista nei primi slot di una riga (Ticket 04).",
+    ("DIVERSITA_REGISTA_MAX", 2, "DICHIARATO (misurato quasi inerte)",
+     "Massimo numero di titoli per singolo regista nei primi slot di una riga (Ticket 04). "
+     "MISURATO il 09/12/2026 sulle 7 righe del profilo reale: **nessuna riga contiene piu' di 2 titoli "
+     "dello stesso regista**, quindi il cap non scatta mai. Non e' un campo vuoto — `DIR` e' popolato per "
+     "69.791 titoli su 76.497 (91,2%, 28.371 registi distinti) ed e' corretto (Oppenheimer, Interstellar, "
+     "Dunkirk, Inception, TDKR puntano tutti a 525, Nolan): e' la COMPOSIZIONE delle righe a non creare "
+     "monopoli di regista, perche' una riga nasce dall'unione di piu' semi. Il cap resta come guardia a "
+     "costo zero, ma la protezione vera la fa `DIVERSITA_SAGA_MAX` (COLL e' presente solo sull'11,9% dei "
+     "titoli, ma quando c'e' e' denso: 3.880 id su 9.116 titoli, e li' il cap porta il massimo da 20 a 2).",
      "services/graph/interessi.py"),
     ("PROFILO_PESO", 0.0, "MISURATO (il banco lo spegne)",
      "Quanta parte del punteggio di OGNI riga viene dalla camminata del PROFILO INTERO (tutti i semi, "
