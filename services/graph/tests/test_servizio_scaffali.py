@@ -534,15 +534,15 @@ def test_profilo_corto_serve_scaffali(carverclan_seeds):
     assert res["statistiche"]["semi_totali"] == 7
     assert res["statistiche"]["semi_coperti"] >= 4
     assert res["statistiche"]["righe"] == len(res["scaffali"])
-    # L'invariante che conta dopo `TASSONOMIA_MIN_MEMBRI`: una riga CON NOME tassonomico o non ha
-    # membri propri (è la controparte di un altro medium) o ne ha almeno tre. Prima un nome si dava
-    # anche a un cluster di UN titolo, ed era il modo in cui «Horror soprannaturale» finiva su un
-    # singolo film. Su un profilo minuscolo come carverclan il fallback «Perché hai visto X» è la
-    # risposta giusta, non un ripiego.
+    # L'invariante che conta dopo il Ticket 07: una riga CON NOME tassonomico o non ha membri propri
+    # (è la controparte di un altro medium) o ha almeno `TASSONOMIA_MIN_MEMBRI` (= 2) membri e
+    # confidenza >= 0.80 dal test binomiale calibrato.
+    from graph import parametri as _P
     for s in res["scaffali"]:
         if s["nome_fonte"] == "tassonomia" and s["semi_membri"]:
-            assert len(s["semi_membri"]) >= 3, (
+            assert len(s["semi_membri"]) >= int(_P.TASSONOMIA_MIN_MEMBRI), (
                 f"riga con nome tassonomico e {len(s['semi_membri'])} membri: {s['nome']}")
+            assert s["confidenza"] >= float(_P.TASSONOMIA_CONF_MIN)
 
     # Verifica omogeneità rigorosa del medium
     for sh in res["scaffali"]:

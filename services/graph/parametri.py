@@ -313,15 +313,42 @@ SCHEDA = [
      "Versione del formato metadati-canone.npz (1: base con VOT, VAVE, POP, ANNO, NEP, COZY, IMP; "
      "2: aggiunti array per-titolo COLL e DIR per anti-monopolio saga e regista, Ticket 18).",
      "services/graph/canon.py"),
-    ("TASSONOMIA_MIN_MEMBRI", 3, "DICHIARATO (da misurare)",
-     "Sotto questo numero di membri un cluster NON riceve un nome tassonomico: si usa il fallback "
-     "«Perché hai visto X e Y». Il criterio della tassonomia è una COPERTURA MAGGIORITARIA (>= 50% dei "
-     "membri con una keyword della voce), e su due membri una sola keyword di UN titolo fa il 50%: "
-     "misurato sui profili reali, {Robin Hood, Alex Cross} diventava «Docufiction true crime» (keyword "
-     "`serial killer` di Alex Cross) e {House of the Dragon, Wonder Man} diventava «Sitcom animate» "
-     "(keyword `workplace comedy`), entrambi con confidenza piena. Con 3 membri la maggioranza richiede "
-     "almeno due titoli d'accordo, che è il minimo per dire «un filone». Valore da confermare sul banco: "
-     "la domanda giusta è «il nome resta giusto su 3 membri?», non «quanti nomi si perdono».",
+    ("TASSONOMIA_MIN_MEMBRI", 2, "DICHIARATO",
+     "Sotto questo numero di membri un cluster NON riceve un nome dalla Regola 2 (tassonomia). "
+     "Con il vecchio maggioritario (>= 50%) serviva 3 per bloccare falsi positivi su 2 semi come "
+     "{Robin Hood, Alex Cross} -> «Docufiction true crime» e {HotD, Wonder Man} -> «Sitcom animate». "
+     "Con il test binomiale calibrato del Ticket 07 (§E.16), su 2 membri 1/2 e' respinto dal test "
+     "statistico (p_val >> alpha/N) e il valore torna a 2 per recuperare coppie coese come "
+     "{Flow, Il robot selvaggio}.",
+     "services/graph/tassonomia.py"),
+    ("NAMING_KW_TOP_TITOLI", 20, "DICHIARATO",
+     "Numero di titoli in testa alla riga ispezionati dalla Regola 1 del naming (Ticket 07): "
+     "le keyword condivise si contano sui primi 20 titoli serviti dalla riga.",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_KW_COPERTURA_MIN", 0.30, "DICHIARATO",
+     "Quota minima dei primi titoli della riga che devono condividere una keyword in mappa "
+     "perche' la Regola 1 emetta il nome (Ticket 07); sotto questa soglia si astiene.",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_KW_TITOLI_MIN", 3, "DICHIARATO",
+     "Numero minimo assoluto di titoli tra i primi 20 con la keyword condivisa per la Regola 1 "
+     "(Ticket 07): evita etichette da righe cortissime o coincidenze su 1-2 titoli.",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_KW_SECONDA_RAPPORTO", 0.50, "DICHIARATO",
+     "Rapporto minimo score_2 / score_1 (copertura pesata per IDF) per includere una seconda "
+     "keyword nel nome composto della Regola 1 (Ticket 07): se la prima domina nettamente "
+     "(es. 3d animation al 75% contro sequel al 30%), il nome resta singolo.",
+     "services/graph/etichette_kw.py"),
+    ("TASSONOMIA_ALPHA_FWER", 0.05, "DICHIARATO",
+     "Livello FWER del test binomiale della Regola 2 prima della correzione di Bonferroni "
+     "sul numero di voci della tassonomia (alpha / N, §E.16 / Ticket 07).",
+     "services/graph/tassonomia.py"),
+    ("TASSONOMIA_MARGINE_MIN", 1.20, "DICHIARATO",
+     "Rapporto minimo score_1 / score_2 fra la prima e la seconda voce tassonomica significativa "
+     "nella Regola 2 (§E.16 / Ticket 07): sotto questa soglia c'e' ambiguita' e si astiene.",
+     "services/graph/tassonomia.py"),
+    ("TASSONOMIA_CONF_MIN", 0.80, "DICHIARATO",
+     "Confidenza calibrata minima (1 - p_val * N) per emettere un nome nella Regola 2 "
+     "(§E.17 / Ticket 07): deriva dall'asimmetria di costo ~4:1 tra nome falso e fallback.",
      "services/graph/tassonomia.py"),
     ("MIN_TITOLI_MONDO", 5, "INVENTATO",
      "Quanti titoli non visti deve avere un mondo perche' valga come catalogo a se'. Nato dal motore: "

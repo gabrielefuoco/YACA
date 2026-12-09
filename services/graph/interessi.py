@@ -37,7 +37,13 @@ from graph import canon as K
 from graph import parametri as _P
 from graph import provenance as _PV
 from graph.runtime import Engine
-from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, assegna_etichetta_cluster, valuta_cluster
+from graph.tassonomia import (
+    TASSONOMIA_36,
+    TaxonomyEntry,
+    assegna_etichetta_cluster,
+    reset_cache_tassonomia,
+    valuta_cluster,
+)
 
 
 # ==============================================================================
@@ -187,7 +193,7 @@ class Shelf:
     """Rappresentazione di uno scaffale personale di interesse qualificato."""
     catalog_id: str
     nome: str
-    nome_fonte: str  # "tassonomia" | "perche_hai_visto"
+    nome_fonte: str  # "keyword" | "tassonomia" | "perche_hai_visto"
     confidenza: float
     medium: str  # "movie" | "series"
     semi_rappresentativi: list[dict[str, Any]]
@@ -228,6 +234,12 @@ _TFIDF_KW_CACHE: tuple[list[str], sp.csr_matrix] | None = None
 _TFIDF_KW_PATH: tuple[str, str] | None = None
 
 NOISE_KEYWORDS: frozenset[str] = frozenset({"duringcreditsstinger", "aftercreditsstinger"})
+
+# Le fonti di nome che valgono da "etichetta": `keyword` (Regola 1 del ticket 07) e `tassonomia`
+# (Regola 2). Il resto e' il fallback «Perché hai visto». Serve in QUATTRO punti che decidono
+# topologia e selezione: senza, una riga nominata dalla Regola 1 finiva nel ramo del fallback,
+# veniva bisecata se aveva piu' di 12 semi e non entrava nemmeno fra i candidati -> non servita.
+FONTI_NOMINATE: tuple[str, ...] = ("tassonomia", "keyword")
 
 
 def carica_matrice_affinita(path: str | Path | None = None) -> sp.csr_matrix:
@@ -383,6 +395,7 @@ def reset_cache_tfidf_keywords() -> None:
     global _TFIDF_KW_CACHE, _TFIDF_KW_PATH
     _TFIDF_KW_CACHE = None
     _TFIDF_KW_PATH = None
+    reset_cache_tassonomia()
 
 
 def _carica_tfidf_keywords(dir_path: str | Path | None = None) -> tuple[list[str], sp.csr_matrix] | None:
@@ -588,6 +601,68 @@ def bisect_cluster(engine: Engine, righe: np.ndarray, cluster_indices: list[int]
 # STEP 1 - 8: GENERAZIONE DEI CLUSTER AMMISSIBILI
 # ==============================================================================
 
+def _get_member_kws(r_idx: int, kw_names: list[str], X_kw: sp.csr_matrix | None) -> set[str]:
+    """Estrae il set di keyword (escluse le noise) per una riga del canone."""
+    if X_kw is None:
+        return set()
+    s, e = X_kw.indptr[r_idx], X_kw.indptr[r_idx + 1]
+    cols = X_kw.indices[s:e]
+    return {kw_names[c] for c in cols if kw_names[c] not in NOISE_KEYWORDS}
+
+
+def _build_cluster_evidence(
+    m_indices: Sequence[int],
+    righe_arr: np.ndarray,
+    engine_keys: Sequence[str],
+    plays_arr: np.ndarray,
+    eta_arr: np.ndarray,
+    titles: Any,
+    anime_flags: Any,
+    adult_flags: Any,
+    extra_info: dict[str, dict[str, Any]],
+    kw_names: list[str],
+    X_kw: sp.csr_matrix | None,
+    medium_override: str | None = None,
+    titoli_kws: list[set[str]] | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Costruisce il dizionario di evidenza per le regole di naming del cluster."""
+    sz = len(m_indices)
+    m_rows = righe_arr[list(m_indices)]
+    m_keys = [engine_keys[r] for r in m_rows]
+    if medium_override in ("movie", "series"):
+        m_med = medium_override
+    else:
+        media_list = ["series" if k.startswith("tv:") else "movie" for k in m_keys]
+        c_med = Counter(media_list)
+        if c_med["series"] > c_med["movie"]:
+            m_med = "series"
+        elif c_med["movie"] > c_med["series"]:
+            m_med = "movie"
+        else:
+            best_idx = max(m_indices, key=lambda idx: (plays_arr[idx], -_eta_ordinabile(eta_arr[idx])))
+            m_med = "series" if m_keys[list(m_indices).index(best_idx)].startswith("tv:") else "movie"
+
+    anime_pct = float(anime_flags[m_rows].mean()) if anime_flags is not None else 0.0
+    adult_pct = float(adult_flags[m_rows].mean()) if adult_flags is not None else 0.0
+    m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
+    repr_seeds = [str(titles[righe_arr[idx]]) if titles is not None else engine_keys[righe_arr[idx]] for idx in m_sorted[:3]]
+
+    ev: dict[str, Any] = {
+        "size": sz,
+        "medium": m_med,
+        "anime_pct": anime_pct,
+        "adult_pct": adult_pct,
+        "member_kws": [_get_member_kws(int(r), kw_names, X_kw) for r in m_rows],
+        "languages": Counter(extra_info.get(m_keys[i], {}).get("orig_lang") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_lang")),
+        "countries": Counter(extra_info.get(m_keys[i], {}).get("orig_country") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_country")),
+        "repr_seeds": repr_seeds,
+        "is_piccolo": sz < 3,
+    }
+    if titoli_kws is not None:
+        ev["titoli_kws"] = titoli_kws
+    return ev, m_med
+
+
 def _eta_ordinabile(valore: float) -> float:
     """Ordinamento tollerante all'età ignota.
 
@@ -678,44 +753,22 @@ def clusters(
     kw_names, X_kw = kw_tuple if kw_tuple is not None else ([], None)
 
     def get_member_kws(r_idx: int) -> set[str]:
-        if X_kw is None:
-            return set()
-        s, e = X_kw.indptr[r_idx], X_kw.indptr[r_idx + 1]
-        cols = X_kw.indices[s:e]
-        return set(kw_names[c] for c in cols if kw_names[c] not in NOISE_KEYWORDS)
+        return _get_member_kws(r_idx, kw_names, X_kw)
 
     def build_evidence(m_indices: list[int]) -> tuple[dict[str, Any], str]:
-        sz = len(m_indices)
-        m_rows = righe_arr[m_indices]
-        m_keys = [engine.keys[r] for r in m_rows]
-        media_list = ["series" if k.startswith("tv:") else "movie" for k in m_keys]
-        c_med = Counter(media_list)
-
-        if c_med["series"] > c_med["movie"]:
-            m_med = "series"
-        elif c_med["movie"] > c_med["series"]:
-            m_med = "movie"
-        else:
-            best_idx = max(m_indices, key=lambda idx: (plays_arr[idx], -_eta_ordinabile(eta_arr[idx])))
-            m_med = "series" if m_keys[m_indices.index(best_idx)].startswith("tv:") else "movie"
-
-        anime_pct = float(anime_flags[m_rows].mean()) if anime_flags is not None else 0.0
-        adult_pct = float(adult_flags[m_rows].mean()) if adult_flags is not None else 0.0
-        m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
-        repr_seeds = [str(titles[righe_arr[idx]]) for idx in m_sorted[:3]]
-
-        ev = {
-            "size": sz,
-            "medium": m_med,
-            "anime_pct": anime_pct,
-            "adult_pct": adult_pct,
-            "member_kws": [get_member_kws(r) for r in m_rows],
-            "languages": Counter(extra_info.get(m_keys[i], {}).get("orig_lang") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_lang")),
-            "countries": Counter(extra_info.get(m_keys[i], {}).get("orig_country") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_country")),
-            "repr_seeds": repr_seeds,
-            "is_piccolo": sz < 3,
-        }
-        return ev, m_med
+        return _build_cluster_evidence(
+            m_indices,
+            righe_arr=righe_arr,
+            engine_keys=engine.keys,
+            plays_arr=plays_arr,
+            eta_arr=eta_arr,
+            titles=titles,
+            anime_flags=anime_flags,
+            adult_flags=adult_flags,
+            extra_info=extra_info,
+            kw_names=kw_names,
+            X_kw=X_kw,
+        )
 
     # Step 4 & 5: Staple Diet Split (>40) + Unnameable Rule (>12)
     def eval_macro(m_indices: list[int]) -> list[dict[str, Any]]:
@@ -728,7 +781,7 @@ def clusters(
         ev, macro_med = build_evidence(m_indices)
         nome_base, nome_fonte, conf, matched_entry = assegna_etichetta_cluster(ev)
 
-        if nome_fonte == "tassonomia":
+        if nome_fonte in FONTI_NOMINATE:
             if sz >= min_cluster_size:
                 return [{
                     "seeds": m_indices,
@@ -1289,7 +1342,7 @@ def scaffali(
         # Restringi ai candidati top-K per massa (proxy con catalogo identico verificato per budget n)
         K_tax = max(16, 2 * n)
         K_perche = max(8, n)
-        tax_cands = [s for s in eligible if s.nome_fonte == "tassonomia"][:K_tax]
+        tax_cands = [s for s in eligible if s.nome_fonte in FONTI_NOMINATE][:K_tax]
         perche_cands = [s for s in eligible if s.nome_fonte == "perche_hai_visto"][:K_perche]
         eligible_cands = tax_cands + perche_cands
 
@@ -1337,7 +1390,7 @@ def scaffali(
         seen_tax_labels: set[str] = set()
         seen_colls: set[int] = set()
 
-        for tier_source in ("tassonomia", "perche_hai_visto"):
+        for tier_source in (*FONTI_NOMINATE, "perche_hai_visto"):
             if len(chosen) >= n:
                 break
 
@@ -1351,7 +1404,7 @@ def scaffali(
                     if any(c is cand for c in chosen):
                         continue
                     # (a) Al massimo 1 scaffale per etichetta tassonomica nel profilo
-                    if cand.nome_fonte == "tassonomia" and cand.nome in seen_tax_labels:
+                    if cand.nome_fonte in FONTI_NOMINATE and cand.nome in seen_tax_labels:
                         continue
                     # (b) Family dedupe
                     if cand.dom_coll is not None and cand.dom_coll in seen_colls:
@@ -1382,7 +1435,7 @@ def scaffali(
 
                 chosen.append(best_cand)
                 covered_seeds.update(best_cand.seeds_indices)
-                if best_cand.nome_fonte == "tassonomia":
+                if best_cand.nome_fonte in FONTI_NOMINATE:
                     seen_tax_labels.add(best_cand.nome)
                 if best_cand.dom_coll is not None:
                     seen_colls.add(best_cand.dom_coll)
@@ -1619,12 +1672,54 @@ def scaffali(
     if not chosen:
         return []
 
+    # Ticket 07: Naming finale a tre regole in ordine sulle righe servite (escluse le mini-righe):
+    #   1. Regola 1 (keyword condivise sui primi 20 titoli della riga)
+    #   2. Regola 2 (tassonomia calibrata con test binomiale sui semi)
+    #   3. Regola 3 (astensione: fallback «Perché hai visto ...»)
+    # Si applica DOPO la selezione topologica/greedy così il naming non decide mai quali righe esistono.
+    extra_info_naming = _carica_tmdb_extra()
+    kw_tuple_naming = _carica_tfidf_keywords()
+    kw_names_naming, X_kw_naming = kw_tuple_naming if kw_tuple_naming is not None else ([], None)
+    adult_flags = meta.get("ADULTO")
+    n_top_kw = int(_param("NAMING_KW_TOP_TITOLI", 20))
+
+    for sh in chosen:
+        if getattr(sh, "is_miniriga", False) or not sh.seeds_indices:
+            continue
+        titoli_kws: list[set[str]] = []
+        if X_kw_naming is not None:
+            for tit in sh.titoli[:n_top_kw]:
+                r_t = engine.row_of.get(tit.get("key", ""))
+                if r_t is not None and 0 <= int(r_t) < engine.n:
+                    titoli_kws.append(_get_member_kws(int(r_t), kw_names_naming, X_kw_naming))
+        ev_sh, _ = _build_cluster_evidence(
+            sh.seeds_indices,
+            righe_arr=righe_arr,
+            engine_keys=engine.keys,
+            plays_arr=plays_arr,
+            eta_arr=eta_arr,
+            titles=titles,
+            anime_flags=anime_flags,
+            adult_flags=adult_flags,
+            extra_info=extra_info_naming,
+            kw_names=kw_names_naming,
+            X_kw=X_kw_naming,
+            medium_override=sh.medium,
+            titoli_kws=titoli_kws,
+        )
+        nome_fin, fonte_fin, conf_fin, entry_fin = assegna_etichetta_cluster(ev_sh)
+        sh.nome = nome_fin
+        sh.nome_display = nome_fin
+        sh.nome_fonte = fonte_fin
+        sh.confidenza = round(float(conf_fin), 3)
+        sh.matched_entry = entry_fin.nome if entry_fin is not None else None
+
     # Step 9: Ordinamento per esposizione UI:
     # Slot 1 = freshest named shelf, il resto dei named per r_comb;
     # gli scaffali senza nome («Perché hai visto»), se presenti, vanno in coda (ordinati per r_comb),
     # seguiti infine dalle mini-righe per semi isolati `loved`/`liked`.
     mini_shelves = [c for c in chosen if getattr(c, "is_miniriga", False)]
-    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte == "tassonomia"]
+    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte in ("keyword", "tassonomia")]
     unnamed_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte == "perche_hai_visto"]
 
     if named_shelves:

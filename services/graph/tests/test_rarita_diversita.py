@@ -257,30 +257,87 @@ def test_i_semi_ignorati_contribuiscono_ma_non_mescolano_i_medium(engine):
 
 # ---------------------------------------------------------------- i nomi
 
-def test_nessun_nome_tassonomico_sotto_tre_membri():
-    """La regola della copertura è maggioritaria: su 2 membri una keyword di UN titolo fa il 50%.
-
-    Era il difetto che produceva «Docufiction true crime» per {Robin Hood, Alex Cross} (keyword
-    `serial killer` di Alex Cross) e «Sitcom animate» per {House of the Dragon, Wonder Man}.
-    """
+def test_la_regola_1_vince_sulla_tassonomia():
+    """Regola 1 (keyword condivise sui primi 20 titoli) vince su Regola 2 (tassonomia) e non usa token fuori mappa."""
     from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster
 
-    ev2 = {
-        "size": 2, "medium": "series", "anime_pct": 0.0, "adult_pct": 0.0,
-        "member_kws": [{"serial killer", "detective"}, {"england", "robin hood"}],
-        "languages": {"en": 2}, "countries": {"US": 2},
-        "repr_seeds": ["Robin Hood", "Alex Cross"], "is_piccolo": True,
+    # Caso {House of the Dragon, Wonder Man}: senza Regola 1 la vecchia maggioritaria lo chiamava
+    # «Sitcom animate»; con Regola 1 i primi 20 titoli condividono MCU (10/20) e Dal fumetto (11/20),
+    # mentre `aftercreditsstinger` (16/20, fuori mappa) non deve MAI comparire nel nome.
+    titoli_kws = (
+        [{"marvel cinematic universe (mcu)", "based on comic", "aftercreditsstinger"}] * 10
+        + [{"based on comic", "aftercreditsstinger"}]
+        + [{"aftercreditsstinger"}] * 5
+        + [set()] * 4
+    )
+    ev = {
+        "size": 2,
+        "medium": "series",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"dark fantasy", "dragon"}, {"workplace comedy", "marvel cinematic universe (mcu)"}],
+        "languages": {"en": 2},
+        "countries": {"US": 2},
+        "repr_seeds": ["House of the Dragon", "Wonder Man"],
+        "is_piccolo": True,
+        "titoli_kws": titoli_kws,
     }
-    nome, fonte, conf, entry = assegna_etichetta_cluster(ev2, TASSONOMIA_36)
+    kw_idf = {"marvel cinematic universe (mcu)": 6.63, "based on comic": 4.46}
+    nome, fonte, conf, entry = assegna_etichetta_cluster(ev, TASSONOMIA_36, kw_idf=kw_idf)
+    assert fonte == "keyword"
+    assert nome == "Marvel · Dal fumetto"
+    assert "aftercreditsstinger" not in nome
+    assert conf == 0.50
+    assert entry is None
+
+
+def test_astensione_quando_nessuna_keyword_e_dominante():
+    """Se Regola 1 si astiene (< 30% o fuori mappa), passa a Regola 2 (test binomiale) e poi a Regola 3 (astensione)."""
+    from graph import parametri as P
+    from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster
+
+    assert int(P.TASSONOMIA_MIN_MEMBRI) == 2
+
+    # 1) Regola 1 si astiene (solo keyword fuori mappa o < 30%) e Regola 2 respinge 1/2 su 2 semi:
+    #    {Robin Hood, Alex Cross} NON diventa «Docufiction true crime», ricade su Regola 3.
+    ev_1_su_2 = {
+        "size": 2,
+        "medium": "series",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"serial killer", "detective"}, {"england", "robin hood"}],
+        "languages": {"en": 2},
+        "countries": {"US": 2},
+        "repr_seeds": ["Robin Hood", "Alex Cross"],
+        "is_piccolo": True,
+        "titoli_kws": [{"aftercreditsstinger"}] * 10 + [{"thriller"}] * 4 + [set()] * 6,  # thriller 4/20 = 20% < 30%
+    }
+    nome, fonte, conf, entry = assegna_etichetta_cluster(ev_1_su_2, TASSONOMIA_36)
     assert fonte == "perche_hai_visto"
     assert nome == "Perché hai visto Robin Hood e Alex Cross"
     assert conf == 0.0 and entry is None
 
-    # Con un terzo membro d'accordo il nome si può dare: la maggioranza chiede due titoli su tre.
-    ev3 = dict(ev2)
-    ev3["size"] = 3
-    ev3["member_kws"] = [{"serial killer"}, {"true crime"}, {"england"}]
-    ev3["languages"] = {"en": 3}
-    ev3["countries"] = {"US": 3}
-    nome3, fonte3, conf3, _ = assegna_etichetta_cluster(ev3, TASSONOMIA_36)
-    assert fonte3 == "tassonomia" and conf3 >= 0.5
+    # 2) Se Regola 1 si astiene ma 2/2 semi concordano su una voce rara (es. {Flow, Il robot selvaggio}),
+    #    Regola 2 recupera il cluster da 2 membri grazie al test binomiale (p_val <= alpha/N, conf >= 0.80).
+    ev_2_su_2 = {
+        "size": 2,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"3d animation", "adventure"}, {"3d animation", "robot"}],
+        "languages": {"en": 2},
+        "countries": {"US": 2},
+        "repr_seeds": ["Flow", "Il robot selvaggio"],
+        "is_piccolo": True,
+        "titoli_kws": [{"3d animation"}] * 2,  # solo 2 titoli (< minimo 3): Regola 1 si astiene
+    }
+    nome2, fonte2, conf2, entry2 = assegna_etichetta_cluster(
+        ev_2_su_2,
+        TASSONOMIA_36,
+        priors={("Animazione per famiglie", "movie"): 0.017},
+        kw_idf={"3d animation": 4.23},
+    )
+    assert fonte2 == "tassonomia"
+    assert nome2 == "Animazione per famiglie"
+    assert conf2 >= 0.80
+    assert entry2 is not None and entry2.nome == "Animazione per famiglie"

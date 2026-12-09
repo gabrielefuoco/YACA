@@ -809,3 +809,118 @@ def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):
     assert [sh.is_miniriga for sh in serviti_max] == [False, False, True, True, True]
 
 
+# ==============================================================================
+# 13. TEST TICKET 07: MAPPA ETICHETTE_KW, TEST BINOMIALE & INTEGRAZIONE SCAFFALI
+# ==============================================================================
+
+def test_etichette_kw_mappa_curata_e_composizione():
+    """Verifica la mappa curata (40-60 voci), il divieto di keyword non mappate e la composizione 1-2 kw."""
+    from graph.etichette_kw import ETICHETTE_KW, nomina_da_keyword
+
+    assert 40 <= len(ETICHETTE_KW) <= 60
+    for k in (
+        "sitcom",
+        "3d animation",
+        "marvel cinematic universe (mcu)",
+        "superhero",
+        "based on comic",
+        "based on novel or book",
+        "middle ages (476-1453)",
+        "atomic bomb",
+        "thriller",
+        "workplace comedy",
+        "sequel",
+    ):
+        assert k in ETICHETTE_KW
+
+    # 1. Keyword dominante: 15/20 `3d animation` batte nettamente `sequel` 6/20 -> nome singolo
+    titoli_flow = (
+        [{"3d animation", "aftercreditsstinger"}] * 9
+        + [{"3d animation", "sequel"}] * 6
+        + [set()] * 5
+    )
+    nome, cov = nomina_da_keyword(
+        titoli_flow,
+        kw_idf={"3d animation": 4.23, "sequel": 3.65},
+    )
+    assert nome == "Animazione 3D"
+    assert cov == 0.75
+
+    # 2. Keyword fuori mappa ignorate anche al 100%
+    nome_none, cov_none = nomina_da_keyword([{"aftercreditsstinger", "woman director"}] * 20)
+    assert nome_none is None and cov_none == 0.0
+
+    # 3. Sotto il minimo di 3 titoli si astiene anche se 2/2 = 100%
+    nome_corto, _ = nomina_da_keyword([{"sitcom"}, {"sitcom"}])
+    assert nome_corto is None
+
+
+def test_regola_2_margine_e_confidenza():
+    """Verifica che la Regola 2 si astenga in caso di ambiguità (score_1/score_2 < 1.20) o conf < 0.80."""
+    from graph.tassonomia import TaxonomyEntry, assegna_etichetta_cluster
+
+    e1 = TaxonomyEntry(
+        nome="Voce Uno", tema="Test", priorita=90, derived_from_data=True, data_note="test",
+        keywords=frozenset({"kw_a"}),
+    )
+    e2 = TaxonomyEntry(
+        nome="Voce Due", tema="Test", priorita=80, derived_from_data=True, data_note="test",
+        keywords=frozenset({"kw_b"}),
+    )
+    ev = {
+        "size": 5,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"kw_a", "kw_b"}] * 5,
+        "languages": {"en": 5},
+        "repr_seeds": ["Titolo 1", "Titolo 2"],
+        "is_piccolo": False,
+    }
+    # Con IDF e prior quasi identici, score_1/score_2 < 1.20 -> astensione su Regola 3
+    nome, fonte, _, _ = assegna_etichetta_cluster(
+        ev,
+        tassonomia=[e1, e2],
+        kw_idf={"kw_a": 5.0, "kw_b": 4.9},
+        priors={("Voce Uno", "movie"): 0.01, ("Voce Due", "movie"): 0.01},
+    )
+    assert fonte == "perche_hai_visto"
+    assert nome == "Perché hai visto Titolo 1 e Titolo 2"
+
+    # Con prior troppo alto (0.30 su 3/5), p_val non supera Bonferroni/confidenza -> astensione
+    ev_alto = dict(ev, member_kws=[{"kw_a"}] * 3 + [set()] * 2)
+    nome_hi, fonte_hi, _, _ = assegna_etichetta_cluster(
+        ev_alto,
+        tassonomia=[e1],
+        kw_idf={"kw_a": 5.0},
+        priors={("Voce Uno", "movie"): 0.30},
+    )
+    assert fonte_hi == "perche_hai_visto"
+
+
+def test_scaffali_nomina_da_titoli_regola_1(monkeypatch):
+    """Verifica end-to-end offline che `scaffali()` usi i primi 20 titoli serviti per la Regola 1."""
+    from graph import interessi as I
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    # Nel mondo sintetico: cluster A = nodi 0..3 -> candidati 30..54 (25 titoli).
+    # Assegniamo `3d animation` ai candidati 30..44 (15/20 dei top-20) e nessuna keyword ai semi 0..3.
+    kw_names = ["3d animation", "aftercreditsstinger"]
+    rows, cols, vals = [], [], []
+    for c in range(30, 45):
+        rows.extend([c, c])
+        cols.extend([0, 1])
+        vals.extend([1.0, 1.0])
+    X_kw = sp.csr_matrix((vals, (rows, cols)), shape=(eng.n, len(kw_names)), dtype=np.float32)
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+
+    semi = [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 2
+    nomi_e_fonti = [(sh.nome, sh.nome_fonte) for sh in serviti]
+    assert ("Animazione 3D", "keyword") in nomi_e_fonti
+    # Il secondo cluster non ha keyword condivise -> fallback trasparente (la topologia resta intatta: 2 righe)
+    assert any(sh.nome_fonte == "perche_hai_visto" for sh in serviti)
+
+
+
