@@ -80,7 +80,7 @@ smentito (22,29% → 20,67%).
 | 04 | Via la passata residua, dentro le mini-righe `loved`/`liked` | open | 03 |
 | 05 | Selezione e ordine delle righe: greedy/MILP + Utility-MMR + budget dinamico | open | 03, 04 |
 | 06 | Rarità corretta per età + popolarità calibrata per utente | open | 02 |
-| 07 | Naming binomiale con astensione (sostituisce `TASSONOMIA_MIN_MEMBRI = 3`) | open | 03 |
+| 07 | Il nome viene da ciò che la riga ha in comune (keyword + tassonomia significativa) | open | 03 |
 | 08 | Accorpamento: RBO, merge pre-PPR sui centroidi, attenuazione | open | 05 |
 | 09 | Cap della watchlist: massa `library` ≤ 25% | open | 03 |
 | 10 | Parametri e documentazione congelati con l'IC 95% | open | tutti |
