@@ -490,3 +490,30 @@ coppia vale **3,77 su un massimo di riga di 3,77** e non c'è niente da sacrific
 `CLUSTERING_METRICA=grafo` contro la baseline `e5ec3f29a477fc41` — `ndcg_2d`, `rec320`, coesione, `badP`,
 righe. Il clustering sul grafo è più **fedele**, ma cambia la forma di tutte le partizioni: potrebbe servire
 una θ diversa (la scala ora è relativa al p99 del profilo), e questo va deciso sui numeri, non a occhio.
+
+## E28 · Clustering sul grafo su 100 utenti: righe molto più coerenti, ranking leggermente giù (11/12/2026)
+Banco completo, **100 utenti dev**, stesso codice, cambia solo `CLUSTERING_METRICA`:
+
+| metrica | rec320 | ndcg2d | testa | **coesione** | **badP** | ilsc8 | ridond. | righe |
+|---|---|---|---|---|---|---|---|---|
+| `borsa` (storica) | **23,59%** | **0,1639** | 42,9% | 0,330 | **4,1%** | **0,098** | **3,7%** | 13,7 |
+| `grafo` (nuova) | 23,34% | 0,1603 | 44,7% | **0,426** | **0,1%** | 0,094 | 6,2% | 14,0 |
+
+**È uno scambio, non un miglioramento netto**, e va letto così:
+
+- **guadagno grosso sulla coerenza**: `badP` **4,1% → 0,1%** (le righe con una coppia pessima passano da una ogni
+  24 a una ogni 1000) e coesione **+29%** (0,330 → 0,426). È esattamente l'obiettivo dichiarato del progetto —
+  «interessi coesi, non medie di semi lontani» — e il caso Avatar lo dimostra in miniatura.
+- **costo piccolo ma reale sul ranking**: `ndcg_2d` −0,0036 (−2,2% relativo), `rec320` −0,25 pp.
+- **costo sulla ripetizione**: ridondanza 3,7% → 6,2%. Righe più coese = stessi titoli che ricompaiono in più
+  righe. Da guardare, non da ignorare.
+
+**Decisione: non presa.** Non sta a me stabilire se −0,0036 di `ndcg_2d` valga `badP` 4,1% → 0,1%: la
+metrica di ranking misura "indovina il futuro", `badP` misura "la riga ha senso". Il progetto nasce per la
+seconda, ma il primo è ciò che si misura sul banco da otto giorni.
+**Prima di adottarla** varrebbe una prova con θ ritarata: la scala ora è relativa al p99 del profilo, e
+θ = 0,14 è stata scelta su una scala diversa. Un punto di θ in più o in meno sposta l'equilibrio fra i due
+lati di questo scambio, e non l'ho esplorato.
+
+**Nota**: lo slave `storia-segnali` ha prodotto il report (§E26) e poi è uscito con codice 1 — la sua
+verifica finale non è passata. Il contenuto del report è stato usato; la sua worktree va scartata.
