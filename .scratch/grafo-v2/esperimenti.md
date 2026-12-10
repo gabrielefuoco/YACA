@@ -211,3 +211,27 @@ film+serie**, e non si vedono mai insieme perché ogni richiesta è di un medium
 **Conseguenza sulla metrica**: `name_dup_rate` va contata **per medium**; com'era (per profilo, su entrambi i
 medium) misurava un difetto che in produzione non esiste. Il 45% dell'handoff 3 era metà vecchio codice e metà
 metrica sbagliata.
+
+## E19 · BASELINE DI RIFERIMENTO (10/12/2026) — da qui in poi si confronta solo con questa
+`provenance: artefatto_sha=095b39235ee9b0d4 · metadati_sha=a8322faac45602a7 · ricetta_sha=e5ec3f29a477fc41`
+Canone 76.497 · **200 casi (dev 100 / test 100)** · cap 320 posti · artefatti di produzione, `UTENTI=100`.
+
+| configurazione (profilo completo) | rec320 | ndcg2d | efd_20 | testa | popJSD | coes | badP | ilsc8 | dup% | kw/tx/fb | righe | sg90 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| riferimento: tutto spento | 21,32% | 0,1474 | 0,0113 | 44,1% | 0,0205 | 0,349 | 4,1% | **0,117** | 0,0% | 40/13/47 | 13,6 | 7 |
+| **produzione** | **22,06%** | **0,1509** | 0,0117 | 45,0% | 0,0189 | 0,348 | **4,1%** | 0,099 | **0,0%** | 39/14/47 | 13,5 | 1 |
+| + watchlist simulata | 22,20% | **0,1520** | 0,0114 | 47,3% | 0,0189 | 0,350 | 4,4% | 0,099 | 0,0% | 41/15/44 | 13,9 | 1 |
+| POP-ONLY (controllo) | 20,50% | 0,1301 | 0,0083 | 97,7% | 0,3077 | 0 | 0,0% | 0,018 | — | — | 16,0 | 4 |
+| RAND-CLUST (controllo) | 20,69% | 0,1239 | 0,0104 | 44,3% | 0,0131 | 0,032 | 93,8% | 0,050 | — | — | 13,5 | 1 |
+| SHUFFLED-SLOTS (controllo) | 22,06% | 0,1247 | 0,0098 | 45,0% | 0,0189 | 0,348 | 4,1% | 0,099 | — | — | 13,5 | 1 |
+
+**Verdetto — la ricetta batte tutti e tre i controlli su ciò che conta:**
+- `ndcg_2d` 0,1509 contro **0,1247** di SHUFFLED-SLOTS (+21%): l'ordinamento degli slot **adesso conta**, prima non contava.
+- `rec320` 22,06% contro **20,69%** di RAND-CLUST (+1,37 pp) e 20,50% di POP-ONLY.
+- `badP` **4,1%** (target < 5%) e coesione **0,348** (target > 0,30): i due criteri del ticket 03 sono passati.
+- `dup%` **0,0%**: contata per medium, conferma che il 45% era metà codice vecchio e metà metrica (E18).
+- `ilsc8` 0,099 contro **0,050** del controllo: la testa delle righe ha un filo semantico doppio del caso.
+
+**Il trade-off da guardare**: il «riferimento tuttopento» ha `ilsc8` **0,117 > 0,099** della produzione. Cioè rarità per età + calibrazione **comprano** `ndcg_2d` e `pop_jsd` e **pagano** un po' di coerenza semantica. È esattamente lo spazio in cui deve lavorare il riordino semantico (`η`), e il criterio del Senior — `ilsc8` su, `ndcg_2d`/`rec320` non giù — è ora misurabile contro questa tabella.
+
+**La riga di base per i confronti**: `rec320 22,06% · ndcg2d 0,1509 · badP 4,1% · coes 0,348 · ilsc8 0,099 · righe 13,5`.
