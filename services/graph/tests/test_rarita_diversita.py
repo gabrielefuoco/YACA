@@ -161,15 +161,23 @@ def test_cap_spento_restituisce_lo_stesso_oggetto(monkeypatch):
     titoli = _titoli(chiavi)
     monkeypatch.setattr(P, "DIVERSITA_SAGA_MAX", 0)
     monkeypatch.setattr(P, "DIVERSITA_REGISTA_MAX", 0)
-    assert I._diversifica_titoli(_EngineFinto(chiavi), titoli, cap=4) is titoli
+    # Non piu' identita' di oggetto: le guardie anti-doppione (key, omonimi, titolo del seme) girano
+    # SEMPRE, anche a cap spenti — un `Lolita` due volte e' un difetto visibile, non una scelta di
+    # diversita'. Su un ingresso senza doppioni il contenuto resta identico.
+    out = I._diversifica_titoli(_EngineFinto(chiavi), titoli, cap=4)
+    assert out == titoli
 
 
 def test_cap_senza_metadati_e_dichiaratamente_inerte(monkeypatch):
-    """Artefatto vecchio senza COLL/DIR: si degrada restituendo l'ingresso, senza eccezioni."""
+    """Artefatto vecchio senza COLL/DIR: si degrada restituendo l'ingresso, senza eccezioni.
+
+    Il contenuto resta identico; l'identita' di oggetto no, perche' le guardie anti-doppione
+    (key, titolo normalizzato, titolo del seme) devono valere anche qui.
+    """
     monkeypatch.setattr(K, "metadati", lambda: {"COLL": None, "DIR": None})
     chiavi = [f"movie:{i}" for i in range(4)]
     titoli = _titoli(chiavi)
-    assert I._diversifica_titoli(_EngineFinto(chiavi), titoli, cap=4) is titoli
+    assert I._diversifica_titoli(_EngineFinto(chiavi), titoli, cap=4) == titoli
 
 
 # ---------------------------------------------------------------- integrazione

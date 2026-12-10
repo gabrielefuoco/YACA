@@ -35,6 +35,7 @@ import scipy.sparse as sp
 
 from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, valuta_cluster, assegna_etichetta_cluster
 from graph.interessi import (
+    _diversifica_titoli,
     Shelf,
     _cluster_ammesso,
     _enforce_min_pair,
@@ -2089,4 +2090,41 @@ def test_watchlist_tetto_rango_e_copy_dalla_tua_lista(monkeypatch):
     assert u_lib0 == pytest.approx(u_hist0 * float(P.WATCHLIST_RANGO_MOLTIPLICATORE), abs=1e-9)
     reset_cache_tassonomia()
 
+def test_diversifica_titoli_dedupa_key_e_omonimi_e_esclude_il_seme():
+    """Tre guardie contro i difetti visibili del Blind A/B del 10/12/2026 (E21).
 
+    1. la stessa `key` non compare due volte;
+    2. due titoli con lo stesso nome normalizzato (Lolita 1962 vs Lolita 1997, `tmdbId` diversi)
+       non occupano entrambi i primi slot — a occhio sarebbero un doppione;
+    3. il titolo di un seme della riga non compare tra i serviti (Cashback: il PPR dal seme ritorna
+       il seme o il suo gemello omonimo, che buca l'esclusione per `key`).
+    """
+
+    class _Eng:
+        row_of = {"movie:1": 0, "movie:2": 1, "movie:3": 2, "movie:4": 3, "movie:5": 4}
+        n = 5
+
+    titoli_testo = ["Lolita", "Lolita", "Indocina", "Il nome della rosa", "Donne in amore"]
+    recs = [
+        {"key": "movie:1"},     # Lolita 1962
+        {"key": "movie:2"},     # Lolita 1997 -> omonimo, va rimandato in coda
+        {"key": "movie:1"},     # stessa key -> scartato
+        {"key": "movie:3"},     # Indocina
+        {"key": "movie:4"},     # Il nome della rosa
+        {"key": "movie:5"},     # Donne in amore
+    ]
+    out = _diversifica_titoli(_Eng(), recs, cap=20, titoli_testo=titoli_testo, titoli_semi_esclusi=())
+    chiavi = [t["key"] for t in out]
+    assert len(chiavi) == len(set(chiavi)), f"key duplicata nella riga: {chiavi}"
+    # il primo Lolita resta in testa, il secondo (omonimo) finisce in coda
+    assert chiavi[0] == "movie:1"
+    assert chiavi[-1] == "movie:2", f"l'omonimo deve essere rimandato in coda: {chiavi}"
+
+    # (3) il seme viene escluso per titolo, non solo per key
+    out2 = _diversifica_titoli(
+        _Eng(), recs[:3] + recs[4:], cap=20,
+        titoli_testo=titoli_testo, titoli_semi_esclusi=("Lolita",),
+    )
+    assert all(not str(titoli_testo[int(t["key"].split(":")[1]) - 1]).startswith("Lolita") for t in out2), (
+        f"il titolo del seme non deve comparire tra i serviti: {[t['key'] for t in out2]}"
+    )

@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,7 +92,19 @@ def cap_regista_attivo() -> bool:
     return int(getattr(_P, "DIVERSITA_REGISTA_MAX", 0) or 0) > 0
 
 
-def _diversifica_titoli(engine: Engine, titoli: list[dict], cap: int) -> list[dict]:
+def _norm_titolo(t: object) -> str:
+    """Titolo normalizzato per confrontare omonimi/remake ("Lolita (1962)" == "Lolita")."""
+    x = re.sub(r"[^\w\s]", "", str(t or "").casefold())
+    return re.sub(r"\s+", " ", x).strip()
+
+
+def _diversifica_titoli(
+    engine: Engine,
+    titoli: list[dict],
+    cap: int,
+    titoli_semi_esclusi: tuple[str, ...] = (),
+    titoli_testo: object = None,
+) -> list[dict]:
     """Applica i cap anti-saga/anti-regista ai primi `DIVERSITA_SLOT_MAX` slot di una riga.
 
     PERCHÉ ESISTE. `DIVERSITA_SAGA_MAX=1` e `DIVERSITA_REGISTA_MAX=2` erano dichiarati in
@@ -118,6 +131,50 @@ def _diversifica_titoli(engine: Engine, titoli: list[dict], cap: int) -> list[di
     saga_max = int(getattr(_P, "DIVERSITA_SAGA_MAX", 0) or 0)
     regista_max = int(getattr(_P, "DIVERSITA_REGISTA_MAX", 0) or 0)
     slot_max = int(getattr(_P, "DIVERSITA_SLOT_MAX", 0) or 0)
+    slot_max = slot_max or 20
+    if not titoli:
+        return []
+
+    # ------------------------------------------------------------------------------------------
+    # DEDUPLICA RIGIDA (difetti visibili trovati dal Blind A/B del 10/12/2026, E21).
+    # Tre guardie, tutte a costo zero e valide anche senza `COLL`/`DIR`:
+    #   (a) la stessa `key` non può comparire due volte nella riga;
+    #   (b) due titoli con lo STESSO NOME NORMALIZZATO non possono stare entrambi nei primi
+    #       `slot_max` slot (Lolita 1962 e Lolita 1997 hanno `tmdbId` diversi e passavano il
+    #       filtro delle chiavi: a occhio sono un doppione);
+    #   (c) il titolo di un seme della riga non può comparire tra i titoli serviti: il PPR da un
+    #       seme ritorna il seme stesso o il suo gemello omonimo/remake (Cashback 2004 -> 2006),
+    #       che buca l'esclusione per `key`.
+    # ------------------------------------------------------------------------------------------
+    def _testo(r: int) -> str:
+        if titoli_testo is not None and 0 <= r < len(titoli_testo):
+            return str(titoli_testo[r])
+        return ""
+
+    titoli_norm_semi = {t for t in (_norm_titolo(x) for x in titoli_semi_esclusi) if t}
+    seen_keys: set[str] = set()
+    seen_titles: set[str] = set()
+    candidati: list[dict] = []
+    rimandati_omonimi: list[dict] = []
+    for titolo in titoli:
+        k = str(titolo.get("key") or "")
+        if k and k in seen_keys:
+            continue
+        r_i = engine.row_of.get(k) if k else None
+        t_norm = _norm_titolo(_testo(int(r_i))) if r_i is not None else ""
+        if t_norm and t_norm in titoli_norm_semi:
+            continue                      # (c) e' il seme della riga (o un suo omonimo)
+        if t_norm and t_norm in seen_titles and len(candidati) < slot_max:
+            rimandati_omonimi.append(titolo)   # (b) omonimo in testa: rimandato in coda
+            continue
+        if k:
+            seen_keys.add(k)
+        if t_norm and len(candidati) < slot_max:
+            seen_titles.add(t_norm)
+        candidati.append(titolo)
+    titoli = candidati + rimandati_omonimi
+    del rimandati_omonimi
+
     if (saga_max <= 0 and regista_max <= 0) or slot_max <= 0 or not titoli:
         return titoli[:int(cap)] if len(titoli) > int(cap) else titoli
 
@@ -163,9 +220,13 @@ def _diversifica_titoli(engine: Engine, titoli: list[dict], cap: int) -> list[di
 
     # Se il cap ha lasciato dei buchi e ci sono titoli rimandati, si riempie con quelli
     # (l'ordine della camminata resta: nessun titolo inventato, nessuno spostato in testa).
+    chiavi_scelte = {str(t.get("key") or "") for t in scelti}
     for titolo in rimandati:
         if len(scelti) >= int(cap):
             break
+        k = str(titolo.get("key") or "")
+        if k and k in chiavi_scelte:
+            continue
         scelti.append(titolo)
     return scelti
 
@@ -2283,7 +2344,7 @@ def scaffali(
 
         # Assegna titoli diversificati e top-20 RBO keys ai candidati dall'unico batched PPR
         for i, sh in enumerate(eligible_cands):
-            sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga)
+            sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga, titoli_testo=titles)
             sh.top20_keys = _top20_keys(sh.titoli)
             sh.top10_cands = set(sh.top20_keys[:10])
             sh._core_seeds_indices = list(sh.seeds_indices)
@@ -2496,7 +2557,20 @@ def scaffali(
             for sh_mini, recs in zip(mini_cands, mini_recs):
                 if mini_accettate >= quota_minirighe:
                     break
-                titoli_mini = _diversifica_titoli(engine, recs, mini_lunghezza)
+                # ATTENZIONE: qui `titolo_seme` e' una variabile STALE del ciclo che ha costruito i
+                # candidati (l'ultima valutata, non quella di questa riga) — con quella il seme
+                # "Cashback" entrava nella propria riga. Il nome della mini-riga e' costruito come
+                # "<prefisso> <titolo del seme>", quindi il seme si ricava da li'.
+                nome_seme = str(getattr(sh_mini, "nome", "") or "")
+                for _pfx in ("Perché hai visto ", "Perché hai amato ", "Perché ti è piaciuto "):
+                    if nome_seme.startswith(_pfx):
+                        nome_seme = nome_seme[len(_pfx):]
+                        break
+                titoli_mini = _diversifica_titoli(
+                    engine, recs, mini_lunghezza,
+                    titoli_semi_esclusi=(nome_seme,) if nome_seme else (),
+                    titoli_testo=titles,
+                )
                 if not titoli_mini:
                     continue
                 sh_mini.titoli = titoli_mini
@@ -2668,7 +2742,7 @@ def scaffali(
                     ),
                     _ratio=ratio,
                 )
-                sh_c.titoli = _diversifica_titoli(engine, recs_c, lunghezza_riga)
+                sh_c.titoli = _diversifica_titoli(engine, recs_c, lunghezza_riga, titoli_testo=titles)
                 sh_c.anime = _calcola_anime(sh_c, parent_shelf=sh)
 
                 # DEFECT 2: Il suffisso medium viene aggiunto SOLO quando la controparte esiste nel set servito

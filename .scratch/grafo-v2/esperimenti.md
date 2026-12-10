@@ -281,3 +281,25 @@ Il giudizio qualitativo è del proprietario e **non è stato dato**. La lettura 
    qualità sulle mini-righe**, e se entra in un criterio di promozione va ristretta a `|C| ≥ 2`.
    Questo spiega anche il «costo 0,316 → 0,221» di E20: su un profilo corto, dove le mini-righe sono 6
    su 7 righe, la coesione media misura soprattutto quante mini-righe ci sono.
+
+## E21-bis · I due difetti corretti, e la coesione di E20 era un artefatto (10/12/2026)
+**La correzione del Senior sui numeri di E20** (tutti e due i «costi» del paracadute erano aritmetici):
+- **coesione** −0,095: una mini-riga da 1 seme ha `C(1,2) = 0` coppie, quindi la sua coesione **non è
+  definita**, non è 0. Mettendola a 0 nella media di profilo esce esattamente `0,316 × 4,3/6,1 = 0,2227
+  ≈ 0,221`: **la coesione dei cluster veri non si è mossa di un millesimo**. Ora `mean_cohesion` è
+  ristretta ai `|C| ≥ 2`.
+- **`efd_20`** −0,0081: il denominatore era `len(righe) · col_k`, cioè i posti *serviti*: aggiungere
+  1,8 righe (+42% di denominatore) schiaccia il numero meccanicamente. Stesso errore della vecchia recall
+  senza budget fisso. Ora normalizzato sul **budget fisso** (`max_righe · col_k`), come `idcg_2d`.
+→ **Il paracadute è un guadagno pulito su tutta la linea** (+1,48 pp recall, +0,0074 ndcg, +0,004 ilsc8,
+−0,5 pp badP) e non aveva alcun costo nascosto. Ero io a leggere male.
+
+**I due difetti del Blind A/B, corretti** (guardie in `_diversifica_titoli`, tre, a costo zero e attive
+anche senza `COLL`/`DIR`): stessa `key` mai due volte; due titoli con lo **stesso nome normalizzato** non
+possono stare entrambi nei primi 20 slot (Lolita 1962 vs 1997 hanno `tmdbId` diversi e passavano);
+il **titolo del seme** non può comparire tra i serviti (Cashback 2004 → 2006).
+Verifica sul Blind A/B rigenerato: `Lolita, Indocina, Lolita` → **0 occorrenze**; `Perché hai visto
+Cashback -> Cashback, …` → **0**; ora è `-> Rotto, Metro Manila, Le mele di Adamo, …`.
+**Trappola pagata**: il primo tentativo non funzionava perché nel ciclo di emissione `titolo_seme` è una
+variabile **stale** (l'ultima del ciclo precedente, non quella della riga): il seme si ricava dal nome
+della riga, e l'ho scritto nel codice perché non ricapiti.

@@ -413,6 +413,11 @@ def valuta_utente_scaffali(
     redundancy = 1.0 - (len(seen_unique) / max(total_pos, 1))
 
     cohs = [c[0] for c in shelves_cohesions[: len(righe)]]
+    # coesione sui soli cluster con |C| >= 2: le mini-righe da un seme non hanno coppie, quindi la
+    # loro coesione e' indefinita, non nulla (artefatto smontato dal Senior il 10/12/2026).
+    cohs_cluster = [
+        c for c, riga_i in zip(cohs, shelves_items[: len(righe)]) if len(riga_i) >= 2
+    ]
     bads = [1.0 if c[1] < 0.03 else 0.0 for c in shelves_cohesions[: len(righe)]]
     ilsc8 = ilsc_at_k(righe, X_kw_norm, k=8)
 
@@ -420,11 +425,15 @@ def valuta_utente_scaffali(
         "recall_320": recall_320,
         "recall_lt": recall_lt,
         "ndcg_2d": dcg_2d / max(idcg_2d, 1e-12),
-        "efd": efd_num / max(len(righe) * col_k, 1),
+        # Denominatore sul BUDGET FISSO, non sui posti effettivamente serviti: con
+        # `len(righe) * col_k` aggiungere righe abbassa meccanicamente l'indicatore (E20: 4,3 -> 6,1
+        # righe = -42% di denominatore = -0,0081 "di costo" che non esisteva). Stesso principio per
+        # cui `idcg_2d` si normalizza sul budget e non sul servito.
+        "efd": efd_num / max(max_righe * col_k, 1),
         "head_share": head_share,
         "pop_jsd": pop_jsd,
         "redundancy": redundancy,
-        "cohesion": float(np.mean(cohs)) if cohs else 0.0,
+        "cohesion": float(np.mean(cohs_cluster)) if cohs_cluster else 0.0,
         "bad_row": float(np.mean(bads)) if bads else 0.0,
         "ilsc_8": ilsc8,
         "n_shelves": float(len(righe)),
