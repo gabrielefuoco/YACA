@@ -85,6 +85,8 @@ smentito (22,29% → 20,67%).
 | 09 | Cap della watchlist: massa `library` ≤ 25% | open | 03 |
 | 10 | Parametri e documentazione congelati con l'IC 95% | open | tutti |
 | 11 | Le fixture pytest non dipendono più da una cache non versionata | open | — |
+| 12 | Due capitoli della stessa saga sono lo stesso interesse (pre-merge su `COLL`) | open | 03 |
+| 13 | Fusione di 03 + 04a + 07 in un solo ramo (i conflitti sono nel selettore) | open | 03, 04, 07 |
 
 ## Incidente del 09/12/2026 — `.cache/` e parte di `services/graph/data` svuotate
 
