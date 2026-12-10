@@ -133,3 +133,42 @@ Paprika, Il ragazzo e l'airone) **viene calcolata e poi svuotata** dal filtro `a
 `film`: i film d'animazione sono marcati `ANIME`. Con il filtro spento esce allo slot 1. Opzioni: (a) nel modo
 `film` escludere gli anime **serie** e non i film d'animazione; (b) considerare l'animazione una modalità a sé;
 (c) lasciare com'è e dichiarare che nel modo `film` l'animazione d'autore non compare.
+
+## E13 · Il namespace `ANIME` era rotto, e spiegava la riga dell'animazione (10/12/2026)
+**Provato**: leggere il codice di `canon.metadati()` dopo la segnalazione del Senior (§0.1): un solo `set()`
+di id TMDB in cui finiscono le liste **film** e **serie**, applicato a entrambi i Parquet.
+**Risultato**: 2.361 film marcati `ANIME`, di cui solo una minoranza veri; **2.242 falsi positivi**, 876 per
+collisione con l'id di una *serie* anime. *The Social Network*, *I Tenenbaum*, *Monster House* risultavano
+anime. Nel modo `film` (`anime: exclude`) quei film venivano **esclusi**; nel modo `anime` (`only`) venivano
+**inclusi**. Un filtro al contrario, in silenzio, per mesi.
+**Secondo difetto, trovato ricostruendo**: `themoviedb_id` in `anime-list-mini.json` è `{'movie': [128]}` —
+il valore è una **lista**, e `_parse_anime_id` si aspetta uno scalare: dopo il primo fix i film anime
+flagati erano **0**. Il file però distingue già il medium con la **chiave del dict**.
+**Verdetto**: due insiemi separati + gestione delle liste. Misurato **prima → dopo**: film `ANIME`
+**2.361 → 699**, falsi positivi `False`, veri (`La tomba delle lucciole`, `Paprika`) `True`. L'artefatto è
+stato ricostruito **in locale** (il mate impiega troppo, indicazione del proprietario) e caricato.
+
+**La riga dell'animazione**: il cluster produce *Totoro, La città incantata, Tokyo Godfathers, Perfect Blue* —
+tutti anime **veri**. Quindi il filtro la uccideva legittimamente: la decisione non era un bug, ed è stata
+presa (riga ad hoc per i film anime, mai mescolati ai live-action).
+
+## E14 · Naming stabile e righe watchlist (10/12/2026)
+**Provato**: togliere le keyword strutturali dalla mappa tematica (`sequel`, `based on novel or book`, …),
+ancorare il nome ai semi, deduplicare dopo la selezione; dare alle righe 100% `library` un tetto, un rango
+più basso e il copy «Dalla tua lista».
+**Risultato**: la riga blockbuster passa da `Seguiti` a **`Cyberpunk & Futuro distopico`** e il nome **non
+cambia più** quando si muove `WATCHLIST_QUOTA_MAX` (0,25 → 0,15) — prima cambiava, ed era la fragilità
+misurata. Zero nomi duplicati. Le righe 100% watchlist hanno `solo_watchlist = true`, e il fallback dice
+«Dalla tua lista: X e Y».
+**Verdetto**: fatto e verificato sul profilo reale. **Non integrato**: il merge a mano con il fix anime è
+andato in conflitto su due punti di logica e due test (calibrati sul ramo pre-merge) sono caduti. Il ramo è
+stato tenuto (`activity/grafo-nomi2-…`), non forzato: si rifà come rebase sul main nuovo, che è la lezione
+di E10 (non si integra ciò che non si è verificato).
+
+## E15 · Cosa impariamo sulla ricostruzione degli artefatti (10/12/2026)
+Il tentativo di ricostruire `metadati-canone.npz` **sul mate** è stato abortito per timeout (indicazione del
+proprietario: i job complessi di creazione del grafo sul mate sono troppo lenti). Nel frattempo il comando
+aveva **rinominato** l'artefatto servito (`metadati-canone.npz` → `.old`): se il container fosse ripartito in
+quei minuti, il motore avrebbe degradato in silenzio. Ripristinato subito.
+**Regola nuova**: le build di artefatto si fanno **in locale**; sul mate si carica solo il risultato, e il
+rename dell'artefatto servito va fatto **solo quando il nuovo è pronto e verificato**.

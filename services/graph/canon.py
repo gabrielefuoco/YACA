@@ -996,19 +996,27 @@ def metadati(path_npz=None, path_txt=None):
                 _tipo = str(_voce.get("type") or "").strip().upper()
                 _tmdb = _voce.get("themoviedb_id")
                 if isinstance(_tmdb, dict):
+                    # IL VALORE E' UNA LISTA: `{'movie': [128]}`. Il file distingue gia' il medium
+                    # con la CHIAVE del dict (`movie` vs `tv`): quella e' la verita' piu' forte, il
+                    # campo `type` della voce e' il ripiego. Prima qui si passava la lista a
+                    # `_parse_anime_id`, che si aspetta uno scalare e restituiva None: tutti gli id
+                    # venivano scartati e `ANIME` restava vuoto sui film (misurato il 10/12/2026:
+                    # movie=0 su 6.466 voci `type == "MOVIE"`).
                     for _k, _v in _tmdb.items():
-                        _tid = _parse_anime_id(_v)
-                        if _tid is None:
-                            continue
-                        _k_norm = str(_k).strip().lower()
-                        if _k_norm == "movie":
-                            anime_ids_movie.add(_tid)
-                        elif _k_norm in ("tv", "show", "series"):
-                            anime_ids_tv.add(_tid)
-                        elif _tipo == "MOVIE":
-                            anime_ids_movie.add(_tid)
-                        elif _tipo in ("TV", "OVA", "ONA"):
-                            anime_ids_tv.add(_tid)
+                        _valori = _v if isinstance(_v, (list, tuple)) else [_v]
+                        for _singolo in _valori:
+                            _tid = _parse_anime_id(_singolo)
+                            if _tid is None:
+                                continue
+                            _k_norm = str(_k).strip().lower()
+                            if _k_norm == "movie":
+                                anime_ids_movie.add(_tid)
+                            elif _k_norm in ("tv", "show", "series"):
+                                anime_ids_tv.add(_tid)
+                            elif _tipo == "MOVIE":
+                                anime_ids_movie.add(_tid)
+                            elif _tipo in ("TV", "OVA", "ONA"):
+                                anime_ids_tv.add(_tid)
                 elif _tmdb is not None:
                     _tid = _parse_anime_id(_tmdb)
                     if _tid is None:
