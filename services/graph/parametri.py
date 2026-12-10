@@ -628,6 +628,48 @@ SCHEDA = [
      "esiste un campo equivalente e non si usano euristiche sul titolo). Se l'unione supera "
      "CLUSTERING_STAPLE_MAX_SEMI scatta comunque lo split a theta alzato.",
      "services/graph/interessi.py"),
+
+    # ---------------------------------------------------------------- accorpamento RBO (Ticket 08)
+    ("ACCORPA_RBO_P", 0.85, "DICHIARATO",
+     "Persistenza p di Rank-Biased Overlap (RBO) troncato sui primi 20 titoli gia' diversificati "
+     "(Ticket 08 / §B.6, §C.10): pesa la testa della lista (~3x sui primi 5 posti rispetto a 15-20) "
+     "al posto del Jaccard piatto sui top-10 grezzi.",
+     "services/graph/interessi.py"),
+    ("ACCORPA_RBO_HARD", 0.45, "DICHIARATO",
+     "Soglia rigida di overlap RBO oltre la quale due righe candidate non possono essere servite "
+     "entrambe nella selezione (Ticket 05 / Ticket 08, §B.6): sostituisce Jaccard >= 0.50 sui top-10 grezzi.",
+     "services/graph/interessi.py"),
+    ("ACCORPA_RBO_FUSIONE", 0.40, "DICHIARATO",
+     "Soglia RBO sotto ACCORPA_RBO_HARD per l'accorpamento di sola attribuzione (peso 0 nel restart "
+     "della riga ospite, un solo round senza transitivita', §C.11-C.12, Ticket 08): i semi della riga "
+     "minore si segnano coperti sulla riga ospite senza cambiarne i titoli.",
+     "services/graph/interessi.py"),
+
+    # ---------------------------------------------------------------- selezione e ordine (Ticket 05)
+    ("SELEZIONE_LAMBDA_Q", 0.35, "DICHIARATO",
+     "Peso lambda_q della qualita' intrinseca q_r nella funzione obiettivo del selettore submodulare "
+     "greedy (Ticket 05 / §B.6).",
+     "services/graph/interessi.py"),
+    ("SELEZIONE_LAMBDA_OV", 0.60, "DICHIARATO",
+     "Penalita' lambda_ov di overlap RBO fra coppie di righe selezionate nel selettore submodulare "
+     "greedy (Ticket 05 / §B.6).",
+     "services/graph/interessi.py"),
+    ("SELEZIONE_Q_ALPHA", 0.70, "DICHIARATO",
+     "Esponente alpha della coesione nella qualita' intrinseca della riga "
+     "q_r = coesione(r)^alpha * (1 + beta * 1[ha almeno un seme loved/liked]) (Ticket 05 / §B.6).",
+     "services/graph/interessi.py"),
+    ("SELEZIONE_Q_BETA", 0.25, "DICHIARATO",
+     "Bonus moltiplicativo beta nella qualita' intrinseca q_r quando la riga contiene almeno un seme "
+     "loved o liked (Ticket 05 / §B.6).",
+     "services/graph/interessi.py"),
+    ("SELEZIONE_TAU_STOP", 0.04, "DICHIARATO",
+     "Soglia minima di guadagno marginale per il budget dinamico (Ticket 05 / §B.6-B.7): dalla seconda "
+     "riga in poi, una candidata si aggiunge solo se Delta_U >= SELEZIONE_TAU_STOP.",
+     "services/graph/interessi.py"),
+    ("MMR_GAMMA", 0.30, "DICHIARATO",
+     "Peso della penalita' di ridondanza RBO rispetto agli ultimi 2 slot piazzati nell'ordinamento "
+     "Utility-MMR degli scaffali (Ticket 05 / §B.8).",
+     "services/graph/interessi.py"),
 ]
 
 # La tabella pubblica i nomi: cosi' non possono divergere da essa.

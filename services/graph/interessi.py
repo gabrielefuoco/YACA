@@ -208,6 +208,7 @@ class Shelf:
     matched_entry: str | None = None
     seeds_indices: list[int] = field(default_factory=list, repr=False)
     top10_cands: set[str] = field(default_factory=set, repr=False)
+    top20_keys: tuple[str, ...] = field(default_factory=tuple, repr=False)
     dom_coll: int | None = field(default=None, repr=False)
     is_miniriga: bool = field(default=False, repr=False)
     _other_indices: list[int] = field(default_factory=list, repr=False)
@@ -436,6 +437,329 @@ def jaccard(s1: set, s2: set) -> float:
         return 1.0
     u = len(s1 | s2)
     return len(s1 & s2) / float(u) if u > 0 else 0.0
+
+
+def _top20_keys(titoli: Sequence[dict[str, Any]]) -> tuple[str, ...]:
+    """Estrae le chiavi dei primi 20 titoli (gia' passati da `_diversifica_titoli`)."""
+    return tuple(str(t["key"]) for t in titoli[:20] if t.get("key"))
+
+
+def rbo_top(a: Sequence[str], b: Sequence[str], p: float = 0.85) -> float:
+    """Rank-Biased Overlap deterministico troncato sulle liste ordinate di testa (Ticket 08 / §B.6)."""
+    if not a or not b:
+        return 0.0
+    k = min(len(a), len(b))
+    seen_a: set[str] = set()
+    seen_b: set[str] = set()
+    overlap = 0
+    acc = 0.0
+    norm = 0.0
+    w = 1.0
+    for d in range(1, k + 1):
+        ia, ib = a[d - 1], b[d - 1]
+        if ia == ib:
+            overlap += 1
+        else:
+            if ia in seen_b:
+                overlap += 1
+            if ib in seen_a:
+                overlap += 1
+        seen_a.add(ia)
+        seen_b.add(ib)
+        acc += w * (overlap / d)
+        norm += w
+        w *= p
+    return float(acc / norm) if norm > 0 else 0.0
+
+
+def _attribuisci_accorpamento(host: Shelf, guest: Shelf) -> None:
+    """Accorpamento di sola attribuzione (peso 0 nel restart, §C.11): non modifica `host.titoli`."""
+    if not hasattr(host, "_core_seeds_indices"):
+        host._core_seeds_indices = list(host.seeds_indices)
+    seen_seeds = set(host.seeds_indices)
+    for idx in guest.seeds_indices:
+        if idx not in seen_seeds:
+            host.seeds_indices.append(idx)
+            seen_seeds.add(idx)
+
+    seen_members = {
+        (m.get("tmdbId"), m.get("medium"))
+        for m in host.semi_membri
+    }
+    for m in guest.semi_membri:
+        key_m = (m.get("tmdbId"), m.get("medium"))
+        if key_m not in seen_members:
+            host.semi_membri.append(dict(m))
+            seen_members.add(key_m)
+
+    if host.semi_membri:
+        host.size = len(host.semi_membri)
+    elif host.seeds_indices:
+        host.size = len(host.seeds_indices)
+
+
+def accorpa_righe_rbo(
+    shelves: Sequence[Shelf],
+    rbo_soglia: float | None = None,
+    rbo_p: float | None = None,
+    seed_weights: np.ndarray | None = None,
+) -> list[Shelf]:
+    """Merge post-PPR di sola attribuzione in un solo round senza transitivita' (Ticket 08 / §C.11-C.12).
+
+    Le coppie dello stesso medium con `RBO >= rbo_soglia` vengono ordinate per RBO decrescente;
+    la riga minore viene attribuita alla maggiore (titoli, top20_keys e consistenza della riga
+    ospite restano invariati) ed entrambe le righe coinvolte diventano `locked` per quel round.
+    """
+    n_sh = len(shelves)
+    if n_sh < 2:
+        return list(shelves)
+
+    soglia = float(_param("ACCORPA_RBO_FUSIONE", 0.40)) if rbo_soglia is None else float(rbo_soglia)
+    p = float(_param("ACCORPA_RBO_P", 0.85)) if rbo_p is None else float(rbo_p)
+
+    def _top_keys_di(sh: Shelf) -> tuple[str, ...]:
+        if sh.top20_keys:
+            return sh.top20_keys
+        if sh.titoli:
+            return _top20_keys(sh.titoli)
+        return tuple(sorted(sh.top10_cands))
+
+    def _forza_riga(sh: Shelf, idx_pos: int) -> tuple[float, int, float, int]:
+        if seed_weights is not None and sh.seeds_indices:
+            w = sum(float(seed_weights[s]) for s in sh.seeds_indices if 0 <= s < len(seed_weights))
+        else:
+            w = float(getattr(sh, "weighted_support", sh.size))
+        return (w, int(sh.size), float(sh.consistenza), -idx_pos)
+
+    top_keys = [_top_keys_di(sh) for sh in shelves]
+    pairs: list[tuple[float, int, int]] = []
+    for i in range(n_sh):
+        for j in range(i + 1, n_sh):
+            if shelves[i].medium != shelves[j].medium:
+                continue
+            val = rbo_top(top_keys[i], top_keys[j], p=p)
+            if val >= soglia:
+                pairs.append((val, i, j))
+
+    pairs.sort(key=lambda item: (-item[0], item[1], item[2]))
+    locked: set[int] = set()
+    merged_away: set[int] = set()
+
+    for _, i, j in pairs:
+        if i in locked or j in locked:
+            continue
+        if _forza_riga(shelves[i], i) >= _forza_riga(shelves[j], j):
+            host_idx, guest_idx = i, j
+        else:
+            host_idx, guest_idx = j, i
+        _attribuisci_accorpamento(shelves[host_idx], shelves[guest_idx])
+        locked.add(i)
+        locked.add(j)
+        merged_away.add(guest_idx)
+
+    return [sh for idx, sh in enumerate(shelves) if idx not in merged_away]
+
+
+@dataclass
+class CandidateShelf:
+    """Rappresentazione compatta di uno scaffale candidato per la selezione submodulare (Ticket 05 / §B.6)."""
+    idx: int
+    seed_ids: tuple[int, ...]
+    cohesion: float
+    medium: str
+    label: str | None
+    dom_coll: int | None
+    top_items: tuple[str, ...]
+    is_singleton_loved: bool = False
+    has_strong_signal: bool = False
+    min_eta_days: float = 365.0
+
+
+def _select_shelves_greedy_impl(
+    candidates: Sequence[CandidateShelf],
+    seed_weights: np.ndarray,
+    budget: int = 16,
+    lambda_q: float | None = None,
+    lambda_ov: float | None = None,
+    q_alpha: float | None = None,
+    q_beta: float | None = None,
+    hard_overlap: float | None = None,
+    min_marginal_gain: float | None = None,
+    rbo_p: float | None = None,
+) -> tuple[list[int], bool]:
+    """Selezione greedy submodulare con vincoli rigidi e budget dinamico (§B.6-B.7)."""
+    m_cands = len(candidates)
+    if m_cands == 0 or budget <= 0:
+        return [], False
+
+    lam_q = float(_param("SELEZIONE_LAMBDA_Q", 0.35)) if lambda_q is None else float(lambda_q)
+    lam_ov = float(_param("SELEZIONE_LAMBDA_OV", 0.60)) if lambda_ov is None else float(lambda_ov)
+    alpha = float(_param("SELEZIONE_Q_ALPHA", 0.70)) if q_alpha is None else float(q_alpha)
+    beta = float(_param("SELEZIONE_Q_BETA", 0.25)) if q_beta is None else float(q_beta)
+    rbo_hard = float(_param("ACCORPA_RBO_HARD", 0.45)) if hard_overlap is None else float(hard_overlap)
+    tau_stop = float(_param("SELEZIONE_TAU_STOP", 0.04)) if min_marginal_gain is None else float(min_marginal_gain)
+    p_rbo = float(_param("ACCORPA_RBO_P", 0.85)) if rbo_p is None else float(rbo_p)
+
+    used_seed_ids = {s for c in candidates for s in c.seed_ids}
+    w_tot = float(sum(float(seed_weights[s]) for s in used_seed_ids if 0 <= s < len(seed_weights))) or 1.0
+
+    selected: list[int] = []
+    selected_set: set[int] = set()
+    covered: set[int] = set()
+    used_labels: set[str] = set()
+    used_colls: set[int] = set()
+    stopped_by_tau = False
+
+    while len(selected) < budget:
+        best_r = -1
+        best_gain = -1e9
+        for r, cand in enumerate(candidates):
+            if r in selected_set:
+                continue
+            if cand.label and cand.label in used_labels:
+                continue
+            if cand.dom_coll is not None and cand.dom_coll > 0 and cand.dom_coll in used_colls:
+                continue
+
+            ovs = [rbo_top(cand.top_items, candidates[s_r].top_items, p=p_rbo) for s_r in selected]
+            if any(v >= rbo_hard for v in ovs):
+                continue
+
+            new_cov = sum(
+                float(seed_weights[s])
+                for s in cand.seed_ids
+                if s not in covered and 0 <= s < len(seed_weights)
+            ) / w_tot
+            q_r = (max(0.0, float(cand.cohesion)) ** alpha) * (1.0 + beta if cand.has_strong_signal else 1.0)
+            ov_pen = sum(ovs)
+            gain = new_cov + lam_q * q_r - lam_ov * ov_pen
+            if gain > best_gain + 1e-12:
+                best_gain = gain
+                best_r = r
+
+        if best_r < 0:
+            break
+        if selected and best_gain < tau_stop:
+            stopped_by_tau = True
+            break
+
+        selected.append(best_r)
+        selected_set.add(best_r)
+        cand_best = candidates[best_r]
+        covered.update(cand_best.seed_ids)
+        if cand_best.label:
+            used_labels.add(cand_best.label)
+        if cand_best.dom_coll is not None and cand_best.dom_coll > 0:
+            used_colls.add(cand_best.dom_coll)
+
+    return selected, stopped_by_tau
+
+
+def select_shelves_greedy(
+    candidates: Sequence[CandidateShelf],
+    seed_weights: np.ndarray,
+    budget: int = 16,
+    lambda_q: float | None = None,
+    lambda_ov: float | None = None,
+    q_alpha: float | None = None,
+    q_beta: float | None = None,
+    hard_overlap: float | None = None,
+    min_marginal_gain: float | None = None,
+    rbo_p: float | None = None,
+) -> list[int]:
+    """Selezione greedy submodulare con stopping su guadagno marginale (Ticket 05 / §B.6-B.7)."""
+    selected, _ = _select_shelves_greedy_impl(
+        candidates=candidates,
+        seed_weights=seed_weights,
+        budget=budget,
+        lambda_q=lambda_q,
+        lambda_ov=lambda_ov,
+        q_alpha=q_alpha,
+        q_beta=q_beta,
+        hard_overlap=hard_overlap,
+        min_marginal_gain=min_marginal_gain,
+        rbo_p=rbo_p,
+    )
+    return selected
+
+
+def _peso_non_watchlist_scaffale(
+    sh: Shelf,
+    seed_weights: np.ndarray,
+    spec_validi: Sequence[Any],
+) -> float:
+    """Somma dei pesi dei semi non-watchlist (`loved` > `liked` > `watched`) nello scaffale."""
+    core_seeds = getattr(sh, "_core_seeds_indices", sh.seeds_indices)
+    w_sig = 0.0
+    for idx in core_seeds:
+        if 0 <= idx < len(seed_weights):
+            spec = spec_validi[idx] if idx < len(spec_validi) else None
+            if not _seme_solo_library(spec):
+                w_sig += float(seed_weights[idx])
+    return w_sig
+
+
+def _utilita_intrinseca_scaffale(
+    sh: Shelf,
+    seed_weights: np.ndarray,
+    spec_validi: Sequence[Any],
+    max_w_sig: float,
+) -> float:
+    """U(r) = 0.40*W_sig_norm(r) + 0.30*coesione(r) + 0.20*exp(-min_eta(r)/45) + 0.10*1[nominata]."""
+    w_sig = _peso_non_watchlist_scaffale(sh, seed_weights, spec_validi)
+    w_sig_norm = (w_sig / max_w_sig) if max_w_sig > 0.0 else 0.0
+    coh = max(0.0, min(1.0, float(sh.consistenza)))
+
+    eta = float(sh.min_eta)
+    if math.isnan(eta) or math.isinf(eta):
+        recency = 0.0
+    else:
+        recency = math.exp(-max(0.0, eta) / 45.0)
+
+    is_named = 1.0 if sh.nome_fonte in FONTI_NOMINATE else 0.0
+    return 0.40 * w_sig_norm + 0.30 * coh + 0.20 * recency + 0.10 * is_named
+
+
+def ordina_scaffali_mmr(
+    shelves: Sequence[Shelf],
+    utilities: dict[int, float],
+    gamma_mmr: float | None = None,
+    rbo_p: float | None = None,
+    window: int = 2,
+) -> list[Shelf]:
+    """Ordinamento sequenziale degli slot con Utility-MMR rispetto agli ultimi 2 slot piazzati (§B.8)."""
+    if len(shelves) <= 1:
+        return list(shelves)
+
+    gamma = float(_param("MMR_GAMMA", 0.30)) if gamma_mmr is None else float(gamma_mmr)
+    p_rbo = float(_param("ACCORPA_RBO_P", 0.85)) if rbo_p is None else float(rbo_p)
+
+    placed: list[Shelf] = []
+    remaining = list(shelves)
+
+    while remaining:
+        recent = placed[-window:] if (placed and window > 0) else []
+        best_idx = 0
+        best_key: tuple[float, float, float, int] | None = None
+        for idx, sh in enumerate(remaining):
+            u_val = float(utilities.get(id(sh), 0.0))
+            if recent:
+                top_sh = sh.top20_keys or _top20_keys(sh.titoli)
+                max_rbo = max(
+                    rbo_top(top_sh, prev.top20_keys or _top20_keys(prev.titoli), p=p_rbo)
+                    for prev in recent
+                )
+            else:
+                max_rbo = 0.0
+            mmr_score = u_val - gamma * max_rbo
+            eta_tie = -float(sh.min_eta) if not (math.isnan(sh.min_eta) or math.isinf(sh.min_eta)) else -1e18
+            cand_key = (round(mmr_score, 12), round(u_val, 12), eta_tie, int(sh.size))
+            if best_key is None or cand_key > best_key:
+                best_key = cand_key
+                best_idx = idx
+        placed.append(remaining.pop(best_idx))
+
+    return placed
 
 
 def calcola_sim_affinity(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
@@ -1636,8 +1960,10 @@ def scaffali(
                 )
             for sh in eligible:
                 sh.weighted_support = float(sum(seed_weights[idx] for idx in sh.seeds_indices))
+        else:
+            seed_weights = np.ones(len(righe_arr), dtype=float)
 
-        # Precalcolo ranghi per combined rank display
+        # Precalcolo ranghi per combined rank display (compatibilita' diagnostica)
         eligible.sort(key=lambda x: x.min_eta)
         for r_idx, item in enumerate(eligible):
             item._r_rec = r_idx + 1
@@ -1657,6 +1983,10 @@ def scaffali(
         tax_cands = [s for s in eligible if s.nome_fonte in FONTI_NOMINATE][:K_tax]
         perche_cands = [s for s in eligible if s.nome_fonte == "perche_hai_visto"][:K_perche]
         eligible_cands = tax_cands + perche_cands
+        if weighted_support:
+            eligible_cands.sort(key=lambda x: (-getattr(x, "weighted_support", float(x.size)), -x.consistenza))
+        else:
+            eligible_cands.sort(key=lambda x: (-x.size, -x.consistenza))
 
         batch_semi_primaries = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
         batch_medium_primaries = [sh.medium for sh in eligible_cands]
@@ -1689,94 +2019,121 @@ def scaffali(
             base_peso=profilo_peso,
         )
 
-        # Assegna titoli e top10_cands ai candidati direttamente dall'unico batched PPR
+        # Assegna titoli diversificati e top-20 RBO keys ai candidati dall'unico batched PPR
         for i, sh in enumerate(eligible_cands):
             sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga)
-            sh.top10_cands = set(r["key"] for r in sh.titoli[:10])
+            sh.top20_keys = _top20_keys(sh.titoli)
+            sh.top10_cands = set(sh.top20_keys[:10])
+            sh._core_seeds_indices = list(sh.seeds_indices)
             if medium is None:
                 sh._recs_counterpart = all_recs[m_cands + i]
 
-        # Step 10: Selezione Greedy Two-Tier per Budget N
-        # Tier 1: Scaffali con etichetta tassonomica (nome_fonte in FONTI_NOMINATE)
-        # Tier 2: Scaffali di fallback «Perché hai visto» (nome_fonte == "perche_hai_visto")
+        # Step 10 (Ticket 05 + Ticket 08): Selezione submodulare greedy con RBO sui top-20 diversificati
+        # e stopping su guadagno marginale (`SELEZIONE_TAU_STOP`).
+        rbo_p = float(_param("ACCORPA_RBO_P", 0.85))
+        rbo_hard = float(_param("ACCORPA_RBO_HARD", 0.45))
+        rbo_fusione = float(_param("ACCORPA_RBO_FUSIONE", 0.40))
+        tau_stop = float(_param("SELEZIONE_TAU_STOP", 0.04))
+
+        cand_objs: list[CandidateShelf] = []
+        for idx_c, sh in enumerate(eligible_cands):
+            label_c = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+            has_strong = any(
+                _tipo_forte(spec_validi[s_i]) is not None
+                for s_i in sh.seeds_indices
+                if 0 <= s_i < len(spec_validi)
+            )
+            is_sing_loved = (
+                len(sh.seeds_indices) == 1
+                and 0 <= sh.seeds_indices[0] < len(spec_validi)
+                and _tipo_forte(spec_validi[sh.seeds_indices[0]]) is not None
+            )
+            eta_d = 365.0 if (math.isnan(sh.min_eta) or math.isinf(sh.min_eta)) else float(sh.min_eta)
+            cand_objs.append(
+                CandidateShelf(
+                    idx=idx_c,
+                    seed_ids=tuple(sh.seeds_indices),
+                    cohesion=float(sh.consistenza),
+                    medium=sh.medium,
+                    label=label_c,
+                    dom_coll=sh.dom_coll,
+                    top_items=sh.top20_keys,
+                    is_singleton_loved=is_sing_loved,
+                    has_strong_signal=has_strong,
+                    min_eta_days=eta_d,
+                )
+            )
+
+        selected_pos, stopped_by_tau = _select_shelves_greedy_impl(
+            candidates=cand_objs,
+            seed_weights=seed_weights,
+            budget=int(n),
+            hard_overlap=rbo_hard,
+            min_marginal_gain=tau_stop,
+            rbo_p=rbo_p,
+        )
+
+        selected_pos_set = set(selected_pos)
+        chosen = [eligible_cands[p] for p in selected_pos]
         seen_tax_labels: set[str] = set()
         seen_colls: set[int] = set()
+        for sh in chosen:
+            covered_seeds.update(sh.seeds_indices)
+            label_c = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+            if label_c:
+                seen_tax_labels.add(label_c)
+            if sh.dom_coll is not None and sh.dom_coll > 0:
+                seen_colls.add(sh.dom_coll)
 
-        for tier_source in (*FONTI_NOMINATE, "perche_hai_visto"):
-            if len(chosen) >= n:
-                break
-
-            while len(chosen) < n:
-                best_cand: Shelf | None = None
-                best_key: tuple[float, float, float] | None = None
-
-                for cand in eligible_cands:
-                    if cand.nome_fonte != tier_source:
-                        continue
-                    if any(c is cand for c in chosen):
-                        continue
-                    # (a) Al massimo 1 scaffale per etichetta tassonomica nel profilo
-                    if cand.nome_fonte in FONTI_NOMINATE and cand.nome in seen_tax_labels:
-                        continue
-                    # (b) Family dedupe
-                    if cand.dom_coll is not None and cand.dom_coll in seen_colls:
-                        continue
-
-                    uncovered_set = set(cand.seeds_indices) - covered_seeds
-                    if not uncovered_set:
-                        continue
-
-                    if weighted_support:
-                        uncovered_score = float(sum(seed_weights[i] for i in uncovered_set))
-                    else:
-                        uncovered_score = float(len(uncovered_set))
-
-                    cand_key = (uncovered_score, -cand.min_eta, cand.consistenza)
-                    if best_cand is not None and cand_key <= best_key:
-                        continue
-
-                    # (c) Overlap dedupe immediato sui top10_cands già materializzati
-                    if any(jaccard(cand.top10_cands, s.top10_cands) >= 0.5 for s in chosen):
-                        continue
-
-                    best_cand = cand
-                    best_key = cand_key
-
-                if best_cand is None:
-                    break
-
-                chosen.append(best_cand)
-                covered_seeds.update(best_cand.seeds_indices)
-                if best_cand.nome_fonte in FONTI_NOMINATE:
-                    seen_tax_labels.add(best_cand.nome)
-                if best_cand.dom_coll is not None:
-                    seen_colls.add(best_cand.dom_coll)
+        # Accorpamento post-selezione di sola attribuzione (Ticket 08 / §C.11-C.12):
+        # un solo round senza transitivita' sulle righe scartate vicine (RBO >= ACCORPA_RBO_FUSIONE).
+        locked_host_ids: set[int] = set()
+        locked_guest_pos: set[int] = set()
+        attrib_pairs: list[tuple[float, int, Shelf]] = []
+        for u_pos, u_sh in enumerate(eligible_cands):
+            if u_pos in selected_pos_set:
+                continue
+            for h_sh in chosen:
+                if h_sh.medium != u_sh.medium:
+                    continue
+                val = rbo_top(u_sh.top20_keys, h_sh.top20_keys, p=rbo_p)
+                if val >= rbo_fusione:
+                    attrib_pairs.append((val, u_pos, h_sh))
+        attrib_pairs.sort(key=lambda item: (-item[0], item[1]))
+        for _, u_pos, h_sh in attrib_pairs:
+            if u_pos in locked_guest_pos or id(h_sh) in locked_host_ids:
+                continue
+            u_sh = eligible_cands[u_pos]
+            _attribuisci_accorpamento(h_sh, u_sh)
+            covered_seeds.update(u_sh.seeds_indices)
+            locked_guest_pos.add(u_pos)
+            locked_host_ids.add(id(h_sh))
+    else:
+        seed_weights = np.ones(len(righe_arr), dtype=float)
+        rbo_p = float(_param("ACCORPA_RBO_P", 0.85))
+        rbo_hard = float(_param("ACCORPA_RBO_HARD", 0.45))
+        rbo_fusione = float(_param("ACCORPA_RBO_FUSIONE", 0.40))
+        tau_stop = float(_param("SELEZIONE_TAU_STOP", 0.04))
+        stopped_by_tau = False
+        seen_tax_labels = set()
+        seen_colls = set()
+        locked_host_ids = set()
 
     if chosen:
         # ======================================================================================
         # PASSATA RESIDUA: i semi che non sono entrati in nessun cluster servito.
         #
-        # PERCHÉ ESISTE. Il floor adattivo (min 4) scarta gli interessi piccoli, e sul profilo di prova
-        # scartava 9 semi film su 18 (tutti i più specifici: Ghibli, Kon, Miyazaki) e 9 serie su 29 (tutte
-        # le non-anime). Con `PROFILO_PESO` quei semi pesano già nel punteggio; qui si fa un passo in più:
-        # si ri-clusterizzano con `RESIDUI_FLOOR` e, se i loro TITOLI RESTITUITI non somigliano a una riga
-        # già scelta, diventano una riga. Se somigliano, i semi vengono ACCORPATI a quella riga: era la
-        # richiesta («vediamo se tra i restituiti c'è vicinanza e in caso li accorpiamo/de-duplichiamo»).
-        # La vicinanza si misura sui titoli, non sull'affinità dei semi: due semi lontani possono restituire
-        # le stesse cose, ed è quello che conta per non duplicare una riga.
+        # Con Ticket 08 l'accorpamento usa RBO (`p=0.85`) sui top-20 gia' diversificati al posto
+        # del Jaccard piatto, con attribuzione a peso 0 e un solo round senza transitivita'.
         # ======================================================================================
-        def _jaccard_titoli(a: list[dict], b: list[dict], quanti: int = 20) -> float:
-            sa = {t.get("key") for t in a[:quanti] if t.get("key")}
-            sb = {t.get("key") for t in b[:quanti] if t.get("key")}
-            if not sa or not sb:
-                return 0.0
-            return len(sa & sb) / float(len(sa | sb))
-
         residui_aggiunti = 0
         residui_accorpati = 0
-        jaccard_accorpa = float(_param("RESIDUI_JACCARD_ACCORPA", 0.40))
         floor_residuo = int(_param("RESIDUI_FLOOR", 2))
         max_residui = int(_param("RESIDUI_MAX_RIGHE", 6))
+        lam_q = float(_param("SELEZIONE_LAMBDA_Q", 0.35))
+        lam_ov = float(_param("SELEZIONE_LAMBDA_OV", 0.60))
+        alpha_q = float(_param("SELEZIONE_Q_ALPHA", 0.70))
+        beta_q = float(_param("SELEZIONE_Q_BETA", 0.25))
         indici_residui = [i for i in range(len(chiavi)) if i not in covered_seeds]
 
         if len(indici_residui) >= floor_residuo and max_residui > 0:
@@ -1814,20 +2171,28 @@ def scaffali(
                     base=r_profilo,
                     base_peso=profilo_peso,
                 )
+                w_tot_res = float(seed_weights.sum()) or 1.0
                 for sh, glob, recs in zip(res_eligible, res_indices_globali, res_recs):
                     titoli_res = _diversifica_titoli(engine, recs, lunghezza_riga)
                     if not titoli_res:
                         continue
-                    # 1. vicinanza con le righe già scelte (e con le residue già accettate)
-                    vicina = None
+                    top20_res = _top20_keys(titoli_res)
+                    # 1. Vicinanza RBO con le righe gia' scelte (un solo round, locked dopo un merge)
+                    best_vicina: Shelf | None = None
+                    best_rbo = -1.0
                     for gia in chosen:
-                        if gia.medium != sh.medium:
+                        if gia.medium != sh.medium or id(gia) in locked_host_ids:
                             continue
-                        if _jaccard_titoli(titoli_res, gia.titoli) >= jaccard_accorpa:
-                            vicina = gia
-                            break
-                    if vicina is not None:
-                        # accorpa: il seme entra nella riga che già lo rappresenta, non se ne serve una nuova
+                        top_gia = gia.top20_keys or _top20_keys(gia.titoli)
+                        val_rbo = rbo_top(top20_res, top_gia, p=rbo_p)
+                        if val_rbo >= rbo_fusione and val_rbo > best_rbo:
+                            best_rbo = val_rbo
+                            best_vicina = gia
+
+                    if best_vicina is not None:
+                        # Accorpa di sola attribuzione (peso 0 nel restart: titoli della riga ospite intatti)
+                        if not hasattr(best_vicina, "_core_seeds_indices"):
+                            best_vicina._core_seeds_indices = list(best_vicina.seeds_indices)
                         for i in glob:
                             voce = {
                                 "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
@@ -1836,21 +2201,44 @@ def scaffali(
                                 "anno": int(years[righe_arr[i]]) if years is not None else 0,
                             }
                             if not any(m.get("tmdbId") == voce["tmdbId"] and m.get("medium") == voce["medium"]
-                                       for m in vicina.semi_membri):
-                                vicina.semi_membri.append(voce)
-                                vicina.size = len(vicina.semi_membri)
-                            if i not in vicina.seeds_indices:
-                                vicina.seeds_indices.append(i)
+                                       for m in best_vicina.semi_membri):
+                                best_vicina.semi_membri.append(voce)
+                                best_vicina.size = len(best_vicina.semi_membri)
+                            if i not in best_vicina.seeds_indices:
+                                best_vicina.seeds_indices.append(i)
+                        covered_seeds.update(glob)
+                        locked_host_ids.add(id(best_vicina))
                         residui_accorpati += 1
                         continue
-                    # 2. riga nuova. Le righe residue stanno DENTRO il budget `n` chiesto dal chiamante:
-                    # `n` è un budget, non un punto di partenza. Con un profilo ricco il residuo non entra
-                    # (le righe ci sono già); con un profilo che perde pezzi il residuo è ciò che riempie.
-                    if len(chosen) >= int(n):
-                        break
+
+                    # 2. Riga nuova: non oltre il budget dinamico ne' oltre i vincoli rigidi di selezione.
+                    if stopped_by_tau or len(chosen) >= int(n):
+                        continue
+                    label_res = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+                    if label_res and label_res in seen_tax_labels:
+                        continue
+                    if sh.dom_coll is not None and sh.dom_coll > 0 and sh.dom_coll in seen_colls:
+                        continue
+                    ovs_res = [
+                        rbo_top(top20_res, gia.top20_keys or _top20_keys(gia.titoli), p=rbo_p)
+                        for gia in chosen
+                    ]
+                    if any(v >= rbo_hard for v in ovs_res):
+                        continue
+                    new_cov_res = sum(float(seed_weights[i]) for i in glob if i not in covered_seeds) / w_tot_res
+                    has_strong_res = any(
+                        _tipo_forte(spec_validi[i]) is not None for i in glob if 0 <= i < len(spec_validi)
+                    )
+                    q_res = (max(0.0, float(sh.consistenza)) ** alpha_q) * (1.0 + beta_q if has_strong_res else 1.0)
+                    gain_res = new_cov_res + lam_q * q_res - lam_ov * sum(ovs_res)
+                    if gain_res < tau_stop:
+                        continue
+
                     sh.titoli = titoli_res
-                    sh.top10_cands = {r["key"] for r in sh.titoli[:10]}
+                    sh.top20_keys = top20_res
+                    sh.top10_cands = set(top20_res[:10])
                     sh.seeds_indices = list(glob)
+                    sh._core_seeds_indices = list(glob)
                     sh.r_comb = 500.0 + residui_aggiunti
                     sh.min_eta = 1e9
                     sh.anime = _calcola_anime(sh)
@@ -1865,6 +2253,11 @@ def scaffali(
                     ]
                     sh.size = len(sh.semi_membri)
                     chosen.append(sh)
+                    covered_seeds.update(glob)
+                    if label_res:
+                        seen_tax_labels.add(label_res)
+                    if sh.dom_coll is not None and sh.dom_coll > 0:
+                        seen_colls.add(sh.dom_coll)
                     residui_aggiunti += 1
 
         if diagnostica is not None:
@@ -1976,7 +2369,8 @@ def scaffali(
                 if not titoli_mini:
                     continue
                 sh_mini.titoli = titoli_mini
-                sh_mini.top10_cands = {r["key"] for r in sh_mini.titoli[:10]}
+                sh_mini.top20_keys = _top20_keys(sh_mini.titoli)
+                sh_mini.top10_cands = set(sh_mini.top20_keys[:10])
                 chosen.append(sh_mini)
                 mini_accettate += 1
 
@@ -2004,7 +2398,7 @@ def scaffali(
                 if r_t is not None and 0 <= int(r_t) < engine.n:
                     titoli_kws.append(_get_member_kws(int(r_t), kw_names_naming, X_kw_naming))
         ev_sh, _ = _build_cluster_evidence(
-            sh.seeds_indices,
+            getattr(sh, "_core_seeds_indices", sh.seeds_indices),
             righe_arr=righe_arr,
             engine_keys=engine.keys,
             plays_arr=plays_arr,
@@ -2025,25 +2419,28 @@ def scaffali(
         sh.confidenza = round(float(conf_fin), 3)
         sh.matched_entry = entry_fin.nome if entry_fin is not None else None
 
-    # Step 9: Ordinamento per esposizione UI:
-    # Slot 1 = freshest named shelf, il resto dei named per r_comb;
-    # gli scaffali senza nome («Perché hai visto»), se presenti, vanno in coda (ordinati per r_comb),
-    # seguiti infine dalle mini-righe per semi isolati `loved`/`liked`.
+    # Step 9 (Ticket 05): Ordinamento per esposizione UI via Utility-MMR (§B.8):
+    # U(r) = 0.40*W_sig_norm(r) + 0.30*coesione(r) + 0.20*exp(-min_eta(r)/45) + 0.10*1[nominata]
+    # poi MMR rispetto agli ultimi 2 slot piazzati con `MMR_GAMMA`.
+    # Le righe senza nome («Perché hai visto») e le mini-righe restano in coda, come oggi.
     mini_shelves = [c for c in chosen if getattr(c, "is_miniriga", False)]
-    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte in ("keyword", "tassonomia")]
+    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte in FONTI_NOMINATE]
     unnamed_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte == "perche_hai_visto"]
 
-    if named_shelves:
-        best_freshest = min(named_shelves, key=lambda x: (x.min_eta, x.r_comb))
-        rem_named = [c for c in named_shelves if c is not best_freshest]
-        rem_named.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
-        unnamed_shelves.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
-        ordered_shelves = [best_freshest] + rem_named + unnamed_shelves + mini_shelves
-    elif unnamed_shelves:
-        best_freshest = min(unnamed_shelves, key=lambda x: (x.min_eta, x.r_comb))
-        rem = [c for c in unnamed_shelves if c is not best_freshest]
-        rem.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
-        ordered_shelves = [best_freshest] + rem + mini_shelves
+    non_mini_shelves = named_shelves + unnamed_shelves
+    if non_mini_shelves:
+        max_w_sig = max(
+            (_peso_non_watchlist_scaffale(sh, seed_weights, spec_validi) for sh in non_mini_shelves),
+            default=0.0,
+        )
+        utilities = {
+            id(sh): _utilita_intrinseca_scaffale(sh, seed_weights, spec_validi, max_w_sig)
+            for sh in non_mini_shelves
+        }
+        mmr_gamma = float(_param("MMR_GAMMA", 0.30))
+        ordered_named = ordina_scaffali_mmr(named_shelves, utilities, gamma_mmr=mmr_gamma, rbo_p=rbo_p, window=2)
+        ordered_unnamed = ordina_scaffali_mmr(unnamed_shelves, utilities, gamma_mmr=mmr_gamma, rbo_p=rbo_p, window=2)
+        ordered_shelves = ordered_named + ordered_unnamed + mini_shelves
     else:
         ordered_shelves = mini_shelves
 
