@@ -358,3 +358,24 @@ monte — la potatura — e nessun esponente lo compensa. La cosa onesta era pro
 banale (γ=1) e solo dopo aggiungere manopole.
 **Da verificare prima di adottarla**: picco RSS con la transizione a 7,6M archi (~90 MB) *più* la
 `vicini-top100` (307 MB) nello stesso container da 512 MB. Se sfonda, k=64 è il compromesso.
+
+## E23-bis · Confermato a UTENTI=100, e ci sta in memoria (11/12/2026)
+Stesso confronto su **100 utenti (dev)**, protocollo completo (strati e watchlist inclusi):
+
+| transizione | rec320 | ndcg2d | testa | popJSD | ilsc8 | badP | ridond. |
+|---|---|---|---|---|---|---|---|
+| `pota16` (produzione) | 23,66% | 0,1642 | 43,0% | 0,0164 | 0,097 | 4,1% | 3,7% |
+| **`top100` lineare** | **25,12%** | **0,1801** | **47,3%** | 0,0176 | **0,114** | 4,2% | 5,7% |
+
+- `rec320` **+1,46 pp** · `ndcg_2d` **+9,7%** · `ilsc_8` **+0,017** (0,097 → 0,114).
+- `slot_testa` 43,0% → **47,3%** contro il futuro reale 44,8%: per la prima volta **lo superiamo** invece di
+  inseguirlo. Da tenere d'occhio: sopra il 47% il rischio è servire "ciò che è popolare", non ciò che è giusto.
+- Costo dichiarato: **ridondanza 3,7% → 5,7%** (più vicini = più ripetizioni tra righe) e `pop_jsd` appena
+  peggiore. Nessuno dei due tocca i criteri di accettazione (badP 4,2%, coesione 0,329).
+- **Memoria: 321 MB di picco con transizione (7,6M archi) + `vicini-top100` caricate insieme, su 512 MB.**
+  190 MB di margine: la ragione per cui esistevano due artefatti non c'è più.
+
+**Adozione (non eseguita, di proposito)**: `prepara.py` produce `v47-transizione-pota100-lineare.npz` con
+provenienza; si punta `YACA_TRANSIZIONE_PATH` al nuovo file **dopo** aver verificato che il servizio si avvii
+e serve; **poi** si dismette `pota16`. Non si rinomina né si sovrascrive l'artefatto servito prima della
+verifica — è la trappola già pagata il 09/12 (artefatto rinominato `.old`, degrado silenzioso).
