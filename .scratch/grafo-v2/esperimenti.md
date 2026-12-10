@@ -406,3 +406,25 @@ Dove guardare adesso: **la pipeline app → grafo**. Ipotesi in ordine di probab
 fossero righe del canone, mentre sono **posizioni nella lista dei semi** (lo dimostra il blocco mini-righe,
 che confronta `i in semi_in_chosen` su `range(len(chiavi))`). Le etichette dei semi in quell'output sono
 quindi sbagliate; la struttura — una riga sola — è quella giusta.
+
+## E25 · Avatar: due ricostruzioni, nessuna riproduzione. Serve strumentare (11/12/2026)
+**Ipotesi testata**: `_staple_diet_split` riparte i cluster con `θ' = θ + 0,05 = 0,19`, e la coppia Avatar
+(`S = 0,1821`) ci passa sopra: entra col cluster a θ=0,14, poi si spezza. I numeri tornavano al millesimo
+(0,1821 > 0,16 guardia, < 0,19 split).
+
+**Prova 1** — 60 semi = i titoli **della sua riga reale** (dalla cache): 6 righe, nessuna da 20, nessun orfano.
+**Prova 2** — gli stessi + `movie:83533` come `loved`: 5 righe, il seme viene **assorbito** in
+«Fantascienza d'invasione», nessuna mini-riga.
+
+**Quindi l'ipotesi è smentita su queste ricostruzioni**, e non va scritta come se fosse vera. Cosa resta
+diverso fra le mie prove e la produzione:
+- il profilo vero (589 semi, tipi reali `library`/`watched`/`loved`), che non è recuperabile: **l'app prende i
+  semi da Trakt a ogni richiesta**, non li conserva sul server (Redis ha solo `recommendation_cache:*`);
+- il contesto `modo_generale`, dove l'app fa **due richieste** separate (movie e series) e i `catalog_id`
+  arrivano dal grafo.
+
+**Come si chiude**: strumentare, non indovinare. Un flag `YACA_DEBUG_CLUSTER=1` che, per una richiesta,
+scriva in log: numero di semi, cluster con dimensioni, esiti di `_staple_diet_split`, righe servite con il
+loro `catalog_id` e `seeds_indices`. Una riga di codice, un riavvio, una richiesta reale: da lì il caso si
+vede invece di dedurlo. **Tre ricostruzioni sintetiche di fila hanno sbagliato tutte** — è il segnale che il
+metodo giusto non è un'altra ricostruzione.
