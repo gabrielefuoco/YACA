@@ -1536,3 +1536,260 @@ def test_scaffali_applica_cap_watchlist_nel_restart_per_riga(monkeypatch):
     assert len(pesi_lib) == 3
     assert all(abs(w - float(P.PESO_LIBRARY)) < 1e-12 for w in pesi_lib)
 
+
+# ==============================================================================
+# 19. NAMESPACE ANIME SEPARATO (v3-01) E RIGA AD HOC FILM ANIME (v3-02)
+# ==============================================================================
+
+def _crea_fixture_canon_anime(tmp_path, monkeypatch, request):
+    """Prepara un canone sintetico minimo (spazi-trakt.npz + movies/tv.parquet) in tmp_path."""
+    import pandas as pd
+    from graph import canon as K
+
+    data_dir = tmp_path / "data"
+    tmdb_dir = tmp_path / ".cache" / "tmdb"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    tmdb_dir.mkdir(parents=True, exist_ok=True)
+
+    # Quattro titoli: movie:12345 e tv:12345 condividono lo stesso id numerico 12345;
+    # movie:77777 e tv:77777 condividono 77777; movie:99999 e tv:99999 condividono 99999.
+    tmdb_arr = np.array([12345, 12345, 77777, 77777, 99999, 99999], dtype=np.int64)
+    tipo_arr = np.array(["movie", "tv", "movie", "tv", "movie", "tv"], dtype=object)
+    np.savez(data_dir / "spazi-trakt.npz", tmdb=tmdb_arr, tipo=tipo_arr)
+
+    pd.DataFrame({
+        "id": [12345, 77777, 99999],
+        "vote_count": [100, 100, 100],
+        "vote_average": [7.5, 7.5, 7.5],
+        "popularity": [10.0, 10.0, 10.0],
+        "title": ["Film Collisione", "Film Anime Vero", "Film Certificato Serie"],
+        "release_date": ["2020-01-01", "2020-01-01", "2020-01-01"],
+        "genres": ["[]", "[]", "[]"],
+    }).to_parquet(tmdb_dir / "movies.parquet")
+
+    pd.DataFrame({
+        "id": [12345, 77777, 99999],
+        "vote_count": [100, 100, 100],
+        "vote_average": [7.5, 7.5, 7.5],
+        "popularity": [10.0, 10.0, 10.0],
+        "name": ["Serie Anime", "Serie Live", "Serie Certificata"],
+        "first_air_date": ["2020-01-01", "2020-01-01", "2020-01-01"],
+        "number_of_episodes": [12, 12, 12],
+        "genres": ["[]", "[]", "[]"],
+    }).to_parquet(tmdb_dir / "tv.parquet")
+
+    monkeypatch.setattr(K, "DATA", data_dir)
+    monkeypatch.setattr(K, "ROOT", tmp_path)
+    K.titoli.cache_clear()
+    request.addfinalizer(K.titoli.cache_clear)
+    return K, data_dir, tmdb_dir
+
+
+def test_canon_metadati_anime_namespace_separato(tmp_path, monkeypatch, request, capsys):
+    """Un film e una serie con lo stesso id TMDB non collidono: ANIME si confronta per medium.
+
+    - 12345 presente SOLO in animeTmdbIdsShow -> tv:12345 è ANIME, movie:12345 NON è ANIME.
+    - 77777 presente SOLO in animeTmdbIdsMovie -> movie:77777 è ANIME, tv:77777 NON è ANIME.
+    - 99999 in certifiedTmdbIds (senza medium) -> applicato SOLO alle serie e dichiarato nel log.
+    """
+    import json
+
+    K, data_dir, _ = _crea_fixture_canon_anime(tmp_path, monkeypatch, request)
+    (data_dir / "anime_mapping.json").write_text(
+        json.dumps({
+            "animeTmdbIdsMovie": [77777],
+            "animeTmdbIdsShow": [12345],
+            "certifiedTmdbIds": [99999],
+        }),
+        encoding="utf-8",
+    )
+
+    meta = K.metadati()
+    _, row_of, _, _ = K.titoli()
+    anime = meta["ANIME"]
+
+    assert bool(anime[row_of["movie:12345"]]) is False
+    assert bool(anime[row_of["tv:12345"]]) is True
+    assert bool(anime[row_of["movie:77777"]]) is True
+    assert bool(anime[row_of["tv:77777"]]) is False
+    assert bool(anime[row_of["movie:99999"]]) is False
+    assert bool(anime[row_of["tv:99999"]]) is True
+
+    out = capsys.readouterr().out
+    assert "movie=1, tv=2" in out
+    assert "certifiedTmdbIds" in out
+    assert "SOLO alle serie" in out
+    assert "ANIME movie: 1 titoli flaggati" in out
+    assert "ANIME tv: 2 titoli flaggati" in out
+
+
+def test_canon_metadati_anime_list_mini_type_movie(tmp_path, monkeypatch, request):
+    """In anime-list-mini.json solo type=='MOVIE' va in movie, mentre TV/OVA/ONA vanno in tv."""
+    import json
+
+    K, _, tmdb_dir = _crea_fixture_canon_anime(tmp_path, monkeypatch, request)
+    (tmdb_dir / "anime-list-mini.json").write_text(
+        json.dumps([
+            {"type": "MOVIE", "themoviedb_id": 77777},
+            {"type": "TV", "themoviedb_id": 12345},
+            {"type": "OVA", "themoviedb_id": 99999},
+        ]),
+        encoding="utf-8",
+    )
+
+    meta = K.metadati()
+    _, row_of, _, _ = K.titoli()
+    anime = meta["ANIME"]
+
+    assert bool(anime[row_of["movie:77777"]]) is True
+    assert bool(anime[row_of["tv:77777"]]) is False
+    assert bool(anime[row_of["movie:12345"]]) is False
+    assert bool(anime[row_of["tv:12345"]]) is True
+    assert bool(anime[row_of["movie:99999"]]) is False
+    assert bool(anime[row_of["tv:99999"]]) is True
+
+
+def test_split_cluster_misto_film_anime_e_live_action(monkeypatch):
+    """Un cluster misto (2 film anime + 2 film live-action) produce DUE righe e nessuna contaminazione.
+
+    Verifica anche il servizio in modo `film` con `filtri.anime='exclude'`: la riga film anime
+    non viene svuotata e le righe live-action non contengono titoli anime.
+    """
+    from graph import camminata as _cam
+    from graph import canon as K
+    from graph import interessi as I
+    from graph import servizio
+    from graph.runtime import Engine
+
+    n_nodes = 200
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Film {100 + i}" for i in range(n_nodes)]
+    anime_flags = np.zeros(n_nodes, dtype=bool)
+    # Semi del cluster misto: 0,1 = film anime; 2,3 = film live-action
+    anime_flags[0] = True
+    anime_flags[1] = True
+    # Secondo cluster live-action: semi 4..7
+    # Candidati anime: 100..124; candidati live-action: 130..189
+    anime_flags[100:125] = True
+
+    w_rows, w_cols, w_vals = [], [], []
+    # Cluster misto 0..3 condivide esattamente gli stessi vicini 20..25 in W_aff -> 1 cluster unico
+    for s in range(0, 4):
+        for v in range(20, 26):
+            w_rows.extend([s, v])
+            w_cols.extend([v, s])
+            w_vals.extend([1.0, 1.0])
+    # Secondo cluster live-action 4..7 condivide vicini 30..35
+    for s in range(4, 8):
+        for v in range(30, 36):
+            w_rows.extend([s, v])
+            w_cols.extend([v, s])
+            w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    t_rows, t_cols, t_vals = [], [], []
+    # I 2 film anime (0,1) diffondono soprattutto verso candidati anime (100..124) ma anche live (130..134)
+    for s in (0, 1):
+        for c in range(100, 125):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([2.0, 2.0])
+        for c in range(130, 135):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([0.5, 0.5])
+    # I 2 film live-action (2,3) diffondono verso candidati live (130..154) ma hanno anche un vicino anime (100,101)!
+    for s in (2, 3):
+        for c in range(130, 155):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+        for c in (100, 101):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([5.0, 5.0])
+    # Secondo cluster live-action (4..7) verso candidati live (160..184) e vicino anime (102)
+    for s in range(4, 8):
+        for c in range(160, 185):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+        t_rows.extend([s, 102])
+        t_cols.extend([102, s])
+        t_vals.extend([5.0, 5.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = anime_flags
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": anime_flags,
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+    monkeypatch.setattr(servizio, "get_assi_canone", lambda: (eng.tono, eng.complessita))
+
+    # 1. Verifica diretta in clusters(): i 4 semi del cluster misto (0..3) si dividono in 2 righe
+    righe_miste = np.arange(8, dtype=np.int64)
+    cl_list = I.clusters(eng, righe_miste, medium="movie", W_aff=W_aff)
+    cl_dal_misto = [sh for sh in cl_list if set(sh.seeds_indices).issubset({0, 1, 2, 3})]
+    assert len(cl_dal_misto) == 2
+    assert {frozenset(sh.seeds_indices) for sh in cl_dal_misto} == {frozenset({0, 1}), frozenset({2, 3})}
+    sh_cl_anime = next(sh for sh in cl_dal_misto if set(sh.seeds_indices) == {0, 1})
+    sh_cl_live = next(sh for sh in cl_dal_misto if set(sh.seeds_indices) == {2, 3})
+    assert sh_cl_anime.anime is True
+    assert sh_cl_live.anime is False
+
+    # 2. Verifica end-to-end via servizio in modo `film` con `filtri.anime='exclude'`
+    semi_req = [
+        {"tmdbId": 100 + i, "medium": "movie", "tipo": "watched", "plays": 1.0, "eta_giorni": 5.0}
+        for i in range(8)
+    ]
+    st, res = servizio.esegui_scaffali(
+        {"semi": semi_req, "medium": "movie", "n": 8, "opzioni": {"filtri": {"anime": "exclude"}}},
+        engine=eng,
+        W_aff=W_aff,
+    )
+    assert st == 200
+    scaffali_out = res["scaffali"]
+    assert len(scaffali_out) == 3  # 1 anime + 2 live-action
+
+    righe_anime = [s for s in scaffali_out if s["anime"] is True]
+    righe_live = [s for s in scaffali_out if s["anime"] is False]
+    assert len(righe_anime) == 1
+    assert len(righe_live) == 2
+
+    # La riga anime non è svuotata e contiene solo titoli anime
+    assert righe_anime[0]["titoli"]
+    assert all(t["anime"] is True for t in righe_anime[0]["titoli"])
+    assert {m["tmdbId"] for m in righe_anime[0]["semi_membri"]} == {100, 101}
+
+    # Nessun titolo anime entra nelle righe live-action
+    for s_live in righe_live:
+        assert s_live["titoli"]
+        assert all(t["anime"] is False for t in s_live["titoli"])
+
+

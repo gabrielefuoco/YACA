@@ -890,13 +890,17 @@ def esegui_scaffali(
 
         # La politica anime si applica ai TITOLI, non ai semi: con «only» un seme live-action resta
         # un buon punto di partenza, ma ciò che esce deve essere anime.
+        # Nel modo film (`req_medium == "movie"`), `filtro_anime == "exclude"` non svuota i film
+        # anime: hanno una riga propria (lo split a monte li tiene separati dai live-action).
         if filtro_anime is not None:
             def _e_anime(titolo) -> bool:
                 esito = titolo.get("anime")
                 return bool(esito) if esito is not None else False
 
-            titoli_out = [t for t in titoli_out
-                          if (_e_anime(t) if filtro_anime == "only" else not _e_anime(t))]
+            if filtro_anime == "only":
+                titoli_out = [t for t in titoli_out if _e_anime(t)]
+            elif filtro_anime == "exclude" and not (req_medium == "movie" and sh.medium == "movie"):
+                titoli_out = [t for t in titoli_out if not _e_anime(t)]
 
         # Uno scaffale svuotato dai filtri (anime, bambini) non si dichiara: prometterlo
         # produceva cataloghi elencati e senza un titolo, indistinguibili da un guasto.

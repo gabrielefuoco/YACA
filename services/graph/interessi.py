@@ -1536,23 +1536,71 @@ def clusters(
         raw_mov = [idx for idx in item["seeds"] if not engine.keys[righe_arr[idx]].startswith("tv:")]
         raw_ser = [idx for idx in item["seeds"] if engine.keys[righe_arr[idx]].startswith("tv:")]
 
-        candidati_media: list[tuple[str, list[int], list[int]]] = []
+        # Split sull'asse anime per le righe di medium movie (decisione del proprietario, 10/12):
+        # i film anime formano una riga ad hoc e non si mescolano mai ai film live-action.
+        def _split_movie_anime(mov_indices: list[int]) -> list[list[int]]:
+            if not mov_indices or anime_flags is None:
+                return [mov_indices] if mov_indices else []
+            mov_live: list[int] = []
+            mov_anime: list[int] = []
+            for idx in mov_indices:
+                r_idx = righe_arr[idx]
+                if 0 <= r_idx < len(anime_flags) and bool(anime_flags[r_idx]):
+                    mov_anime.append(idx)
+                else:
+                    mov_live.append(idx)
+            gruppi: list[list[int]] = []
+            if mov_live:
+                gruppi.append(mov_live)
+            if mov_anime:
+                gruppi.append(mov_anime)
+            return gruppi
+
+        candidati_media: list[tuple[str, list[int], list[int], bool]] = []
         if medium == "movie":
-            candidati_media = [("movie", raw_mov, raw_ser)]
+            for grp_mov in _split_movie_anime(raw_mov):
+                candidati_media.append(("movie", grp_mov, raw_ser, len(grp_mov) < len(raw_mov)))
         elif medium == "series":
-            candidati_media = [("series", raw_ser, raw_mov)]
+            candidati_media = [("series", raw_ser, raw_mov, False)]
         else:
             # Policy P2 (Conditional): se il cluster possiede semi nel medium e raggiunge la dimensione minima
-            candidati_media = [("movie", raw_mov, raw_ser), ("series", raw_ser, raw_mov)]
+            for grp_mov in _split_movie_anime(raw_mov):
+                candidati_media.append(("movie", grp_mov, raw_ser, len(grp_mov) < len(raw_mov)))
+            candidati_media.append(("series", raw_ser, raw_mov, False))
 
-        for m_type, raw_indices, other_indices in candidati_media:
+        for m_type, raw_indices, other_indices, split_anime in candidati_media:
             if len(raw_indices) < min_cluster_size:
                 continue
 
             m_indices = raw_indices
 
+            if split_anime:
+                ev_side, _ = _build_cluster_evidence(
+                    m_indices,
+                    righe_arr=righe_arr,
+                    engine_keys=engine.keys,
+                    plays_arr=plays_arr,
+                    eta_arr=eta_arr,
+                    titles=titles,
+                    anime_flags=anime_flags,
+                    adult_flags=adult_flags,
+                    extra_info=extra_info,
+                    kw_names=kw_names,
+                    X_kw=X_kw,
+                    medium_override=m_type,
+                )
+                nome_side, fonte_side, conf_side, entry_side = assegna_etichetta_cluster(ev_side)
+                matched_side = (
+                    entry_side.nome if (fonte_side in FONTI_NOMINATE and entry_side) else None
+                )
+            else:
+                nome_side = item["nome"]
+                fonte_side = item["nome_fonte"]
+                conf_side = item["conf"]
+                matched_side = item["matched_entry"]
+
             # Filtro semi esclusi se il cluster ha un'etichetta tassonomica con clausole di esclusione
-            entry_obj = tassonomia_map.get(item["nome"])
+            entry_obj = tassonomia_map.get(nome_side)
             if entry_obj and (entry_obj.excluded_keywords or entry_obj.excluded_languages):
                 pruned_indices = []
                 for s_idx in m_indices:
@@ -1569,7 +1617,11 @@ def clusters(
 
             if len(m_indices) < min_cluster_size:
                 continue
-            unito_per_saga_med = bool(item.get("unito_per_saga")) and m_type == "movie"
+            unito_per_saga_med = (
+                bool(item.get("unito_per_saga"))
+                and m_type == "movie"
+                and (not split_anime or _contiene_stessa_saga(m_indices, coll_righe))
+            )
             if not unito_per_saga_med and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
                 continue
 
@@ -1592,8 +1644,8 @@ def clusters(
                         dom_coll = int(dom_cid)
 
             # Se il nome è un fallback 'Perché hai visto...', rigeneriamo il nome con i semi del medium specifico
-            nome_scaffale = item["nome"]
-            if item["nome_fonte"] == "perche_hai_visto":
+            nome_scaffale = nome_side
+            if fonte_side == "perche_hai_visto":
                 repr_titles = [str(titles[righe_arr[idx]]) for idx in m_sorted[:3]]
                 if len(repr_titles) == 1:
                     nome_scaffale = f"Perché hai visto {repr_titles[0]}"
@@ -1626,18 +1678,27 @@ def clusters(
                     "anno": int(years[r]) if years is not None else 0,
                 })
 
+            is_anime_side = False
+            if m_indices and anime_flags is not None:
+                n_a = sum(
+                    1 for idx in m_indices
+                    if 0 <= righe_arr[idx] < len(anime_flags) and bool(anime_flags[righe_arr[idx]])
+                )
+                is_anime_side = (n_a / len(m_indices)) >= ANIME_SHELF_THRESHOLD
+
             sh = Shelf(
                 catalog_id=catalog_id,
                 nome=nome_scaffale,
-                nome_fonte=item["nome_fonte"],
-                confidenza=round(float(item["conf"]), 3),
+                nome_fonte=fonte_side,
+                confidenza=round(float(conf_side), 3),
                 medium=m_type,
                 semi_rappresentativi=semi_rappresentativi,
                 semi_membri=semi_membri,
+                anime=is_anime_side,
                 size=len(m_indices),
                 # Con età ignote (NaN) `min` restituirebbe NaN: si prende la più vecchia nota.
                 min_eta=min((float(eta_arr[idx]) for idx in m_indices if not math.isnan(float(eta_arr[idx]))), default=float("inf")),
-                matched_entry=item["matched_entry"],
+                matched_entry=matched_side,
                 seeds_indices=m_indices,
                 dom_coll=dom_coll,
                 _other_indices=other_indices,
@@ -2054,15 +2115,28 @@ def scaffali(
         else:
             eligible_cands.sort(key=lambda x: (-x.size, -x.consistenza))
 
+        def _filtro_anime_camminata(shelf: Shelf, med_target: str | None = None) -> bool | str:
+            is_a = _calcola_anime(shelf)
+            m_target = med_target or shelf.medium
+            if m_target == "movie":
+                return True if is_a else "exclude"
+            return is_a
+
+        for sh in eligible_cands:
+            sh.anime = _calcola_anime(sh)
+
         batch_semi_primaries = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
         batch_medium_primaries = [sh.medium for sh in eligible_cands]
-        batch_anime_primaries = [_calcola_anime(sh) for sh in eligible_cands]
+        batch_anime_primaries = [_filtro_anime_camminata(sh) for sh in eligible_cands]
 
         m_cands = len(eligible_cands)
         if medium is None:
             batch_semi_counterparts = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
             batch_medium_counterparts = ["series" if sh.medium == "movie" else "movie" for sh in eligible_cands]
-            batch_anime_counterparts = [_calcola_anime(sh) for sh in eligible_cands]
+            batch_anime_counterparts = [
+                _filtro_anime_camminata(sh, med_target=c_med)
+                for sh, c_med in zip(eligible_cands, batch_medium_counterparts)
+            ]
             all_batch_semi = batch_semi_primaries + batch_semi_counterparts
             all_batch_medium = batch_medium_primaries + batch_medium_counterparts
             all_batch_anime = batch_anime_primaries + batch_anime_counterparts
@@ -2101,9 +2175,15 @@ def scaffali(
         rbo_fusione = float(_param("ACCORPA_RBO_FUSIONE", 0.40))
         tau_stop = float(_param("SELEZIONE_TAU_STOP", 0.04))
 
+        def _label_dedup(sh: Shelf) -> str | None:
+            base_lbl = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+            if base_lbl and sh.medium == "movie" and sh.anime:
+                return f"{base_lbl}::anime"
+            return base_lbl
+
         cand_objs: list[CandidateShelf] = []
         for idx_c, sh in enumerate(eligible_cands):
-            label_c = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+            label_c = _label_dedup(sh)
             has_strong = any(
                 _tipo_forte(spec_validi[s_i]) is not None
                 for s_i in sh.seeds_indices
@@ -2145,7 +2225,7 @@ def scaffali(
         seen_colls: set[int] = set()
         for sh in chosen:
             covered_seeds.update(sh.seeds_indices)
-            label_c = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+            label_c = _label_dedup(sh)
             if label_c:
                 seen_tax_labels.add(label_c)
             if sh.dom_coll is not None and sh.dom_coll > 0:
@@ -2226,6 +2306,10 @@ def scaffali(
                 res_indices_globali = [
                     [indici_residui[j] for j in sh.seeds_indices] for sh in res_eligible
                 ]
+                res_anime = [
+                    (True if _calcola_anime(sh) else "exclude") if sh.medium == "movie" else None
+                    for sh in res_eligible
+                ]
                 res_recs = engine.raccomanda_multi(
                     [_semi_riga(g) for g in res_indices_globali],
                     cap=cand_cap,
@@ -2233,6 +2317,7 @@ def scaffali(
                     esclusi=tutti_esclusi,
                     tono=tono,
                     complessita=complessita,
+                    anime=res_anime,
                     kids=kids,
                     base=r_profilo,
                     base_peso=profilo_peso,
@@ -2281,6 +2366,8 @@ def scaffali(
                     if stopped_by_tau or len(chosen) >= int(n):
                         continue
                     label_res = sh.matched_entry or (sh.nome if sh.nome_fonte in FONTI_NOMINATE else None)
+                    if label_res and sh.medium == "movie" and _calcola_anime(sh):
+                        label_res = f"{label_res}::anime"
                     if label_res and label_res in seen_tax_labels:
                         continue
                     if sh.dom_coll is not None and sh.dom_coll > 0 and sh.dom_coll in seen_colls:
@@ -2421,7 +2508,10 @@ def scaffali(
                 esclusi=tutti_esclusi,
                 tono=tono,
                 complessita=complessita,
-                anime=[sh.anime for sh in mini_cands],
+                anime=[
+                    (True if sh.anime else "exclude") if sh.medium == "movie" else sh.anime
+                    for sh in mini_cands
+                ],
                 kids=kids,
                 base=r_profilo,
                 base_peso=profilo_peso,
