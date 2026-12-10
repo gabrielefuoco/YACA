@@ -915,6 +915,7 @@ def esegui_scaffali(
             "confidenza": round(float(sh.confidenza), 3),
             "medium": str(sh.medium),
             "anime": bool(getattr(sh, "anime", False)),
+            "solo_watchlist": bool(getattr(sh, "solo_watchlist", False)),
             "slot": int(sh.slot_position),
             "semi_rappresentativi": semi_rappresentativi_out,
             "semi_membri": semi_membri_out,

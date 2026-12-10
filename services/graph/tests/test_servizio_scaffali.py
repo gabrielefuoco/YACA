@@ -432,6 +432,7 @@ def test_schema_risposta_esatto(sangam456_seeds):
         "confidenza",
         "medium",
         "anime",
+        "solo_watchlist",
         "slot",
         "semi_rappresentativi",
         "semi_membri",
@@ -453,6 +454,7 @@ def test_schema_risposta_esatto(sangam456_seeds):
         assert isinstance(sh["confidenza"], float)
         assert isinstance(sh["medium"], str)
         assert isinstance(sh["anime"], bool)
+        assert isinstance(sh["solo_watchlist"], bool)
         assert isinstance(sh["slot"], int)
         assert isinstance(sh["semi_rappresentativi"], list)
         assert isinstance(sh["semi_membri"], list)
@@ -714,20 +716,20 @@ def test_completezza_semi_membri_e_rappresentativi(warnok_seeds):
 
 
 # ------------------------------------------------------------------------------
-# 13. PASSATA RESIDUA: i semi che il floor scartava non spariscono più
+# 13. RIMOZIONE PASSATA RESIDUA (v3-05): solo mini-righe per loved/liked isolati
 # ------------------------------------------------------------------------------
-def test_passata_residua_aumenta_copertura_e_righe(carverclan_seeds, monkeypatch):
-    """Spegnendo la passata residua la copertura scende: è la prova che serve davvero."""
+def test_passata_residua_rimossa_solo_righe_valide_e_minirighe(carverclan_seeds):
+    """Con la passata residua rimossa, tutte le righe servite hanno titoli validi del proprio medium."""
     from graph import parametri as P
 
-    con = servizio.esegui_scaffali({"semi": carverclan_seeds})[1]
-    monkeypatch.setattr(P, "RESIDUI_MAX_RIGHE", 0)
-    senza = servizio.esegui_scaffali({"semi": carverclan_seeds})[1]
+    assert not hasattr(P, "RESIDUI_MAX_RIGHE")
+    assert not hasattr(P, "RESIDUI_FLOOR")
+    assert not hasattr(P, "RESIDUI_JACCARD_ACCORPA")
 
-    assert len(con["scaffali"]) >= len(senza["scaffali"])
-    assert con["statistiche"]["semi_coperti"] >= senza["statistiche"]["semi_coperti"]
-    # La passata residua non inventa righe vuote: ogni riga servita ha titoli del suo medium.
-    for sh in con["scaffali"]:
+    status, res = servizio.esegui_scaffali({"semi": carverclan_seeds})
+    assert status == 200
+    assert res["scaffali"]
+    for sh in res["scaffali"]:
         assert sh["titoli"], f"riga vuota: {sh['catalog_id']}"
         assert all(t["medium"] == sh["medium"] for t in sh["titoli"])
 
