@@ -258,17 +258,17 @@ def test_i_semi_ignorati_contribuiscono_ma_non_mescolano_i_medium(engine):
 # ---------------------------------------------------------------- i nomi
 
 def test_la_regola_1_vince_sulla_tassonomia():
-    """Regola 1 (keyword condivise sui primi 20 titoli) vince su Regola 2 (tassonomia) e non usa token fuori mappa."""
+    """Regola 1 (keyword condivise sulla testa della riga) vince su Regola 2 (tassonomia) e non usa token fuori mappa."""
     from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster
 
     # Caso {House of the Dragon, Wonder Man}: senza Regola 1 la vecchia maggioritaria lo chiamava
-    # «Sitcom animate»; con Regola 1 i primi 20 titoli condividono MCU (10/20) e Dal fumetto (11/20),
-    # mentre `aftercreditsstinger` (16/20, fuori mappa) non deve MAI comparire nel nome.
+    # «Sitcom animate»; con Regola 1 i primi 8 titoli (NAMING_KW_TOP_TITOLI=8) condividono MCU (4/8)
+    # e Dal fumetto (5/8), mentre `aftercreditsstinger` (8/8, fuori mappa) non deve MAI comparire.
     titoli_kws = (
-        [{"marvel cinematic universe (mcu)", "based on comic", "aftercreditsstinger"}] * 10
+        [{"marvel cinematic universe (mcu)", "based on comic", "aftercreditsstinger"}] * 4
         + [{"based on comic", "aftercreditsstinger"}]
-        + [{"aftercreditsstinger"}] * 5
-        + [set()] * 4
+        + [{"aftercreditsstinger"}] * 3
+        + [{"marvel cinematic universe (mcu)"}] * 8
     )
     ev = {
         "size": 2,
