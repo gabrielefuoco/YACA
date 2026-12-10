@@ -428,3 +428,42 @@ scriva in log: numero di semi, cluster con dimensioni, esiti di `_staple_diet_sp
 loro `catalog_id` e `seeds_indices`. Una riga di codice, un riavvio, una richiesta reale: da lì il caso si
 vede invece di dedurlo. **Tre ricostruzioni sintetiche di fila hanno sbagliato tutte** — è il segnale che il
 metodo giusto non è un'altra ricostruzione.
+
+## E26 · Avatar: **riprodotto** con i semi veri, e non era lo split staple-diet (11/12/2026)
+Semi ricostruiti dal database di produzione (MongoDB `yaca`): **22 visioni** (`WatchHistory`, tutte `source:
+trakt`, segnale `watched`) + **80 item di libreria attivi** (`UserLibraryItem`, 155 dei 235 sono `removed`)
+= **39 semi** che entrano nel canone. Eseguito `scaffali` con quelli:
+
+```
+=== movie: 5 righe
+   yaca_76600_movie  Supereroi                              tit=60  mini=False  semi=2
+   yaca_73_movie     Neo-noir                               tit=60  mini=False  semi=2
+   yaca_83533_movie  Perché hai visto Avatar: Fuoco e ce…   tit=20  mini=True   semi=1
+   yaca_1266798_movie Perché hai visto Chien 51             tit=20  mini=True   semi=1
+   yaca_872585_movie  Perché hai visto Oppenheimer          tit=20  mini=True   semi=1
+```
+
+**Riprodotto esattamente come in produzione** (60 + 20). Ma il colpevole **non è `_staple_diet_split`**:
+nessun cluster qui supera i 25 semi, quindi la valvola non scatta. Il fatto vero è che
+`cluster_correlation` **ha isolato `movie:83533`**, e il paracadute dei profili corti (E20) gli ha dato la
+sua riga da 20 — perché `len(chosen)=2 < MINIRIGHE_FLOOR_RIGHE=5`.
+
+**Perché lo isola se `S = 0,1821 > θ = 0,14`?** Perché il Correlation Clustering è un'ottimizzazione
+**globale**, non una decisione a coppie: massimizza `Σ (S_ij − θ)·x_ij` sotto i vincoli di triangolo. Il
+margine della coppia Avatar è `0,1821 − 0,14 = **+0,042**`: un pelo sopra la soglia. Basta che 76600
+abbia un arco positivo verso un nodo che sta meglio con un altro gruppo, e il MILP **sacrifica** quella
+coppia per guadagnare di più altrove. Un legame al rango 1 reciproco con peso 3,77 nel grafo viene
+trattato come un arco qualsiasi appena sopra soglia.
+
+**Conseguenza sulla correzione**: non basta proteggere la coppia nello split (quello era il sospetto
+sbagliato). La protezione va messa **dentro il clustering**: un vincolo che renda non-negoziabili le
+coppie forti — legame reciproco al rango 1-3 nel grafo, oppure stessa `COLL`. È lo stesso rimedio che
+avevo proposto come "A", ma applicato un livello più a monte.
+
+**Nota di metodo**: il paracadute dei profili corti (E20) ha reso **visibile** un difetto che altrimenti
+sarebbe stato silenzioso — il seme sarebbe semplicemente sparito. Il guadagno misurato in E20 (+0,0074 di
+`ndcg_2d`) è reale, ma la sua prima conseguenza pratica è stata di esibire questo caso.
+
+**Dato collaterale, sul modulo libreria**: `watchhistories` contiene 22 documenti in tutto il database, tutti
+`source: trakt`, tutti `watched`; **nessun `loved` e nessun `liked` in tutta la collezione**. I segnali forti
+da Stremio non arrivano.
