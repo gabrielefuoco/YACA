@@ -191,3 +191,23 @@ correggerlo bisognerebbe ricostruire — l'opzione che il Senior stesso giudica 
 Conseguenza operativa: il grafo risponde legittimamente «chi guarda questo guarda anche quello». Se si vuole
 il tema, la strada a costo zero è un **riordino semantico confinato al bacino PPR** (`rerank_semantico_bacino`,
 +1-2 ms, zero artefatti), da misurare sul banco con `ilsc_8` — non una ricostruzione.
+
+## E18 · Il 45% di nomi duplicati: scomposto, era per metà un artefatto della metrica (10/12/2026)
+**Provato** (la diagnostica che il Senior chiede in §1): per ogni coppia di righe con lo stesso nome, il RBO
+tra i loro top-20 titoli, il medium, la fonte del nome. 60 utenti Trakt, artefatti di produzione.
+
+| | codice vecchio (pre-v3) | **codice attuale** |
+|---|---|---|
+| coppie omonime | 234 | **45** |
+| di cui **stesso medium** | 54,7% | **0,0%** |
+| RBO mediana fra le omonime | 0,000 | 0,000 |
+| coppie con RBO ≥ 0,25 | **0,0%** | **0,0%** |
+| fonti | keyword/keyword 94% | keyword 26 · tassonomia 10 · miste 9 |
+
+**Verdetto**: le due domande del Senior hanno una risposta sola. (a) **Non è ridondanza**: RBO mediana 0,000,
+nessuna coppia sopra 0,25 — le righe sono diverse e hanno preso la stessa etichetta. (b) **Il fix del naming ha
+già risolto i duplicati nello stesso medium** (54,7% → **0%**): le 45 coppie che restano sono **tutte
+film+serie**, e non si vedono mai insieme perché ogni richiesta è di un medium solo.
+**Conseguenza sulla metrica**: `name_dup_rate` va contata **per medium**; com'era (per profilo, su entrambi i
+medium) misurava un difetto che in produzione non esiste. Il 45% dell'handoff 3 era metà vecchio codice e metà
+metrica sbagliata.
