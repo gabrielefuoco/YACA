@@ -821,8 +821,8 @@ def test_miniriga_isolato_loved_e_liked(monkeypatch):
     assert mini_liked.is_miniriga is True
 
 
-def test_miniriga_isolato_library_e_watched_non_producono_nulla(monkeypatch):
-    """Un seme isolato `library` o `watched` NON genera alcuna mini-riga."""
+def test_miniriga_isolato_library_non_produce_mai_nulla(monkeypatch):
+    """Un seme isolato `library` NON genera MAI una mini-riga: una lista di desideri non e' un gusto."""
     eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
     semi = (
         [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
@@ -834,11 +834,39 @@ def test_miniriga_isolato_library_e_watched_non_producono_nulla(monkeypatch):
     )
 
     serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
-    assert len(serviti) == 2
-    assert all(not sh.is_miniriga for sh in serviti)
     membri_tutti = {m["tmdbId"] for sh in serviti for m in sh.semi_membri}
-    assert 110 not in membri_tutti
-    assert 111 not in membri_tutti
+    assert 110 not in membri_tutti, "un seme `library` non deve mai finire in una riga"
+    # 2 cluster + il paracadute per il `watched` isolato (il profilo ha 2 righe < floor):
+    assert len(serviti) == 3
+    assert sum(1 for sh in serviti if sh.is_miniriga) == 1
+    assert 111 in membri_tutti
+
+
+def test_miniriga_watched_scatta_solo_sotto_il_floor_righe(monkeypatch):
+    """Il paracadute dei profili corti: un `watched` isolato riceve "Perché hai visto X" SOLO se il
+    profilo ha prodotto meno di `MINIRIGHE_FLOOR_RIGHE` righe.
+
+    Sostituisce la vecchia passata `RESIDUI_*`, che sullo strato corto dava +0.0029 di `ndcg_2d`
+    solo perche' `is_tiny_profile` scattava sul sottoinsieme residuo e creava righe singleton — un
+    bug travestito da guadagno (esperimenti.md E20).
+    """
+    from graph import parametri as P
+
+    assert int(P.MINIRIGHE_FLOOR_RIGHE) == 5
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+
+    # PROFILO CORTO: un solo cluster (2 semi) + un `watched` isolato -> il paracadute lo serve.
+    semi_corti = [
+        {"key": "movie:100", "plays": 1.0, "eta_giorni": 10.0},
+        {"key": "movie:101", "plays": 1.0, "eta_giorni": 11.0},
+        {"key": "movie:111", "tipo": "watched", "plays": 3.0, "eta_giorni": 2.0},
+    ]
+    corti = scaffali(eng, semi_corti, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert any(sh.is_miniriga for sh in corti), "sul profilo corto il watched isolato deve avere la sua riga"
+    mini = [sh for sh in corti if sh.is_miniriga]
+    assert len(mini) == 1
+    assert mini[0].nome.startswith("Perché hai visto"), mini[0].nome
+    assert 111 in {m["tmdbId"] for m in mini[0].semi_membri}
 
 
 def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):

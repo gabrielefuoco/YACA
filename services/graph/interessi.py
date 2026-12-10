@@ -1940,6 +1940,43 @@ def _tipo_forte(spec: Any) -> str | None:
     return None
 
 
+def _tipo_visto(spec: Any) -> str | None:
+    """Restituisce `'watched'` se il seme e' un titolo visto senza segnale forte, altrimenti `None`.
+
+    Serve SOLO al paracadute dei profili corti (vedi `MINIRIGHE_FLOOR_RIGHE`): su un profilo con
+    meno di 5 righe, dopo i cluster restano semi isolati e senza di loro il profilo non riceve
+    nulla. NON riapre la porta ai semi `library` (una lista di desideri non e' un gusto) e non
+    tocca il comportamento dei profili pieni.
+    """
+    segnali: set[str] = set()
+
+    def _raccogli(val: Any) -> None:
+        if val is None:
+            return
+        if isinstance(val, str):
+            x = val.strip().lower()
+            if x:
+                segnali.add(x)
+        elif isinstance(val, (list, tuple, set)):
+            for elem in val:
+                if isinstance(elem, dict):
+                    _raccogli(elem.get("type", elem.get("tipo")))
+                    if "signals" in elem:
+                        _raccogli(elem.get("signals"))
+                else:
+                    _raccogli(elem)
+
+    if isinstance(spec, dict):
+        _raccogli(spec.get("tipo"))
+        _raccogli(spec.get("tipi"))
+        _raccogli(spec.get("signals"))
+    elif isinstance(spec, (tuple, list)) and len(spec) >= 3:
+        _raccogli(spec[2])
+    if "library" in segnali and "watched" not in segnali:
+        return None
+    return "watched" if "watched" in segnali else None
+
+
 def scaffali(
     engine: Engine,
     semi: Sequence[Any],
@@ -2348,6 +2385,14 @@ def scaffali(
     # ==========================================================================================
     max_minirighe = int(_param("MINIRIGHE_MAX", 3))
     cap_miniriga = int(_param("MINIRIGHE_CAP", 20))
+    # PARACADUTE PER I PROFILI CORTI (sostituisce la vecchia passata `RESIDUI_*`, che funzionava
+    # solo grazie a un bug: `is_tiny_profile` scattava sul sottoinsieme residuo, portava
+    # `min_cluster_size` a 1 e creava righe singleton da un seme `watched`). Qui la regola e'
+    # esplicita e dichiarata: se il profilo ha prodotto meno di `MINIRIGHE_FLOOR_RIGHE` righe, anche
+    # i semi `watched` isolati (mai `library`) possono ricevere una mini-riga, con nome onesto
+    # "Perché hai visto X". Sui profili pieni non cambia nulla.
+    floor_righe = int(_param("MINIRIGHE_FLOOR_RIGHE", 5))
+    consenti_visti = len(chosen) < floor_righe
     posti_liberi = max(0, int(n) - len(chosen))
     quota_minirighe = min(max_minirighe, posti_liberi)
 
@@ -2366,14 +2411,19 @@ def scaffali(
                 continue
             tipo_f = _tipo_forte(spec_validi[i])
             if tipo_f is None:
-                continue
+                if not consenti_visti:
+                    continue
+                tipo_f = _tipo_visto(spec_validi[i])
+                if tipo_f is None:
+                    continue
             r_row = righe_arr[i]
             t_id = int(chiavi[i].split(":")[1]) if ":" in chiavi[i] else int(r_row)
             cat_id = f"yaca_{t_id}_{m_type}"
             if cat_id in seen_catalog_ids:
                 continue
             chiavi_mini_viste.add(chiavi[i])
-            chiave_ord = (0 if tipo_f == "loved" else 1, -float(plays_arr[i]), _eta_ordinabile(eta_arr[i]), i)
+            prio = {"loved": 0, "liked": 1, "watched": 2}[tipo_f]
+            chiave_ord = (prio, -float(plays_arr[i]), _eta_ordinabile(eta_arr[i]), i)
             candidati_mini.append((chiave_ord, i, tipo_f, m_type, t_id))
 
         if candidati_mini:
@@ -2383,7 +2433,11 @@ def scaffali(
                 r_row = righe_arr[i]
                 titolo_seme = str(titles[r_row]) if titles is not None else chiavi[i]
                 anno_seme = int(years[r_row]) if years is not None else 0
-                prefisso_nome = "Perché hai amato" if tipo_f == "loved" else "Perché ti è piaciuto"
+                prefisso_nome = {
+                    "loved": "Perché hai amato",
+                    "liked": "Perché ti è piaciuto",
+                    "watched": "Perché hai visto",
+                }[tipo_f]
                 nome_mini = f"{prefisso_nome} {titolo_seme}"
                 cat_id = f"yaca_{t_id}_{m_type}"
                 eta_val = float(eta_arr[i])

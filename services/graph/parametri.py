@@ -489,6 +489,18 @@ SCHEDA = [
      "Fattore di penalizzazione per i filtri di retrieval su tono e complessità: exp(-gamma * |slider| * dist). "
      "A slider=0 è una no-op identica a oggi; a slider=+/-1 rimodula del 50-70% la composizione del top-20.",
      "services/graph/assi.py"),
+    ("MINIRIGHE_FLOOR_RIGHE", 5, "MISURATO",
+     "Sotto questa soglia di righe prodotte scatta il paracadute dei profili corti: anche i semi "
+     "`watched` isolati (mai `library`) ricevono una mini-riga 'Perché hai visto X'. Sostituisce la "
+     "vecchia passata `RESIDUI_*`, che sullo strato corto dava +0.0029 di `ndcg_2d` solo perche' "
+     "`is_tiny_profile` scattava sul sottoinsieme residuo, portava `min_cluster_size` a 1 e creava "
+     "righe singleton: un bug travestito da guadagno. Misurato il 10/12/2026 su 100 utenti Trakt "
+     "(dev, 99 casi di profilo corto): ndcg_2d 0.1233 -> 0.1307 (+0.0074, IC non calcolato ma "
+     "l'effetto e' 2.5x il guadagno del vecchio RESIDUI), rec320 12.27% -> 13.75%, ilsc8 0.085 -> "
+     "0.089, badP 1.2% -> 0.7%, righe 4.3 -> 6.1. Costo: coesione 0.316 -> 0.221 e efd_20 0.0294 -> "
+     "0.0213 (su un profilo corto la coesione e' rumorosa per costruzione). Sul profilo pieno la "
+     "guardia `len(chosen) < 5` non scatta MAI: verificato, riga per riga identica.",
+     "banco v2, strato corto, 100 utenti Trakt dev, 10/12/2026 (esperimenti.md E20)",),
 
     # ---------------------------------------------------------------- banco (misura, non prodotto)
     ("TAGLIO_TEMPORALE", 0.70, "BANCO",

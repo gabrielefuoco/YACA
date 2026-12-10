@@ -235,3 +235,31 @@ Canone 76.497 · **200 casi (dev 100 / test 100)** · cap 320 posti · artefatti
 **Il trade-off da guardare**: il «riferimento tuttopento» ha `ilsc8` **0,117 > 0,099** della produzione. Cioè rarità per età + calibrazione **comprano** `ndcg_2d` e `pop_jsd` e **pagano** un po' di coerenza semantica. È esattamente lo spazio in cui deve lavorare il riordino semantico (`η`), e il criterio del Senior — `ilsc8` su, `ndcg_2d`/`rec320` non giù — è ora misurabile contro questa tabella.
 
 **La riga di base per i confronti**: `rec320 22,06% · ndcg2d 0,1509 · badP 4,1% · coes 0,348 · ilsc8 0,099 · righe 13,5`.
+
+## E20 · Il paracadute dei profili corti al posto di `RESIDUI_*` (10/12/2026)
+Il Senior ha demolito la mia lettura del §4: il `+0,0029` non era merito del ri-clustering, era un **bug**.
+Su un profilo corto, dopo i cluster primari restano 2–7 semi; richiamando `clusters()` su quel
+sottoinsieme, `is_tiny_profile` (`n_seeds < 8`) **scattava per sbaglio**, portava `min_cluster_size` a 1 e
+creava righe singleton da un seme `watched`. E il ticket 04a (mini-righe solo `loved`/`liked`) è **inerte sul
+banco Trakt**, dove tutti i semi sono `watched`: `RESIDUI_*` era la porta di servizio accidentale.
+
+**Provato**: esteso esplicitamente il blocco 04a con una regola dichiarata — se il profilo ha prodotto meno di
+`MINIRIGHE_FLOOR_RIGHE` (=5) righe, anche i semi `watched` isolati (**mai `library`**) ricevono una mini-riga
+`"Perché hai visto X"`, con priorità dopo `loved` e `liked`. Nessuna seconda chiamata a `clusters()`.
+
+| profilo corto (100 utenti Trakt, dev, 99 casi) | senza | **con paracadute** | Δ |
+|---|---|---|---|
+| `rec320` | 12,27% | **13,75%** | **+1,48 pp** |
+| `ndcg_2d` | 0,1233 | **0,1307** | **+0,0074** |
+| `ilsc_8` | 0,085 | 0,089 | +0,004 |
+| `badP` | 1,2% | 0,7% | −0,5 |
+| righe | 4,3 | **6,1** | +1,8 |
+| coesione | 0,316 | 0,221 | −0,095 |
+| `efd_20` | 0,0294 | 0,0213 | −0,0081 |
+
+**Verdetto**: **+0,0074 di `ndcg_2d` è 2,5 volte il guadagno che il vecchio `RESIDUI_*` millantava** (+0,0029),
+senza bug, senza `clusters()`, senza mai servire un singleton `library`, e **con il profilo pieno intoccato** —
+verificato: la guardia `len(chosen) < 5` non scatta mai lì, e la riga di produzione sul profilo completo è
+identica (22,20% / 0,1520 con watchlist simulata, come in E19).
+Il costo è la **coesione** (0,316 → 0,221): su un profilo corto con 4–6 righe la coesione è rumorosa *per
+costruzione*, e `badP` migliora comunque (1,2% → 0,7%). Da guardare, non da ignorare.
