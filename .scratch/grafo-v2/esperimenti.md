@@ -172,3 +172,22 @@ aveva **rinominato** l'artefatto servito (`metadati-canone.npz` → `.old`): se 
 quei minuti, il motore avrebbe degradato in silenzio. Ripristinato subito.
 **Regola nuova**: le build di artefatto si fanno **in locale**; sul mate si carica solo il risultato, e il
 rename dell'artefatto servito va fatto **solo quando il nuovo è pronto e verificato**.
+
+## E16 · La potatura: il tema è già perso prima, non è il taglio top-16 (10/12/2026)
+**Provato** (su indicazione del Senior §1, test da 2 minuti): quanti dei **top-20 vicini semantici** (coseno
+TF-IDF delle keyword) di un titolo sopravvivono in `vicini-top100`, in `pota-32` e in `pota-16`; campione
+casuale di 274 titoli del canone, artefatti di produzione.
+
+| dove | sopravvive |
+|---|---|
+| `vicini-top100` (top-100 non potato) | **59,0%** |
+| `pota-32` (ricavabile in 2 s da `vicini-top100`) | 31,5% |
+| `pota-16` (quello servito) | **23,0%** |
+
+**Verdetto: non si ricostruisce il grafo, e non serve alzare `pota`.** Il taglio top-16 costa **8,4 punti**
+di vicinato semantico; il **41,0%** del tema è già perso **prima**, dentro il top-100 prodotto dal mixer RRF.
+Quindi il difetto non è la potatura: è che le co-visioni pesano più di `KWSEM` nella fusione, e per
+correggerlo bisognerebbe ricostruire — l'opzione che il Senior stesso giudica ad alto rischio.
+Conseguenza operativa: il grafo risponde legittimamente «chi guarda questo guarda anche quello». Se si vuole
+il tema, la strada a costo zero è un **riordino semantico confinato al bacino PPR** (`rerank_semantico_bacino`,
++1-2 ms, zero artefatti), da misurare sul banco con `ilsc_8` — non una ricostruzione.
