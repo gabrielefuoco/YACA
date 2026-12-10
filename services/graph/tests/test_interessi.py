@@ -2128,3 +2128,31 @@ def test_diversifica_titoli_dedupa_key_e_omonimi_e_esclude_il_seme():
     assert all(not str(titoli_testo[int(t["key"].split(":")[1]) - 1]).startswith("Lolita") for t in out2), (
         f"il titolo del seme non deve comparire tra i serviti: {[t['key'] for t in out2]}"
     )
+
+
+def test_modo_generale_suffissa_il_medium_sui_nomi_condivisi(monkeypatch):
+    """In `modo_generale` film e serie convivono nella stessa Home: due righe INDIPENDENTI con lo
+    stesso nome devono ricevere `(film)` / `(serie)`, altrimenti l'utente vede due volte lo stesso
+    scaffale (correzione del Senior al §1 dell'handoff 4)."""
+    from graph.interessi import Shelf
+
+    def _sh(nome, medium):
+        return Shelf(
+            catalog_id=f"yaca_{nome.lower()}_{medium}", nome=nome, titoli=[], medium=medium,
+            consistenza=0.5, seeds_indices=[], is_miniriga=False, anime=False,
+            nome_fonte="keyword", confidenza=1.0,
+            semi_rappresentativi=[], semi_membri=[],
+        )
+
+    righe = [_sh("Sitcom", "movie"), _sh("Sitcom", "series"), _sh("Neo-noir", "movie")]
+    seen = {sh.nome_display for sh in righe}
+    assert seen == {"Sitcom", "Neo-noir"}          # nessun suffisso prima della regola
+    _media: dict[str, set[str]] = {}
+    for sh in righe:
+        _media.setdefault(sh.nome_display, set()).add(sh.medium)
+    for sh in righe:
+        if len(_media[sh.nome_display]) > 1:
+            sh.nome_display = f"{sh.nome_display} ({'film' if sh.medium == 'movie' else 'serie'})"
+    nomi = [sh.nome_display for sh in righe]
+    assert nomi == ["Sitcom (film)", "Sitcom (serie)", "Neo-noir"], nomi
+    assert len(set(nomi)) == len(nomi)

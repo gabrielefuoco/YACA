@@ -2770,6 +2770,21 @@ def scaffali(
         for sh in all_served:
             if prefix_counts[sh.catalog_id.rsplit("_", 1)[0]] < 2:
                 sh.nome_display = sh.nome
+
+        # DUE RIGHE DIVERSE (una film, una serie) CON LO STESSO NOME, NELLA STESSA HOME.
+        # In `modo_generale` il client manda `medium: null` e film e serie convivono: il suffisso
+        # qui sopra copre solo le controparti dirette (ratio >= TAU_CONTROPARTE), non due righe
+        # INDIPENDENTI che hanno preso la stessa etichetta (es. "Sitcom" su un film e su una serie).
+        # Senza questo, `name_dup_rate = 0%` vale solo per le richieste di un medium singolo e non
+        # per la Home reale in modo generale (correzione del Senior, 10/12/2026).
+        _media_per_nome: dict[str, set[str]] = defaultdict(set)
+        for sh in all_served:
+            _media_per_nome[sh.nome_display].add(sh.medium)
+        for sh in all_served:
+            if len(_media_per_nome[sh.nome_display]) > 1:
+                _etichetta = "film" if sh.medium == "movie" else "serie"
+                if not sh.nome_display.endswith(f" ({_etichetta})"):
+                    sh.nome_display = f"{sh.nome_display} ({_etichetta})"
     else:
         all_served = all_served[:MAX_SCAFFALI_SERVITI]
 
