@@ -232,12 +232,18 @@ def genera_blind_ab(
     title_of: Mapping[str, str] | None = None,
     cronologia: str = "",
     descrizione: str = "",
+    swap: bool | None = None,
 ) -> tuple[str, dict[str, str]]:
     """Formatta un confronto cieco A vs B con permutazione deterministica.
     Restituisce (markdown_cieco, chiave_svelamento).
     """
-    h = int(hashlib.sha256(f"{salt}|{profilo_id}".encode("utf-8")).hexdigest()[:8], 16)
-    swap = (h % 2) == 1
+    # Se il chiamante passa `swap`, si usa quello: e' l'assegnazione BILANCIATA calcolata su tutti
+    # i profili (meta' per lato). Il lancio di moneta indipendente qui sotto non garantisce nulla:
+    # con salt `exp-2026-12-11-v6` e 9 profili tutti e 9 gli hash sono usciti dispari, quindi A era
+    # sempre il candidato nuovo e il confronto NON era cieco (1 possibilita' su 512, ed e' capitata).
+    if swap is None:
+        h = int(hashlib.sha256(f"{salt}|{profilo_id}".encode("utf-8")).hexdigest()[:8], 16)
+        swap = (h % 2) == 1
     A, B = (righe_treat, righe_ctrl) if swap else (righe_ctrl, righe_treat)
     chiave = {"A": "nuovo" if swap else "attuale", "B": "attuale" if swap else "nuovo"}
 
@@ -1605,6 +1611,16 @@ def esegui_blind_ab_5_profili(
         f"Salt permutazione: `{salt}` · Segna `A`, `B` o `=` su ciascun profilo prima di leggere la chiave.",
         "",
     ]
+    # Assegnazione BILANCIATA: si ordinano i profili per hash del salt e si alterna A/B.
+    # Cosi' il cieco e' garantito al 50% per qualunque salt, e resta imprevedibile senza il salt.
+    ordine = sorted(
+        range(len(profili)),
+        key=lambda i: hashlib.sha256(
+            f"{salt}|{profili[i]['profilo_id']}".encode("utf-8")
+        ).hexdigest(),
+    )
+    swap_di = {profili[i]["profilo_id"]: (pos % 2 == 0) for pos, i in enumerate(ordine)}
+
     chiavi: dict[str, dict[str, str]] = {}
     for prof in profili:
         r_ctrl = _run_cfg(ctrl_cfg, prof)
@@ -1617,6 +1633,7 @@ def esegui_blind_ab_5_profili(
             title_of=title_of,
             cronologia=_cronologia_profilo(prof, title_of, years_of),
             descrizione=str(prof.get("descrizione", "")),
+            swap=swap_di[prof["profilo_id"]],
         )
         blocchi.append(md_p)
         chiavi[prof["profilo_id"]] = {**ch_p, "descrizione": prof["descrizione"]}

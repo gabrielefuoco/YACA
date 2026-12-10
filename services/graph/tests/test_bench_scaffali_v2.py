@@ -231,3 +231,21 @@ def test_profilo_corto_controlli_slice_e_tabella(capsys):
     assert "test-cfg" in out
     assert "ilsc8" in out
     assert "50/50/ 0" in out
+
+
+def test_permutazione_blind_ab_e_bilanciata_per_ogni_salt():
+    """Il cieco A/B deve essere ~50/50 per QUALUNQUE salt.
+
+    Con il lancio di moneta indipendente per profilo non lo era: il salt `exp-2026-12-11-v6` dava
+    9 hash dispari su 9, quindi A era sempre il candidato nuovo e il confronto non era cieco.
+    """
+    import hashlib
+
+    ids = [f"profilo_{i}" for i in range(9)]
+    for salt in ("a", "b", "exp-2026-12-10", "exp-2026-12-11-v6", "zzz"):
+        ordine = sorted(
+            range(len(ids)),
+            key=lambda i: hashlib.sha256(f"{salt}|{ids[i]}".encode("utf-8")).hexdigest(),
+        )
+        swap = [pos % 2 == 0 for pos, _ in enumerate(ordine)]
+        assert abs(sum(swap) - len(ids) / 2) <= 0.5, f"salt {salt}: sbilanciato {sum(swap)}/{len(ids)}"

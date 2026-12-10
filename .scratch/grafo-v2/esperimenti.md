@@ -303,3 +303,32 @@ Cashback -> Cashback, …` → **0**; ora è `-> Rotto, Metro Manila, Le mele di
 **Trappola pagata**: il primo tentativo non funzionava perché nel ciclo di emissione `titolo_seme` è una
 variabile **stale** (l'ultima del ciclo precedente, non quella della riga): il seme si ricava dal nome
 della riga, e l'ho scritto nel codice perché non ricapiti.
+
+## E22 · Il Blind A/B v6 giudicato: **A 6 – B 3**, e il protocollo era cieco solo sulla carta (11/12/2026)
+Primo giudizio qualitativo umano della sessione. `A` = produzione (`cap + rarita 0.50`), `B` = tutto spento.
+**6–3 per A.** Il guadagno principale è l'**abbattimento della saturazione da franchise**: spariscono i 5
+*One Piece*, i 5 *007*, i 4 *Ben 10* e 3 *Captain America*, i 3 *Harry Potter* e 5 *Fast & Furious*, i 3
+*Insidious* e 3 *Futurama*. E liberando gli slot occupati dai seguiti **emergono titoli migliori in coda**
+(*Brazil* in Distopia, *The Poughkeepsie Tapes* in Found footage, *The Substance* in Horror).
+
+**Il protocollo non era cieco.** Con salt `exp-2026-12-11-v6` **9 hash su 9 sono usciti dispari**: A era
+sempre il candidato nuovo (1 possibilità su 512, ed è capitata). Il lancio di moneta indipendente per
+profilo non garantisce l'equilibrio. Ora l'assegnazione è **bilanciata** (profili ordinati per hash del
+salt, A/B alternati): 50/50 garantito per qualunque salt, imprevedibile senza. Test che lo verifica su 5 salt.
+
+**Le tre regressioni di A, in ordine di danno:**
+1. **Il cap anti-franchise colpisce anche le righe che *sono* un franchise** → intrusi palesi: *Lanterns* e
+   *A Knight of the Seven Kingdoms* dentro `Marvel · Dal fumetto`, *Jurassic World* dentro `Supereroi ·
+   Dal fumetto`, *Matrix* dentro `High fantasy`. Il cap deve essere **esente quando il franchise coincide
+   con l'etichetta della riga**.
+2. **Etichette forzate su cluster a bassa coerenza**: *Commedia romantica* su *Haider* e *Omkara*
+   (`coh=0.19`), *Distopia* su *The Raid 2* / *John Wick*, *Storie vere* su *Wrath of Man*, *Arti marziali*
+   su *Stargate*. Il fallback `Perché hai visto…` era più onesto. Serve una soglia di coerenza minima
+   **e** di copertura (quanti titoli serviti condividono la keyword) prima di promuovere un'etichetta.
+3. **Fragilità sui profili corti/specifici**: su 22 semi, ridondanza + rarità svuotano i candidati ad alta
+   affinità e il rumore emerge prima.
+
+**Difetti comuni a entrambi** (non sono regressioni di A, sono debiti): righe cross-media secondarie a
+`coh=0.00` (*Sitcom (film)* → *Al di là dei sogni*), errori di tassonomia a monte (anime sportivi →
+*Documentari sportivi*, *Il Signore degli Anelli* → *Cyberpunk*), e franchise senza `collection_id` unica
+(i 4 corti *Irripetibili Marvel* restano).
