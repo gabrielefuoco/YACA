@@ -98,3 +98,38 @@ persi `.cache/` (1,3 GB di Trakt, DuckDB TMDB, MovieLens) e `collocatore/` local
 `assi-canone`, `kw-tfidf`, `keyword-bambini` e il campione Trakt da 180 utenti. I 4.452 utenti Trakt non sono
 ricostruibili (Trakt risponde **403** sulla cronologia pubblica) → 26 test ora skip dichiarati (ticket 11).
 **Verdetto**: mai junction dentro un worktree da integrare; rimuoverle **prima** di `integrate`.
+
+## E12 · Lo stato dopo 03+04a+06+07+12 (09/12/2026)
+**Cosa c'è dentro main**: Correlation Clustering (03), mini-righe per `loved`/`liked` isolati (04a), rarità per
+coorte d'età + `Q` asimmetrico + popolarità calibrata per utente (06), naming a tre regole sulla testa
+(`NAMING_KW_TOP_TITOLI = 8`) (07), pre-merge delle saghe (12), fusione dei rami (13).
+
+**Come**: banco v2, 40 casi, artefatti di produzione; e la sonda `righe_vere.py` sul profilo reale.
+
+| configurazione | rec320 | recCom | ndcg2d | testa | popJSD | coesione | badP | righe |
+|---|---|---|---|---|---|---|---|---|
+| **baseline precedente** (E06) | 22,28% | 19,96% | 0,1423 | 35,7% | 0,0275 | 0,183 | **68,5%** | 13,7 |
+| **main nuovo** | **23,35%** | **23,27%** | **0,1597** | **43,6%** | **0,0133** | **0,314** | **7,3%** | 14,1 |
+| RAND-CLUST (controllo) | 20,87% | 20,71% | 0,1216 | 43,1% | 0,0137 | 0,027 | 91,9% | 14,1 |
+| POP-ONLY (controllo) | 21,77% | 21,10% | 0,1355 | 97,1% | 0,306 | 0 | 0% | 16,0 |
+
+**Verdetto**: meglio della baseline **su ogni asse**. In particolare `slot-testa` 43,6% contro il 44,8% che gli
+utenti guardano davvero: la calibrazione per utente sta facendo esattamente il suo mestiere (E02), dove il γ
+globale sbagliava. `pop_jsd` dimezzato. Le righe con una coppia estranea: da due su tre a una su quattordici.
+
+**Le righe del profilo reale** (film): `Marvel · Dal fumetto` (Avatar 2 e 3 **insieme**: il pre-merge funziona)
+· `Animazione 3D` · **`Neo-noir`** (AHX + Léon → Lock & Stock, I soliti sospetti, Seven, **Fight Club, Pulp
+Fiction**, Snatch, Blow) · `Perché hai amato Chien 51` · **`Perché ti è piaciuto Oppenheimer`** (Tenet,
+Interstellar, EEAAO, Babylon, I due papi, Green Book). Serie: `Sitcom` · `Dal fumetto · Supereroi` ·
+**`Perché hai amato Robin Hood`** (King & Conqueror, I pilastri della Terra, Spartacus, Outlander, Domina) ·
+`Perché ti è piaciuto Avatar - La leggenda di Aang`.
+
+**Le tre righe che il proprietario contestava, risolte**: Harry Potter è uscito dalla riga con AHX/Léon (ora
+`Neo-noir`, pura); `Oppenheimer` ha una riga sua e non è più mescolato agli Avatar; `Alex Cross` è uscito dalla
+riga di Robin Hood (ora solo medioevo).
+
+**Difetto che resta, ed è una decisione di prodotto**: la riga `Animazione d'autore` (La tomba delle lucciole,
+Paprika, Il ragazzo e l'airone) **viene calcolata e poi svuotata** dal filtro `anime: "exclude"` del modo
+`film`: i film d'animazione sono marcati `ANIME`. Con il filtro spento esce allo slot 1. Opzioni: (a) nel modo
+`film` escludere gli anime **serie** e non i film d'animazione; (b) considerare l'animazione una modalità a sé;
+(c) lasciare com'è e dichiarare che nel modo `film` l'animazione d'autore non compare.
