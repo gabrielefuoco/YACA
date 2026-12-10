@@ -44,6 +44,7 @@ from graph.interessi import (
     scaffali,
     jaccard,
 )
+from conftest import richiedi_storia
 
 
 # ==============================================================================
@@ -358,7 +359,7 @@ def test_real_chain_warnok_acceptance():
     from graph.interessi import scaffali
 
     engine = Engine.carica_transizione(pota=16)
-    k, righe, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    k, righe, plays, eta = richiedi_storia("warnok")
     semi_input = [
         {"key": k[i], "plays": plays[i], "eta_giorni": eta[i]}
         for i in range(len(k))
@@ -481,7 +482,7 @@ def test_vicini100_prototype_equivalence_20_seeds():
     W_vicini = carica_matrice_affinita()
 
     # Campione di 20 semi da warnok
-    k, righe_warnok, _, _ = K.storia_trakt("warnok", ordine="recente")
+    k, righe_warnok, _, _ = richiedi_storia("warnok")
     seeds = np.asarray(righe_warnok[:20], dtype=np.int64)
 
     # 1. Calcolo via artefatto compatto
@@ -581,7 +582,7 @@ def test_scaffali_latency_warnok_under_1_5s():
     from graph.interessi import scaffali
 
     engine = Engine.carica_transizione(pota=16)
-    k, righe, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    k, righe, plays, eta = richiedi_storia("warnok")
     semi_input = [
         {"key": k[i], "plays": plays[i], "eta_giorni": eta[i]}
         for i in range(len(k))

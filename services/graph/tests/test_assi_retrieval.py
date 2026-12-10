@@ -27,6 +27,7 @@ from graph import canon as K
 from graph.runtime import Engine
 from graph import servizio
 from graph import interessi as I
+from conftest import richiedi_storia
 
 
 @pytest.fixture(scope="module")
@@ -36,7 +37,7 @@ def engine() -> Engine:
 
 @pytest.fixture(scope="module")
 def warnok_seeds() -> list[dict]:
-    chiavi, _, plays, eta = K.storia_trakt("warnok", ordine="recente")
+    chiavi, _, plays, eta = richiedi_storia("warnok")
     return [
         {
             "key": str(k),

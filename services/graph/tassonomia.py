@@ -1,21 +1,34 @@
-"""tassonomia.py — Vocabolario controllato a 36 voci e motore di matching semantico.
+"""tassonomia.py — Vocabolario controllato a 36 voci e motore di naming a tre regole (Ticket 07).
 
 PERCHÉ ESISTE.
-Le euristiche legacy generavano nomi fragili basati su percentuali numeriche («87% Dramma»),
-token inglesi non tradotti («Period Drama», «Action & Adventure») o pattern autorali forzati («Regia di X»).
-Questo modulo realizza la denominazione semantica deterministica degli scaffali YACA:
-- un vocabolario controllato di 36 voci tematiche curate in italiano (6 macro-aree tematiche);
-- regole dichiarative per voce con filtri su medium, flag anime, flag adulto, lingua dominante e keyword;
-- soglia di confidenza minima dichiarata (min_confidence >= 0.50);
-- fallback trasparente e onesto «Perché hai visto <2-3 titoli>» quando nessun'entry supera la soglia
-  o in caso di pareggio perfetto (nessuna forzatura di etichetta non attendibile).
+Le euristiche legacy generavano nomi fragili basati su percentuali numeriche («87% Dramma») o
+sulla sola copertura maggioritaria dei semi, che su cluster piccoli produceva falsi positivi
+(es. {House of the Dragon, Wonder Man} -> «Sitcom animate»).
+Questo modulo orchestra il naming deterministico a tre regole in ordine, con astensione onesta:
+1. Regola 1 (keyword condivise): ispeziona i primi 20 titoli serviti della riga e compone il nome
+   da 1-2 keyword condivise (>= 30%, min 3 titoli) ordinate per copertura * IDF tramite la mappa
+   curata in `etichette_kw.py`;
+2. Regola 2 (tassonomia calibrata, §E.16 / §E.17): se la Regola 1 si astiene, valuta `TASSONOMIA_36`
+   sui semi del cluster con test binomiale esatto, correzione di Bonferroni, margine >= 1.20 e
+   confidenza >= 0.80;
+3. Regola 3 (astensione): fallback trasparente «Perché hai visto <2-3 titoli>».
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterable, Mapping, Sequence
 
-from graph.parametri import TASSONOMIA_MIN_MEMBRI
+import numpy as np
+from scipy.stats import binom
+
+from graph.etichette_kw import nomina_da_keyword
+from graph.parametri import (
+    TASSONOMIA_ALPHA_FWER,
+    TASSONOMIA_CONF_MIN,
+    TASSONOMIA_MARGINE_MIN,
+    TASSONOMIA_MIN_MEMBRI,
+)
 
 
 @dataclass(frozen=True)
@@ -568,19 +581,206 @@ def valuta_cluster(
     return True, coverage
 
 
+_DEFAULT_PRIOR_FALLBACK: float = 0.02
+
+# Cache in memoria per IDF delle keyword e prior tassonomia calcolati una volta sul canone.
+# Chiave: (percorso_vocab, percorso_tfidf, tuple_nomi_voci)
+_STATS_CANON_CACHE: tuple[
+    tuple[str, str, tuple[str, ...]],
+    dict[str, float],
+    dict[tuple[str, str], float],
+] | None = None
+
+
+def reset_cache_tassonomia() -> None:
+    """Invalida la cache di IDF keyword e prior tassonomia (usato dai test / reset_singletons)."""
+    global _STATS_CANON_CACHE
+    _STATS_CANON_CACHE = None
+
+
+def precalcola_idf_keywords(
+    X_kw: Any,
+    kw_names: Sequence[str],
+    n_canon: int | None = None,
+) -> dict[str, float]:
+    """Precalcola IDF = log(N / df) per ogni keyword sul canone."""
+    if X_kw is None or not kw_names:
+        return {}
+    n_tot = int(n_canon) if n_canon is not None else int(X_kw.shape[0])
+    if n_tot <= 0:
+        return {}
+    df = np.asarray((X_kw > 0).sum(axis=0)).ravel()
+    idf: dict[str, float] = {}
+    for i, name in enumerate(kw_names):
+        d = int(df[i])
+        idf[name] = math.log(n_tot / float(d)) if d > 0 else 0.0
+    return idf
+
+
+def precalcola_prior_tassonomia(
+    X_kw: Any,
+    kw_to_col: Mapping[str, int],
+    entries: Sequence[TaxonomyEntry],
+    is_tv: np.ndarray,
+) -> dict[tuple[str, str], float]:
+    """Precalcola P(titolo casuale di quel medium matcha la voce e) con smoothing di Laplace (§E.16)."""
+    priors: dict[tuple[str, str], float] = {}
+    for med, mask in (("movie", ~is_tv), ("series", is_tv)):
+        sub = X_kw[mask]
+        n_med = max(int(sub.shape[0]), 1)
+        for entry in entries:
+            cols = [kw_to_col[k] for k in entry.keywords if k in kw_to_col]
+            if not cols:
+                priors[(entry.nome, med)] = 1.0
+                continue
+            hits = np.asarray((sub[:, cols] > 0).sum(axis=1)).ravel() > 0
+            priors[(entry.nome, med)] = float((hits.sum() + 1.0) / (n_med + 2.0))
+    return priors
+
+
+def _ottieni_stats_canon(
+    entries: Sequence[TaxonomyEntry],
+) -> tuple[dict[str, float], dict[tuple[str, str], float]]:
+    """Carica e mette in cache IDF keyword e prior tassonomia sul canone, se gli artefatti esistono."""
+    global _STATS_CANON_CACHE
+    try:
+        from graph import canon as _K
+        from graph import interessi as _I
+
+        vocab_p, tfidf_p = _I.percorso_kw_tfidf()
+        entries_key = tuple(e.nome for e in entries)
+        cache_key = (str(vocab_p), str(tfidf_p), entries_key)
+        if _STATS_CANON_CACHE is not None and _STATS_CANON_CACHE[0] == cache_key:
+            return _STATS_CANON_CACHE[1], _STATS_CANON_CACHE[2]
+
+        kw_tuple = _I._carica_tfidf_keywords()
+        if kw_tuple is None:
+            return {}, {}
+        kw_names, X_kw = kw_tuple
+        _, _, n_canon, is_tv = _K.titoli()
+        kw_to_col = {name: i for i, name in enumerate(kw_names)}
+        kw_idf = precalcola_idf_keywords(X_kw, kw_names, n_canon=n_canon)
+        priors = precalcola_prior_tassonomia(X_kw, kw_to_col, entries, is_tv)
+        _STATS_CANON_CACHE = (cache_key, kw_idf, priors)
+        return kw_idf, priors
+    except Exception:
+        return {}, {}
+
+
+def nomina_cluster_calibrato(
+    cluster_evidence: dict[str, Any],
+    entries: Sequence[TaxonomyEntry],
+    priors: Mapping[tuple[str, str], float] | None = None,
+    kw_idf: Mapping[str, float] | None = None,
+    alpha_fwer: float | None = None,
+    min_margin: float | None = None,
+    min_conf: float | None = None,
+) -> tuple[TaxonomyEntry | None, float, float]:
+    """Regola 2 (§E.16 / §E.17): test binomiale con Bonferroni, IDF, margine e confidenza >= 0.80.
+
+    Returns:
+        (TaxonomyEntry | None, confidenza_calibrata, p_value)
+    """
+    m = int(cluster_evidence.get("size", 0))
+    if m < int(TASSONOMIA_MIN_MEMBRI) or m < 2:
+        return None, 0.0, 1.0
+
+    entries_list = list(entries)
+    n_tests = max(len(entries_list), 1)
+    alpha = float(TASSONOMIA_ALPHA_FWER if alpha_fwer is None else alpha_fwer)
+    margin_req = float(TASSONOMIA_MARGINE_MIN if min_margin is None else min_margin)
+    conf_req = float(TASSONOMIA_CONF_MIN if min_conf is None else min_conf)
+    p_thresh = alpha / float(n_tests)
+
+    medium = str(cluster_evidence.get("medium", "movie"))
+    member_kws: list[set[str]] = cluster_evidence.get("member_kws", [])
+    priors_map = priors or {}
+    idf_map = kw_idf or {}
+
+    scored: list[tuple[float, float, TaxonomyEntry]] = []
+    for entry in entries_list:
+        ok_struct, _ = valuta_cluster(cluster_evidence, entry)
+        if not ok_struct:
+            continue
+
+        if entry.keywords:
+            e_kws = set(entry.keywords)
+            matched_members = 0
+            idf_mass = 0.0
+            if member_kws:
+                for kws in member_kws:
+                    inter = kws & e_kws
+                    if inter:
+                        matched_members += 1
+                        idf_mass += max(float(idf_map.get(k, 1.0)) for k in inter)
+            else:
+                kw_counts: dict[str, int] = cluster_evidence.get("kw_counts", {})
+                hits = [(k, kw_counts[k]) for k in e_kws if kw_counts.get(k, 0) > 0]
+                if hits:
+                    best_k, matched_members = max(hits, key=lambda x: x[1])
+                    idf_mass = matched_members * float(idf_map.get(best_k, 1.0))
+
+            cov = matched_members / float(m)
+            if cov < entry.min_confidence or matched_members < 2:
+                # Con m=2 richiede k=2 (100%): 1 solo membro su 2 non e' mai un pattern di gruppo
+                continue
+
+            p0 = float(priors_map.get((entry.nome, medium), _DEFAULT_PRIOR_FALLBACK))
+            pval = float(binom.sf(matched_members - 1, m, p0))
+            if pval > p_thresh:
+                continue
+
+            score = (-math.log10(max(pval, 1e-12))) * (idf_mass / float(m))
+            scored.append((score, pval, entry))
+        elif entry.languages:
+            # Voci basate sulla lingua (es. Cinema indiano): test binomiale sul numero di membri nella lingua
+            langs: dict[str, int] = cluster_evidence.get("languages", {})
+            tot_langs = sum(langs.values())
+            match_l = sum(cnt for l, cnt in langs.items() if l in entry.languages)
+            if match_l < 2:
+                continue
+            pval = float(binom.sf(match_l - 1, max(tot_langs, m), _DEFAULT_PRIOR_FALLBACK))
+            if pval > p_thresh:
+                continue
+            score = (-math.log10(max(pval, 1e-12))) * 4.0
+            scored.append((score, pval, entry))
+
+    if not scored:
+        return None, 0.0, 1.0
+
+    scored.sort(key=lambda x: (-x[0], -x[2].priorita, x[2].nome))
+    best_score, best_pval, best_entry = scored[0]
+
+    if len(scored) >= 2 and scored[1][0] > 0.0:
+        if (best_score / scored[1][0]) < margin_req:
+            return None, 0.0, best_pval
+
+    conf = float(1.0 - min(1.0, best_pval * float(n_tests)))
+    if conf < conf_req:
+        return None, 0.0, best_pval
+
+    return best_entry, round(conf, 3), best_pval
+
+
 def assegna_etichetta_cluster(
     cluster_evidence: dict[str, Any],
     tassonomia: Iterable[TaxonomyEntry] | None = None,
+    kw_idf: Mapping[str, float] | None = None,
+    priors: Mapping[tuple[str, str], float] | None = None,
 ) -> tuple[str, str, float, TaxonomyEntry | None]:
-    """Assegna l'etichetta al cluster: tassonomia se match univoco con confidenza, altrimenti fallback trasparente.
+    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07).
+
+    1. Regola 1 (`keyword`): keyword condivise (>= 30%, min 3 titoli) sui primi 20 titoli serviti,
+       ordinate per copertura * IDF e mappate tramite `etichette_kw.ETICHETTE_KW`.
+    2. Regola 2 (`tassonomia`): se la Regola 1 si astiene, `TASSONOMIA_36` con test binomiale
+       calibrato, correzione di Bonferroni, margine >= 1.20 e confidenza >= 0.80.
+    3. Regola 3 (`perche_hai_visto`): astensione onesta con fallback trasparente sui semi.
 
     Returns:
         (nome_etichetta, nome_fonte, confidenza, matched_entry_or_None)
-        dove nome_fonte è 'tassonomia' oppure 'perche_hai_visto'.
+        dove `nome_fonte` è `'keyword'`, `'tassonomia'` oppure `'perche_hai_visto'`.
     """
-    if tassonomia is None:
-        tassonomia = TASSONOMIA_36
-
+    entries_list = list(TASSONOMIA_36 if tassonomia is None else tassonomia)
     repr_seeds = cluster_evidence.get("repr_seeds", [])
 
     def format_phv() -> str:
@@ -592,38 +792,32 @@ def assegna_etichetta_cluster(
             return f"Perché hai visto {repr_seeds[0]}, {repr_seeds[1]} e {repr_seeds[2]}"
         return "Perché hai visto i tuoi titoli recenti"
 
-    # UNA VOCE TASSONOMICA HA BISOGNO DI QUALCUNO CHE LA SOSTENGA.
-    #
-    # Il criterio della copertura (>= 50% dei membri con una keyword della voce) è un MAGGIORITARIO:
-    # su due membri, una sola keyword di UN titolo fa il 50% e prende il nome. Misurato sui profili
-    # reali: {Robin Hood, Alex Cross} è diventato «Docufiction true crime» (per via di `serial killer`
-    # di Alex Cross) e {House of the Dragon, Wonder Man} è diventato «Sitcom animate» (per via di
-    # `workplace comedy`). Due nomi sbagliati con la massima confidenza.
-    # Sotto `TASSONOMIA_MIN_MEMBRI` membri il nome non si dà: si usa il fallback trasparente, che
-    # elenca i titoli che l'utente riconosce. Meglio «Perché hai visto Robin Hood e Alex Cross» di un
-    # genere inventato: l'utente sa cosa ha visto, non sa cosa significa «docufiction».
-    min_membri = TASSONOMIA_MIN_MEMBRI
-    if int(cluster_evidence.get("size", 0)) < int(min_membri):
-        return format_phv(), "perche_hai_visto", 0.0, None
+    idf_map = kw_idf
+    priors_map = priors
+    if idf_map is None or priors_map is None:
+        canon_idf, canon_priors = _ottieni_stats_canon(entries_list)
+        if idf_map is None:
+            idf_map = canon_idf
+        if priors_map is None:
+            priors_map = canon_priors
 
-    candidates: list[tuple[TaxonomyEntry, float]] = []
-    for entry in tassonomia:
-        ok, conf = valuta_cluster(cluster_evidence, entry)
-        if ok:
-            candidates.append((entry, conf))
+    # REGOLA 1 (prioritaria) — keyword condivise sui primi 20 titoli serviti
+    titoli_kws = cluster_evidence.get("titoli_kws")
+    if titoli_kws:
+        nome_kw, conf_kw = nomina_da_keyword(titoli_kws, idf_map)
+        if nome_kw is not None:
+            return nome_kw, "keyword", conf_kw, None
 
+    # REGOLA 2 — tassonomia curata con test binomiale calibrato (§E.16 / §E.17)
+    if int(cluster_evidence.get("size", 0)) >= int(TASSONOMIA_MIN_MEMBRI):
+        best_entry, conf_tax, _ = nomina_cluster_calibrato(
+            cluster_evidence,
+            entries_list,
+            priors=priors_map,
+            kw_idf=idf_map,
+        )
+        if best_entry is not None:
+            return best_entry.nome, "tassonomia", conf_tax, best_entry
 
-    if not candidates:
-        return format_phv(), "perche_hai_visto", 0.0, None
-
-    # Ordina candidati per (-confidenza, -priorità)
-    candidates.sort(key=lambda x: (-x[1], -x[0].priorita))
-    best_entry, best_conf = candidates[0]
-
-    # Verifica di unicità: se c'è un pareggio perfetto di confidenza e priorità tra due voci concorrenti
-    if len(candidates) > 1:
-        second_entry, second_conf = candidates[1]
-        if best_conf == second_conf and best_entry.priorita == second_entry.priorita:
-            return format_phv(), "perche_hai_visto", best_conf, None
-
-    return best_entry.nome, "tassonomia", best_conf, best_entry
+    # REGOLA 3 — astensione: fallback trasparente
+    return format_phv(), "perche_hai_visto", 0.0, None
