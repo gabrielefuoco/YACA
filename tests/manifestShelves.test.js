@@ -1,9 +1,15 @@
 const { buildManifest, buildManifestFingerprint } = require('../src/stremio');
 const { resolveProfileShelves } = require('../src/stremio/shelvesResolver');
 const { clearCachedProfileShelves, setCachedProfileShelves } = require('../src/pool');
+const { graphClient } = require('../src/clients');
 
 describe('Manifest with dynamic shelves (Task 5)', () => {
     beforeEach(() => {
+        clearCachedProfileShelves();
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
         clearCachedProfileShelves();
     });
 
@@ -123,6 +129,8 @@ describe('Manifest with dynamic shelves (Task 5)', () => {
     });
 
     test('resolveProfileShelves reads from pool in-memory cache if available', async () => {
+        jest.spyOn(graphClient, 'getGraphHealthVersions').mockResolvedValue({ artefatto: 'art_test', ricetta: 'ric_test' });
+        jest.spyOn(graphClient, 'getGraphHealthVersionsCached').mockReturnValue({ artefatto: 'art_test', ricetta: 'ric_test' });
         const cachedShelves = [
             { catalog_id: 'yaca_cached_1', nome: 'Cache Test', medium: 'movie', slot: 1 }
         ];

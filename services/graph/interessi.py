@@ -36,7 +36,13 @@ from graph import canon as K
 from graph import parametri as _P
 from graph import provenance as _PV
 from graph.runtime import Engine
-from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, assegna_etichetta_cluster, valuta_cluster
+from graph.tassonomia import (
+    TASSONOMIA_36,
+    TaxonomyEntry,
+    assegna_etichetta_cluster,
+    reset_cache_tassonomia,
+    valuta_cluster,
+)
 
 
 # ==============================================================================
@@ -113,13 +119,13 @@ def _diversifica_titoli(engine: Engine, titoli: list[dict], cap: int) -> list[di
     regista_max = int(getattr(_P, "DIVERSITA_REGISTA_MAX", 0) or 0)
     slot_max = int(getattr(_P, "DIVERSITA_SLOT_MAX", 0) or 0)
     if (saga_max <= 0 and regista_max <= 0) or slot_max <= 0 or not titoli:
-        return titoli
+        return titoli[:int(cap)] if len(titoli) > int(cap) else titoli
 
     meta = K.metadati()
     coll = meta.get("COLL")
     dir_ = meta.get("DIR")
     if coll is None and dir_ is None:
-        return titoli
+        return titoli[:int(cap)] if len(titoli) > int(cap) else titoli
 
     def riga(titolo: dict) -> int | None:
         chiave = titolo.get("key")
@@ -186,7 +192,7 @@ class Shelf:
     """Rappresentazione di uno scaffale personale di interesse qualificato."""
     catalog_id: str
     nome: str
-    nome_fonte: str  # "tassonomia" | "perche_hai_visto"
+    nome_fonte: str  # "keyword" | "tassonomia" | "perche_hai_visto"
     confidenza: float
     medium: str  # "movie" | "series"
     semi_rappresentativi: list[dict[str, Any]]
@@ -203,6 +209,7 @@ class Shelf:
     seeds_indices: list[int] = field(default_factory=list, repr=False)
     top10_cands: set[str] = field(default_factory=set, repr=False)
     dom_coll: int | None = field(default=None, repr=False)
+    is_miniriga: bool = field(default=False, repr=False)
     _other_indices: list[int] = field(default_factory=list, repr=False)
     _ratio: float = field(default=0.0, repr=False)
 
@@ -228,7 +235,9 @@ _TFIDF_KW_PATH: tuple[str, str] | None = None
 NOISE_KEYWORDS: frozenset[str] = frozenset({"duringcreditsstinger", "aftercreditsstinger"})
 
 # Le fonti di nome che valgono da "etichetta": `keyword` (Regola 1 del ticket 07) e `tassonomia`
-# (Regola 2). Il resto e' il fallback. Serve nei punti che decidono topologia e selezione.
+# (Regola 2). Il resto e' il fallback «Perché hai visto». Serve in QUATTRO punti che decidono
+# topologia e selezione: senza, una riga nominata dalla Regola 1 finiva nel ramo del fallback,
+# veniva bisecata se aveva piu' di 12 semi e non entrava nemmeno fra i candidati -> non servita.
 FONTI_NOMINATE: tuple[str, ...] = ("tassonomia", "keyword")
 
 
@@ -385,6 +394,7 @@ def reset_cache_tfidf_keywords() -> None:
     global _TFIDF_KW_CACHE, _TFIDF_KW_PATH
     _TFIDF_KW_CACHE = None
     _TFIDF_KW_PATH = None
+    reset_cache_tassonomia()
 
 
 def _carica_tfidf_keywords(dir_path: str | Path | None = None) -> tuple[list[str], sp.csr_matrix] | None:
@@ -687,6 +697,101 @@ def cluster_correlation(
     return valid, isolated
 
 
+def _contiene_stessa_saga(members: Sequence[int], coll_ids: Sequence[int] | np.ndarray | None) -> bool:
+    """True se almeno due semi in `members` condividono la stessa `COLL > 0` (solo film)."""
+    if coll_ids is None or len(members) < 2:
+        return False
+    viste: set[int] = set()
+    for idx in members:
+        cid = int(coll_ids[idx])
+        if cid > 0:
+            if cid in viste:
+                return True
+            viste.add(cid)
+    return False
+
+
+def premerge_saghe_senza_coesione(
+    valid_clusters: list[list[int]],
+    isolated: list[int],
+    coll_ids: Sequence[int] | np.ndarray | None,
+) -> tuple[list[list[int]], list[int], set[int]]:
+    """Pre-merge sulle saghe (Ticket 12 / E08): unisce i cluster con la stessa `COLL > 0`.
+
+    UNICA ECCEZIONE DICHIARATA A §A.4:
+    Due capitoli della stessa saga sono lo stesso interesse per definizione, quindi questa
+    funzione unisce in un solo passaggio (union-find, nessuna transitività oltre le collezioni)
+    i cluster e i singleton che contengono semi con la stessa `COLL > 0`, **senza chiedere
+    permesso alla coesione**.
+
+    NOTA SUI MEDIUM: `COLL` esiste solo sui film (11,9% del canone); sulle serie non esiste
+    alcun equivalente nei metadati e non si applica alcuna euristica sui titoli.
+    """
+    if coll_ids is None:
+        return [list(c) for c in valid_clusters], list(isolated), set()
+
+    groups: list[list[int]] = [list(c) for c in valid_clusters] + [[i] for i in isolated]
+    g_cnt = len(groups)
+    if g_cnt < 2:
+        return [list(c) for c in valid_clusters], list(isolated), set()
+
+    by_coll: dict[int, list[int]] = defaultdict(list)
+    for g_idx, grp in enumerate(groups):
+        cids_in_grp = {int(coll_ids[seed]) for seed in grp if int(coll_ids[seed]) > 0}
+        for cid in cids_in_grp:
+            by_coll[cid].append(g_idx)
+
+    parent = list(range(g_cnt))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for g_list in by_coll.values():
+        if len(g_list) >= 2:
+            base = g_list[0]
+            for other in g_list[1:]:
+                union(base, other)
+
+    comp_members: dict[int, list[int]] = defaultdict(list)
+    comp_counts: Counter[int] = Counter()
+    for g_idx, grp in enumerate(groups):
+        root = find(g_idx)
+        comp_members[root].extend(grp)
+        comp_counts[root] += 1
+
+    out_valid: list[list[int]] = []
+    out_isolated: list[int] = []
+    saga_merged_idx: set[int] = set()
+
+    multi_items: list[tuple[list[int], bool]] = []
+    for root, members in comp_members.items():
+        m_sorted = sorted(members)
+        if len(m_sorted) >= 2:
+            multi_items.append((m_sorted, comp_counts[root] >= 2))
+        elif len(m_sorted) == 1:
+            out_isolated.append(m_sorted[0])
+
+    multi_items.sort(key=lambda item: (-len(item[0]), item[0][0]))
+    for idx_out, (m_sorted, was_merged) in enumerate(multi_items):
+        out_valid.append(m_sorted)
+        if was_merged:
+            saga_merged_idx.add(idx_out)
+
+    out_isolated.sort()
+    return out_valid, out_isolated, saga_merged_idx
+
+
 def _seme_solo_library(spec: Any) -> bool:
     """True se il seme ha esclusivamente segnale `library` (nessun watched/liked/loved)."""
     if spec is None or isinstance(spec, (int, float)):
@@ -772,6 +877,8 @@ def _staple_diet_split(
         milp_max_comp=milp_max_comp,
         min_pair_guard=min_pair_guard,
     )
+    if not sub_valid:
+        return [members[i:i + max_semi] for i in range(0, len(members), max_semi)]
     out: list[list[int]] = []
     for grp in sub_valid:
         global_grp = sorted(members[i] for i in grp)
@@ -795,6 +902,68 @@ def _staple_diet_split(
 # ==============================================================================
 # STEP 1 - 8: GENERAZIONE DEI CLUSTER AMMISSIBILI
 # ==============================================================================
+
+def _get_member_kws(r_idx: int, kw_names: list[str], X_kw: sp.csr_matrix | None) -> set[str]:
+    """Estrae il set di keyword (escluse le noise) per una riga del canone."""
+    if X_kw is None:
+        return set()
+    s, e = X_kw.indptr[r_idx], X_kw.indptr[r_idx + 1]
+    cols = X_kw.indices[s:e]
+    return {kw_names[c] for c in cols if kw_names[c] not in NOISE_KEYWORDS}
+
+
+def _build_cluster_evidence(
+    m_indices: Sequence[int],
+    righe_arr: np.ndarray,
+    engine_keys: Sequence[str],
+    plays_arr: np.ndarray,
+    eta_arr: np.ndarray,
+    titles: Any,
+    anime_flags: Any,
+    adult_flags: Any,
+    extra_info: dict[str, dict[str, Any]],
+    kw_names: list[str],
+    X_kw: sp.csr_matrix | None,
+    medium_override: str | None = None,
+    titoli_kws: list[set[str]] | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Costruisce il dizionario di evidenza per le regole di naming del cluster."""
+    sz = len(m_indices)
+    m_rows = righe_arr[list(m_indices)]
+    m_keys = [engine_keys[r] for r in m_rows]
+    if medium_override in ("movie", "series"):
+        m_med = medium_override
+    else:
+        media_list = ["series" if k.startswith("tv:") else "movie" for k in m_keys]
+        c_med = Counter(media_list)
+        if c_med["series"] > c_med["movie"]:
+            m_med = "series"
+        elif c_med["movie"] > c_med["series"]:
+            m_med = "movie"
+        else:
+            best_idx = max(m_indices, key=lambda idx: (plays_arr[idx], -_eta_ordinabile(eta_arr[idx])))
+            m_med = "series" if m_keys[list(m_indices).index(best_idx)].startswith("tv:") else "movie"
+
+    anime_pct = float(anime_flags[m_rows].mean()) if anime_flags is not None else 0.0
+    adult_pct = float(adult_flags[m_rows].mean()) if adult_flags is not None else 0.0
+    m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
+    repr_seeds = [str(titles[righe_arr[idx]]) if titles is not None else engine_keys[righe_arr[idx]] for idx in m_sorted[:3]]
+
+    ev: dict[str, Any] = {
+        "size": sz,
+        "medium": m_med,
+        "anime_pct": anime_pct,
+        "adult_pct": adult_pct,
+        "member_kws": [_get_member_kws(int(r), kw_names, X_kw) for r in m_rows],
+        "languages": Counter(extra_info.get(m_keys[i], {}).get("orig_lang") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_lang")),
+        "countries": Counter(extra_info.get(m_keys[i], {}).get("orig_country") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_country")),
+        "repr_seeds": repr_seeds,
+        "is_piccolo": sz < 3,
+    }
+    if titoli_kws is not None:
+        ev["titoli_kws"] = titoli_kws
+    return ev, m_med
+
 
 def _eta_ordinabile(valore: float) -> float:
     """Ordinamento tollerante all'età ignota.
@@ -855,48 +1024,7 @@ def clusters(
     staple_max = int(_param("CLUSTERING_STAPLE_MAX_SEMI", 25))
     staple_delta = float(_param("CLUSTERING_STAPLE_DELTA_THETA", 0.05))
 
-    # 1. Matrice di affinità
-    if W_aff is None:
-        W_aff = carica_matrice_affinita()
-    S = calcola_sim_affinity(righe_arr, W_aff)
-
-    # 2. Correlation Clustering
-    valid, _ = cluster_correlation(
-        S,
-        theta=theta_val,
-        milp_max_comp=milp_max_comp,
-        min_pair_guard=min_pair_guard,
-    )
-    is_tiny_profile = n_seeds < TINY_PROFILE_FLOOR
-
-    if not valid:
-        if is_tiny_profile:
-            # Profilo minuscolo (GAP 3, es. test con singolo seme): ciascun seme forma un gruppo
-            raw_clusters = [[i] for i in range(n_seeds)]
-        else:
-            return []
-    else:
-        # Valvola staple-diet split (> 25 semi) via Correlation Clustering con theta + 0.05
-        raw_clusters = []
-        for grp in valid:
-            raw_clusters.extend(
-                _staple_diet_split(
-                    S,
-                    grp,
-                    theta_val,
-                    staple_max,
-                    staple_delta,
-                    milp_max_comp,
-                    min_pair_guard,
-                )
-            )
-
-    # Nessun floor adattivo: minimo 2 semi per interesse (1 su profili minuscoli < 8 semi)
-    min_cluster_size = 1 if is_tiny_profile else 2
-    if floor_min is not None:
-        min_cluster_size = max(1, min(min_cluster_size, int(floor_min)))
-
-    # Carica metadati canone
+    # Carica metadati canone (COLL serve anche per il pre-merge saghe sui soli film, Ticket 12)
     meta = K.metadati()
     coll = meta.get("COLL")
     anime_flags = meta.get("ANIME")
@@ -904,56 +1032,87 @@ def clusters(
     titles = meta.get("TIT")
     years = meta.get("ANNO")
 
+    # 1. Matrice di affinità
+    if W_aff is None:
+        W_aff = carica_matrice_affinita()
+    S = calcola_sim_affinity(righe_arr, W_aff)
+
+    # 2. Correlation Clustering
+    valid, isolated = cluster_correlation(
+        S,
+        theta=theta_val,
+        milp_max_comp=milp_max_comp,
+        min_pair_guard=min_pair_guard,
+    )
+
+    # 2b. Ticket 12: Pre-merge sulle saghe (union-find su COLL > 0, senza permesso alla coesione)
+    coll_righe = coll[righe_arr] if coll is not None else None
+    if bool(_param("CLUSTERING_PREMERGE_SAGHE", True)) and coll_righe is not None:
+        valid, isolated, saga_merged_idx = premerge_saghe_senza_coesione(valid, isolated, coll_righe)
+    else:
+        saga_merged_idx = set()
+
+    is_tiny_profile = n_seeds < TINY_PROFILE_FLOOR
+
+    if not valid:
+        if is_tiny_profile:
+            # Profilo minuscolo (GAP 3, es. test con singolo seme): ciascun seme forma un gruppo
+            raw_clusters: list[tuple[list[int], bool]] = [([i], False) for i in range(n_seeds)]
+        else:
+            return []
+    else:
+        # Valvola staple-diet split (> 25 semi) via Correlation Clustering con theta + 0.05
+        raw_clusters = []
+        for idx_g, grp in enumerate(valid):
+            is_saga = idx_g in saga_merged_idx
+            pieces = _staple_diet_split(
+                S,
+                grp,
+                theta_val,
+                staple_max,
+                staple_delta,
+                milp_max_comp,
+                min_pair_guard,
+            )
+            for piece in pieces:
+                piece_saga = is_saga and _contiene_stessa_saga(piece, coll_righe)
+                raw_clusters.append((piece, piece_saga))
+
+    # Nessun floor adattivo: minimo 2 semi per interesse (1 su profili minuscoli < 8 semi)
+    min_cluster_size = 1 if is_tiny_profile else 2
+    if floor_min is not None:
+        min_cluster_size = max(1, min(min_cluster_size, int(floor_min)))
+
     extra_info = _carica_tmdb_extra()
     kw_tuple = _carica_tfidf_keywords()
     kw_names, X_kw = kw_tuple if kw_tuple is not None else ([], None)
 
     def get_member_kws(r_idx: int) -> set[str]:
-        if X_kw is None:
-            return set()
-        s, e = X_kw.indptr[r_idx], X_kw.indptr[r_idx + 1]
-        cols = X_kw.indices[s:e]
-        return set(kw_names[c] for c in cols if kw_names[c] not in NOISE_KEYWORDS)
+        return _get_member_kws(r_idx, kw_names, X_kw)
 
     def build_evidence(m_indices: list[int]) -> tuple[dict[str, Any], str]:
-        sz = len(m_indices)
-        m_rows = righe_arr[m_indices]
-        m_keys = [engine.keys[r] for r in m_rows]
-        media_list = ["series" if k.startswith("tv:") else "movie" for k in m_keys]
-        c_med = Counter(media_list)
-
-        if c_med["series"] > c_med["movie"]:
-            m_med = "series"
-        elif c_med["movie"] > c_med["series"]:
-            m_med = "movie"
-        else:
-            best_idx = max(m_indices, key=lambda idx: (plays_arr[idx], -_eta_ordinabile(eta_arr[idx])))
-            m_med = "series" if m_keys[m_indices.index(best_idx)].startswith("tv:") else "movie"
-
-        anime_pct = float(anime_flags[m_rows].mean()) if anime_flags is not None else 0.0
-        adult_pct = float(adult_flags[m_rows].mean()) if adult_flags is not None else 0.0
-        m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
-        repr_seeds = [str(titles[righe_arr[idx]]) for idx in m_sorted[:3]]
-
-        ev = {
-            "size": sz,
-            "medium": m_med,
-            "anime_pct": anime_pct,
-            "adult_pct": adult_pct,
-            "member_kws": [get_member_kws(r) for r in m_rows],
-            "languages": Counter(extra_info.get(m_keys[i], {}).get("orig_lang") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_lang")),
-            "countries": Counter(extra_info.get(m_keys[i], {}).get("orig_country") for i in range(sz) if extra_info.get(m_keys[i], {}).get("orig_country")),
-            "repr_seeds": repr_seeds,
-            "is_piccolo": sz < 3,
-        }
-        return ev, m_med
+        return _build_cluster_evidence(
+            m_indices,
+            righe_arr=righe_arr,
+            engine_keys=engine.keys,
+            plays_arr=plays_arr,
+            eta_arr=eta_arr,
+            titles=titles,
+            anime_flags=anime_flags,
+            adult_flags=adult_flags,
+            extra_info=extra_info,
+            kw_names=kw_names,
+            X_kw=X_kw,
+        )
 
     eligible_raw: list[dict[str, Any]] = []
-    for m_indices in raw_clusters:
+    for m_indices, unito_per_saga in raw_clusters:
         sz = len(m_indices)
         if sz < min_cluster_size:
             continue
-        if not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
+        # Eccezione dichiarata a §A.4 (Ticket 12): i cluster uniti dal pre-merge saghe non chiedono
+        # permesso alla coesione.
+        if not unito_per_saga and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
             continue
         ev, macro_med = build_evidence(m_indices)
         nome_base, nome_fonte, conf, matched_entry = assegna_etichetta_cluster(ev)
@@ -965,6 +1124,7 @@ def clusters(
             "nome_fonte": nome_fonte,
             "conf": conf,
             "matched_entry": matched_entry.nome if (nome_fonte in FONTI_NOMINATE and matched_entry) else None,
+            "unito_per_saga": unito_per_saga,
         })
 
     # Filtro o split per medium se richiesto con omogeneità rigorosa (nessuna eccezione)
@@ -1009,7 +1169,8 @@ def clusters(
 
             if len(m_indices) < min_cluster_size:
                 continue
-            if not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
+            unito_per_saga_med = bool(item.get("unito_per_saga")) and m_type == "movie"
+            if not unito_per_saga_med and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
                 continue
 
             m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
@@ -1208,6 +1369,45 @@ def _chiave_seme(item: Any) -> str:
     return str(item)[:40]
 
 
+def _tipo_forte(spec: Any) -> str | None:
+    """Restituisce `'loved'` o `'liked'` se il seme porta un segnale forte esplicito, altrimenti `None`.
+
+    Un seme di sola `library` o `watched` (o privo di tipo) restituisce `None`: una lista di
+    desideri non è un gusto, e un singolo titolo visto senza segnale forte non giustifica una riga.
+    Se coesistono più segnali (es. `["watched", "loved", "library"]`), prevale il segnale più forte.
+    """
+    segnali: set[str] = set()
+
+    def _raccogli(val: Any) -> None:
+        if val is None:
+            return
+        if isinstance(val, str):
+            s = val.strip().lower()
+            if s:
+                segnali.add(s)
+        elif isinstance(val, (list, tuple, set)):
+            for elem in val:
+                if isinstance(elem, dict):
+                    _raccogli(elem.get("type", elem.get("tipo")))
+                    if "signals" in elem:
+                        _raccogli(elem.get("signals"))
+                else:
+                    _raccogli(elem)
+
+    if isinstance(spec, dict):
+        _raccogli(spec.get("tipo"))
+        _raccogli(spec.get("tipi"))
+        _raccogli(spec.get("signals"))
+    elif isinstance(spec, (tuple, list)) and len(spec) >= 3:
+        _raccogli(spec[2])
+
+    if "loved" in segnali:
+        return "loved"
+    if "liked" in segnali:
+        return "liked"
+    return None
+
+
 def scaffali(
     engine: Engine,
     semi: Sequence[Any],
@@ -1315,7 +1515,7 @@ def scaffali(
     plays_arr = np.asarray(plays_list, dtype=np.float32)
     eta_arr = np.asarray(eta_list, dtype=np.float32)
 
-    # 1. Ottieni tutti i cluster ammissibili (Correlation Clustering)
+    # 1. Ottieni tutti i cluster ammissibili (Correlation Clustering + pre-merge saghe)
     eligible = clusters(
         engine,
         righe=righe_arr,
@@ -1325,80 +1525,6 @@ def scaffali(
         W_aff=W_aff,
         tipi=spec_validi,
     )
-    if not eligible:
-        return []
-
-    # Label-merge opzionale prima del budget step
-    if label_merge:
-        eligible = unisci_cluster_tassonomia_identici(
-            eligible=eligible,
-            righe_arr=righe_arr,
-            chiavi=chiavi,
-            plays_arr=plays_arr,
-            eta_arr=eta_arr,
-            cap=cap,
-        )
-
-    # 2. Calcolo consistenza intra-cluster via coseno gratuito da W_aff
-    if W_aff is None:
-        W_aff = carica_matrice_affinita()
-    S = calcola_sim_affinity(righe_arr, W_aff)
-
-    for sh in eligible:
-        sz = len(sh.seeds_indices)
-        if sz >= 2:
-            sub = S[np.ix_(sh.seeds_indices, sh.seeds_indices)]
-            iu = np.triu_indices(sz, k=1)
-            sh.consistenza = round(float(np.mean(sub[iu])), 4)
-        else:
-            sh.consistenza = 0.0
-
-    # Calcolo pesi semi per eventuale modalità weighted_support
-    #
-    # IL TIPO DI SEGNALE CONTA (era il difetto). Fino a ieri questo peso era `min(plays,3)` / `1+2*frac`,
-    # cioè SOLO ri-visioni ed episodi: un film in watchlist e un film amato pesavano identici (1,00),
-    # mentre `parametri.PESO_TIPO` dichiara loved 3 / liked 2 / library 1. La causa non era qui ma nella
-    # chiamata alla camminata, che passava un `peso` esplicito e scavalcava la formula; ora il tipo viaggia
-    # e il peso si calcola con la STESSA funzione del motore, così greedy e camminata non divergono.
-    if weighted_support:
-        nep_arr = engine.nep[righe_arr] if len(engine.nep) > 0 else np.ones(len(righe_arr))
-        is_tv_arr = np.array([k.startswith("tv:") for k in chiavi])
-        base_w = np.where(
-            is_tv_arr & (nep_arr > 1.0),
-            1.0 + 2.0 * np.minimum(plays_arr / nep_arr, 1.0),
-            np.minimum(plays_arr, 3.0),
-        )
-        seed_weights = np.empty(len(righe_arr), dtype=float)
-        for i, spec in enumerate(spec_validi):
-            tipo_i = spec.get("tipo") if isinstance(spec, dict) else None
-            if tipo_i is None and isinstance(spec, dict):
-                tipo_i = spec.get("tipi")
-            seed_weights[i] = (
-                _cam.calcola_peso_segnale(float(base_w[i]), tipo_i) if tipo_i else float(base_w[i])
-            )
-        for sh in eligible:
-            sh.weighted_support = float(sum(seed_weights[idx] for idx in sh.seeds_indices))
-
-    # Precalcolo ranghi per combined rank display
-    eligible.sort(key=lambda x: x.min_eta)
-    for r_idx, item in enumerate(eligible):
-        item._r_rec = r_idx + 1
-
-    if weighted_support:
-        eligible.sort(key=lambda x: (-getattr(x, "weighted_support", float(x.size)), -x.consistenza))
-    else:
-        eligible.sort(key=lambda x: (-x.size, -x.consistenza))
-
-    for r_idx, item in enumerate(eligible):
-        item._r_sup = r_idx + 1
-        item.r_comb = round((item._r_rec + item._r_sup) / 2.0, 1)
-
-    # Restringi ai candidati top-K per massa (proxy con catalogo identico verificato per budget n)
-    K_tax = max(16, 2 * n)
-    K_perche = max(8, n)
-    tax_cands = [s for s in eligible if s.nome_fonte in FONTI_NOMINATE][:K_tax]
-    perche_cands = [s for s in eligible if s.nome_fonte == "perche_hai_visto"][:K_perche]
-    eligible_cands = tax_cands + perche_cands
 
     tutti_esclusi = set(chiavi) | set(esclusi or [])
 
@@ -1456,242 +1582,470 @@ def scaffali(
             out.append(voce)
         return out
 
-    batch_semi_primaries = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
-    batch_medium_primaries = [sh.medium for sh in eligible_cands]
-    batch_anime_primaries = [_calcola_anime(sh) for sh in eligible_cands]
-
-    m_cands = len(eligible_cands)
-    if medium is None:
-        batch_semi_counterparts = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
-        batch_medium_counterparts = ["series" if sh.medium == "movie" else "movie" for sh in eligible_cands]
-        batch_anime_counterparts = [_calcola_anime(sh) for sh in eligible_cands]
-        all_batch_semi = batch_semi_primaries + batch_semi_counterparts
-        all_batch_medium = batch_medium_primaries + batch_medium_counterparts
-        all_batch_anime = batch_anime_primaries + batch_anime_counterparts
-    else:
-        all_batch_semi = batch_semi_primaries
-        all_batch_medium = batch_medium_primaries
-        all_batch_anime = batch_anime_primaries
-
-    # UNA sola esecuzione PPR batched per tutti i candidati ammissibili
-    all_recs = engine.raccomanda_multi(
-        all_batch_semi,
-        cap=cand_cap,
-        medium=all_batch_medium,
-        esclusi=tutti_esclusi,
-        tono=tono,
-        complessita=complessita,
-        anime=all_batch_anime,
-        kids=kids,
-        base=r_profilo,
-        base_peso=profilo_peso,
-    )
-
-    # Assegna titoli e top10_cands ai candidati direttamente dall'unico batched PPR
-    for i, sh in enumerate(eligible_cands):
-        sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga)
-        sh.top10_cands = set(r["key"] for r in sh.titoli[:10])
-        if medium is None:
-            sh._recs_counterpart = all_recs[m_cands + i]
-
-    # Step 10: Selezione Greedy Two-Tier per Budget N
-    # Tier 1: Scaffali con etichetta tassonomica (nome_fonte == "tassonomia")
-    # Tier 2: Scaffali di fallback «Perché hai visto» (nome_fonte == "perche_hai_visto")
     chosen: list[Shelf] = []
     covered_seeds: set[int] = set()
-    seen_tax_labels: set[str] = set()
-    seen_colls: set[int] = set()
 
-    for tier_source in (*FONTI_NOMINATE, "perche_hai_visto"):
-        if len(chosen) >= n:
-            break
+    if eligible:
+        # Label-merge opzionale prima del budget step
+        if label_merge:
+            eligible = unisci_cluster_tassonomia_identici(
+                eligible=eligible,
+                righe_arr=righe_arr,
+                chiavi=chiavi,
+                plays_arr=plays_arr,
+                eta_arr=eta_arr,
+                cap=cap,
+            )
 
-        while len(chosen) < n:
-            best_cand: Shelf | None = None
-            best_key: tuple[float, float, float] | None = None
+        # 2. Calcolo consistenza intra-cluster via coseno gratuito da W_aff
+        if W_aff is None:
+            W_aff = carica_matrice_affinita()
+        S = calcola_sim_affinity(righe_arr, W_aff)
 
-            for cand in eligible_cands:
-                if cand.nome_fonte != tier_source:
-                    continue
-                if any(c is cand for c in chosen):
-                    continue
-                # (a) Al massimo 1 scaffale per etichetta tassonomica nel profilo
-                if cand.nome_fonte in FONTI_NOMINATE and cand.nome in seen_tax_labels:
-                    continue
-                # (b) Family dedupe
-                if cand.dom_coll is not None and cand.dom_coll in seen_colls:
-                    continue
+        for sh in eligible:
+            sz = len(sh.seeds_indices)
+            if sz >= 2:
+                sub = S[np.ix_(sh.seeds_indices, sh.seeds_indices)]
+                iu = np.triu_indices(sz, k=1)
+                sh.consistenza = round(float(np.mean(sub[iu])), 4)
+            else:
+                sh.consistenza = 0.0
 
-                uncovered_set = set(cand.seeds_indices) - covered_seeds
-                if not uncovered_set:
-                    continue
+        # Calcolo pesi semi per eventuale modalità weighted_support
+        #
+        # IL TIPO DI SEGNALE CONTA (era il difetto). Fino a ieri questo peso era `min(plays,3)` / `1+2*frac`,
+        # cioè SOLO ri-visioni ed episodi: un film in watchlist e un film amato pesavano identici (1,00),
+        # mentre `parametri.PESO_TIPO` dichiara loved 3 / liked 2 / library 1. La causa non era qui ma nella
+        # chiamata alla camminata, che passava un `peso` esplicito e scavalcava la formula; ora il tipo viaggia
+        # e il peso si calcola con la STESSA funzione del motore, così greedy e camminata non divergono.
+        if weighted_support:
+            nep_arr = engine.nep[righe_arr] if len(engine.nep) > 0 else np.ones(len(righe_arr))
+            is_tv_arr = np.array([k.startswith("tv:") for k in chiavi])
+            base_w = np.where(
+                is_tv_arr & (nep_arr > 1.0),
+                1.0 + 2.0 * np.minimum(plays_arr / nep_arr, 1.0),
+                np.minimum(plays_arr, 3.0),
+            )
+            seed_weights = np.empty(len(righe_arr), dtype=float)
+            for i, spec in enumerate(spec_validi):
+                tipo_i = spec.get("tipo") if isinstance(spec, dict) else None
+                if tipo_i is None and isinstance(spec, dict):
+                    tipo_i = spec.get("tipi")
+                seed_weights[i] = (
+                    _cam.calcola_peso_segnale(float(base_w[i]), tipo_i) if tipo_i else float(base_w[i])
+                )
+            for sh in eligible:
+                sh.weighted_support = float(sum(seed_weights[idx] for idx in sh.seeds_indices))
 
-                if weighted_support:
-                    uncovered_score = float(sum(seed_weights[i] for i in uncovered_set))
-                else:
-                    uncovered_score = float(len(uncovered_set))
+        # Precalcolo ranghi per combined rank display
+        eligible.sort(key=lambda x: x.min_eta)
+        for r_idx, item in enumerate(eligible):
+            item._r_rec = r_idx + 1
 
-                cand_key = (uncovered_score, -cand.min_eta, cand.consistenza)
-                if best_cand is not None and cand_key <= best_key:
-                    continue
+        if weighted_support:
+            eligible.sort(key=lambda x: (-getattr(x, "weighted_support", float(x.size)), -x.consistenza))
+        else:
+            eligible.sort(key=lambda x: (-x.size, -x.consistenza))
 
-                # (c) Overlap dedupe immediato sui top10_cands già materializzati
-                if any(jaccard(cand.top10_cands, s.top10_cands) >= 0.5 for s in chosen):
-                    continue
+        for r_idx, item in enumerate(eligible):
+            item._r_sup = r_idx + 1
+            item.r_comb = round((item._r_rec + item._r_sup) / 2.0, 1)
 
-                best_cand = cand
-                best_key = cand_key
+        # Restringi ai candidati top-K per massa (proxy con catalogo identico verificato per budget n)
+        K_tax = max(16, 2 * n)
+        K_perche = max(8, n)
+        tax_cands = [s for s in eligible if s.nome_fonte in FONTI_NOMINATE][:K_tax]
+        perche_cands = [s for s in eligible if s.nome_fonte == "perche_hai_visto"][:K_perche]
+        eligible_cands = tax_cands + perche_cands
 
-            if best_cand is None:
+        batch_semi_primaries = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
+        batch_medium_primaries = [sh.medium for sh in eligible_cands]
+        batch_anime_primaries = [_calcola_anime(sh) for sh in eligible_cands]
+
+        m_cands = len(eligible_cands)
+        if medium is None:
+            batch_semi_counterparts = [_semi_riga(sh.seeds_indices) for sh in eligible_cands]
+            batch_medium_counterparts = ["series" if sh.medium == "movie" else "movie" for sh in eligible_cands]
+            batch_anime_counterparts = [_calcola_anime(sh) for sh in eligible_cands]
+            all_batch_semi = batch_semi_primaries + batch_semi_counterparts
+            all_batch_medium = batch_medium_primaries + batch_medium_counterparts
+            all_batch_anime = batch_anime_primaries + batch_anime_counterparts
+        else:
+            all_batch_semi = batch_semi_primaries
+            all_batch_medium = batch_medium_primaries
+            all_batch_anime = batch_anime_primaries
+
+        # UNA sola esecuzione PPR batched per tutti i candidati ammissibili
+        all_recs = engine.raccomanda_multi(
+            all_batch_semi,
+            cap=cand_cap,
+            medium=all_batch_medium,
+            esclusi=tutti_esclusi,
+            tono=tono,
+            complessita=complessita,
+            anime=all_batch_anime,
+            kids=kids,
+            base=r_profilo,
+            base_peso=profilo_peso,
+        )
+
+        # Assegna titoli e top10_cands ai candidati direttamente dall'unico batched PPR
+        for i, sh in enumerate(eligible_cands):
+            sh.titoli = _diversifica_titoli(engine, all_recs[i], lunghezza_riga)
+            sh.top10_cands = set(r["key"] for r in sh.titoli[:10])
+            if medium is None:
+                sh._recs_counterpart = all_recs[m_cands + i]
+
+        # Step 10: Selezione Greedy Two-Tier per Budget N
+        # Tier 1: Scaffali con etichetta tassonomica (nome_fonte in FONTI_NOMINATE)
+        # Tier 2: Scaffali di fallback «Perché hai visto» (nome_fonte == "perche_hai_visto")
+        seen_tax_labels: set[str] = set()
+        seen_colls: set[int] = set()
+
+        for tier_source in (*FONTI_NOMINATE, "perche_hai_visto"):
+            if len(chosen) >= n:
                 break
 
-            chosen.append(best_cand)
-            covered_seeds.update(best_cand.seeds_indices)
-            if best_cand.nome_fonte == "tassonomia":
-                seen_tax_labels.add(best_cand.nome)
-            if best_cand.dom_coll is not None:
-                seen_colls.add(best_cand.dom_coll)
+            while len(chosen) < n:
+                best_cand: Shelf | None = None
+                best_key: tuple[float, float, float] | None = None
 
-    if not chosen:
-        return []
-
-    # ==========================================================================================
-    # PASSATA RESIDUA: i semi che non sono entrati in nessun cluster servito.
-    #
-    # PERCHÉ ESISTE. Il floor adattivo (min 4) scarta gli interessi piccoli, e sul profilo di prova
-    # scartava 9 semi film su 18 (tutti i più specifici: Ghibli, Kon, Miyazaki) e 9 serie su 29 (tutte
-    # le non-anime). Con `PROFILO_PESO` quei semi pesano già nel punteggio; qui si fa un passo in più:
-    # si ri-clusterizzano con `RESIDUI_FLOOR` e, se i loro TITOLI RESTITUITI non somigliano a una riga
-    # già scelta, diventano una riga. Se somigliano, i semi vengono ACCORPATI a quella riga: era la
-    # richiesta («vediamo se tra i restituiti c'è vicinanza e in caso li accorpiamo/de-duplichiamo»).
-    # La vicinanza si misura sui titoli, non sull'affinità dei semi: due semi lontani possono restituire
-    # le stesse cose, ed è quello che conta per non duplicare una riga.
-    # ==========================================================================================
-    def _jaccard_titoli(a: list[dict], b: list[dict], quanti: int = 20) -> float:
-        sa = {t.get("key") for t in a[:quanti] if t.get("key")}
-        sb = {t.get("key") for t in b[:quanti] if t.get("key")}
-        if not sa or not sb:
-            return 0.0
-        return len(sa & sb) / float(len(sa | sb))
-
-    residui_aggiunti = 0
-    residui_accorpati = 0
-    jaccard_accorpa = float(_param("RESIDUI_JACCARD_ACCORPA", 0.40))
-    floor_residuo = int(_param("RESIDUI_FLOOR", 2))
-    max_residui = int(_param("RESIDUI_MAX_RIGHE", 6))
-    indici_residui = [i for i in range(len(chiavi)) if i not in covered_seeds]
-
-    if len(indici_residui) >= floor_residuo and max_residui > 0:
-        righe_res = np.asarray([righe_arr[i] for i in indici_residui], dtype=np.int64)
-        try:
-            res_eligible = clusters(
-                engine,
-                righe=righe_res,
-                medium=medium,
-                eta=[eta_list[i] for i in indici_residui],
-                plays=[plays_list[i] for i in indici_residui],
-                W_aff=W_aff,
-                floor_min=floor_residuo,
-                tipi=[spec_validi[i] for i in indici_residui],
-            )
-        except Exception as exc:  # degradazione dichiarata, non silenziosa
-            print(f"[Scaffali] passata residua non disponibile: {exc}", flush=True)
-            res_eligible = []
-
-        if res_eligible:
-            res_eligible.sort(key=lambda s: (-s.size, -s.consistenza))
-            res_eligible = res_eligible[:max_residui]
-            # Semi in indici GLOBALI (quelli di `clusters` sono locali a `righe_res`).
-            res_indices_globali = [
-                [indici_residui[j] for j in sh.seeds_indices] for sh in res_eligible
-            ]
-            res_recs = engine.raccomanda_multi(
-                [_semi_riga(g) for g in res_indices_globali],
-                cap=cand_cap,
-                medium=[sh.medium for sh in res_eligible],
-                esclusi=tutti_esclusi,
-                tono=tono,
-                complessita=complessita,
-                kids=kids,
-                base=r_profilo,
-                base_peso=profilo_peso,
-            )
-            for sh, glob, recs in zip(res_eligible, res_indices_globali, res_recs):
-                titoli_res = _diversifica_titoli(engine, recs, lunghezza_riga)
-                if not titoli_res:
-                    continue
-                # 1. vicinanza con le righe già scelte (e con le residue già accettate)
-                vicina = None
-                for gia in chosen:
-                    if gia.medium != sh.medium:
+                for cand in eligible_cands:
+                    if cand.nome_fonte != tier_source:
                         continue
-                    if _jaccard_titoli(titoli_res, gia.titoli) >= jaccard_accorpa:
-                        vicina = gia
+                    if any(c is cand for c in chosen):
+                        continue
+                    # (a) Al massimo 1 scaffale per etichetta tassonomica nel profilo
+                    if cand.nome_fonte in FONTI_NOMINATE and cand.nome in seen_tax_labels:
+                        continue
+                    # (b) Family dedupe
+                    if cand.dom_coll is not None and cand.dom_coll in seen_colls:
+                        continue
+
+                    uncovered_set = set(cand.seeds_indices) - covered_seeds
+                    if not uncovered_set:
+                        continue
+
+                    if weighted_support:
+                        uncovered_score = float(sum(seed_weights[i] for i in uncovered_set))
+                    else:
+                        uncovered_score = float(len(uncovered_set))
+
+                    cand_key = (uncovered_score, -cand.min_eta, cand.consistenza)
+                    if best_cand is not None and cand_key <= best_key:
+                        continue
+
+                    # (c) Overlap dedupe immediato sui top10_cands già materializzati
+                    if any(jaccard(cand.top10_cands, s.top10_cands) >= 0.5 for s in chosen):
+                        continue
+
+                    best_cand = cand
+                    best_key = cand_key
+
+                if best_cand is None:
+                    break
+
+                chosen.append(best_cand)
+                covered_seeds.update(best_cand.seeds_indices)
+                if best_cand.nome_fonte in FONTI_NOMINATE:
+                    seen_tax_labels.add(best_cand.nome)
+                if best_cand.dom_coll is not None:
+                    seen_colls.add(best_cand.dom_coll)
+
+    if chosen:
+        # ======================================================================================
+        # PASSATA RESIDUA: i semi che non sono entrati in nessun cluster servito.
+        #
+        # PERCHÉ ESISTE. Il floor adattivo (min 4) scarta gli interessi piccoli, e sul profilo di prova
+        # scartava 9 semi film su 18 (tutti i più specifici: Ghibli, Kon, Miyazaki) e 9 serie su 29 (tutte
+        # le non-anime). Con `PROFILO_PESO` quei semi pesano già nel punteggio; qui si fa un passo in più:
+        # si ri-clusterizzano con `RESIDUI_FLOOR` e, se i loro TITOLI RESTITUITI non somigliano a una riga
+        # già scelta, diventano una riga. Se somigliano, i semi vengono ACCORPATI a quella riga: era la
+        # richiesta («vediamo se tra i restituiti c'è vicinanza e in caso li accorpiamo/de-duplichiamo»).
+        # La vicinanza si misura sui titoli, non sull'affinità dei semi: due semi lontani possono restituire
+        # le stesse cose, ed è quello che conta per non duplicare una riga.
+        # ======================================================================================
+        def _jaccard_titoli(a: list[dict], b: list[dict], quanti: int = 20) -> float:
+            sa = {t.get("key") for t in a[:quanti] if t.get("key")}
+            sb = {t.get("key") for t in b[:quanti] if t.get("key")}
+            if not sa or not sb:
+                return 0.0
+            return len(sa & sb) / float(len(sa | sb))
+
+        residui_aggiunti = 0
+        residui_accorpati = 0
+        jaccard_accorpa = float(_param("RESIDUI_JACCARD_ACCORPA", 0.40))
+        floor_residuo = int(_param("RESIDUI_FLOOR", 2))
+        max_residui = int(_param("RESIDUI_MAX_RIGHE", 6))
+        indici_residui = [i for i in range(len(chiavi)) if i not in covered_seeds]
+
+        if len(indici_residui) >= floor_residuo and max_residui > 0:
+            righe_res = np.asarray([righe_arr[i] for i in indici_residui], dtype=np.int64)
+            try:
+                res_eligible = clusters(
+                    engine,
+                    righe=righe_res,
+                    medium=medium,
+                    eta=[eta_list[i] for i in indici_residui],
+                    plays=[plays_list[i] for i in indici_residui],
+                    W_aff=W_aff,
+                    floor_min=floor_residuo,
+                    tipi=[spec_validi[i] for i in indici_residui],
+                )
+            except Exception as exc:  # degradazione dichiarata, non silenziosa
+                print(f"[Scaffali] passata residua non disponibile: {exc}", flush=True)
+                res_eligible = []
+
+            if res_eligible:
+                res_eligible.sort(key=lambda s: (-s.size, -s.consistenza))
+                res_eligible = res_eligible[:max_residui]
+                # Semi in indici GLOBALI (quelli di `clusters` sono locali a `righe_res`).
+                res_indices_globali = [
+                    [indici_residui[j] for j in sh.seeds_indices] for sh in res_eligible
+                ]
+                res_recs = engine.raccomanda_multi(
+                    [_semi_riga(g) for g in res_indices_globali],
+                    cap=cand_cap,
+                    medium=[sh.medium for sh in res_eligible],
+                    esclusi=tutti_esclusi,
+                    tono=tono,
+                    complessita=complessita,
+                    kids=kids,
+                    base=r_profilo,
+                    base_peso=profilo_peso,
+                )
+                for sh, glob, recs in zip(res_eligible, res_indices_globali, res_recs):
+                    titoli_res = _diversifica_titoli(engine, recs, lunghezza_riga)
+                    if not titoli_res:
+                        continue
+                    # 1. vicinanza con le righe già scelte (e con le residue già accettate)
+                    vicina = None
+                    for gia in chosen:
+                        if gia.medium != sh.medium:
+                            continue
+                        if _jaccard_titoli(titoli_res, gia.titoli) >= jaccard_accorpa:
+                            vicina = gia
+                            break
+                    if vicina is not None:
+                        # accorpa: il seme entra nella riga che già lo rappresenta, non se ne serve una nuova
+                        for i in glob:
+                            voce = {
+                                "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
+                                "medium": sh.medium,
+                                "titolo": str(titles[righe_arr[i]]) if titles is not None else chiavi[i],
+                                "anno": int(years[righe_arr[i]]) if years is not None else 0,
+                            }
+                            if not any(m.get("tmdbId") == voce["tmdbId"] and m.get("medium") == voce["medium"]
+                                       for m in vicina.semi_membri):
+                                vicina.semi_membri.append(voce)
+                                vicina.size = len(vicina.semi_membri)
+                            if i not in vicina.seeds_indices:
+                                vicina.seeds_indices.append(i)
+                        residui_accorpati += 1
+                        continue
+                    # 2. riga nuova. Le righe residue stanno DENTRO il budget `n` chiesto dal chiamante:
+                    # `n` è un budget, non un punto di partenza. Con un profilo ricco il residuo non entra
+                    # (le righe ci sono già); con un profilo che perde pezzi il residuo è ciò che riempie.
+                    if len(chosen) >= int(n):
                         break
-                if vicina is not None:
-                    # accorpa: il seme entra nella riga che già lo rappresenta, non se ne serve una nuova
-                    for i in glob:
-                        voce = {
+                    sh.titoli = titoli_res
+                    sh.top10_cands = {r["key"] for r in sh.titoli[:10]}
+                    sh.seeds_indices = list(glob)
+                    sh.r_comb = 500.0 + residui_aggiunti
+                    sh.min_eta = 1e9
+                    sh.anime = _calcola_anime(sh)
+                    sh.semi_membri = [
+                        {
                             "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
                             "medium": sh.medium,
                             "titolo": str(titles[righe_arr[i]]) if titles is not None else chiavi[i],
                             "anno": int(years[righe_arr[i]]) if years is not None else 0,
                         }
-                        if not any(m.get("tmdbId") == voce["tmdbId"] and m.get("medium") == voce["medium"]
-                                   for m in vicina.semi_membri):
-                            vicina.semi_membri.append(voce)
-                            vicina.size = len(vicina.semi_membri)
-                        if i not in vicina.seeds_indices:
-                            vicina.seeds_indices.append(i)
-                    residui_accorpati += 1
-                    continue
-                # 2. riga nuova. Le righe residue stanno DENTRO il budget `n` chiesto dal chiamante:
-                # `n` è un budget, non un punto di partenza. Con un profilo ricco il residuo non entra
-                # (le righe ci sono già); con un profilo che perde pezzi il residuo è ciò che riempie.
-                if len(chosen) >= int(n):
-                    break
-                sh.titoli = titoli_res
-                sh.top10_cands = {r["key"] for r in sh.titoli[:10]}
-                sh.seeds_indices = list(glob)
-                sh.r_comb = 500.0 + residui_aggiunti
-                sh.min_eta = 1e9
-                sh.anime = _calcola_anime(sh)
-                sh.semi_membri = [
-                    {
-                        "tmdbId": int(engine.tmdb_ids[righe_arr[i]]),
-                        "medium": sh.medium,
-                        "titolo": str(titles[righe_arr[i]]) if titles is not None else chiavi[i],
-                        "anno": int(years[righe_arr[i]]) if years is not None else 0,
-                    }
-                    for i in glob
-                ]
-                sh.size = len(sh.semi_membri)
-                chosen.append(sh)
-                residui_aggiunti += 1
+                        for i in glob
+                    ]
+                    sh.size = len(sh.semi_membri)
+                    chosen.append(sh)
+                    residui_aggiunti += 1
 
-    if diagnostica is not None:
-        diagnostica["semi_ignorati"] = [chiavi[i] for i in indici_residui]
-        diagnostica["residui_righe"] = residui_aggiunti
-        diagnostica["residui_accorpati"] = residui_accorpati
-        diagnostica["profilo_walk"] = r_profilo is not None
+        if diagnostica is not None:
+            diagnostica["semi_ignorati"] = [chiavi[i] for i in indici_residui]
+            diagnostica["residui_righe"] = residui_aggiunti
+            diagnostica["residui_accorpati"] = residui_accorpati
+            diagnostica["profilo_walk"] = r_profilo is not None
+
+    # ==========================================================================================
+    # MINI-RIGHE PER SEMI `loved`/`liked` ISOLATI (Ticket 04a):
+    # I segnali forti che restano fuori da ogni riga scelta ricevono una mini-riga dedicata
+    # (`MINIRIGHE_CAP` = 20 titoli, max `MINIRIGHE_MAX` = 3 per profilo, dentro il budget `n` e
+    # in coda all'ordinamento). I semi `library` o `watched` isolati NON generano mini-riga.
+    # ==========================================================================================
+    max_minirighe = int(_param("MINIRIGHE_MAX", 3))
+    cap_miniriga = int(_param("MINIRIGHE_CAP", 20))
+    posti_liberi = max(0, int(n) - len(chosen))
+    quota_minirighe = min(max_minirighe, posti_liberi)
+
+    if quota_minirighe > 0 and cap_miniriga > 0:
+        semi_in_chosen = set(covered_seeds) | {idx for sh in chosen for idx in sh.seeds_indices}
+        chiavi_in_chosen = {chiavi[idx] for idx in semi_in_chosen}
+        seen_catalog_ids = {sh.catalog_id for sh in chosen}
+
+        candidati_mini: list[tuple[tuple[int, float, float, int], int, str, str, int]] = []
+        chiavi_mini_viste: set[str] = set()
+        for i in range(len(chiavi)):
+            if i in semi_in_chosen or chiavi[i] in chiavi_in_chosen or chiavi[i] in chiavi_mini_viste:
+                continue
+            m_type = "series" if chiavi[i].startswith("tv:") else "movie"
+            if medium is not None and m_type != medium:
+                continue
+            tipo_f = _tipo_forte(spec_validi[i])
+            if tipo_f is None:
+                continue
+            r_row = righe_arr[i]
+            t_id = int(chiavi[i].split(":")[1]) if ":" in chiavi[i] else int(r_row)
+            cat_id = f"yaca_{t_id}_{m_type}"
+            if cat_id in seen_catalog_ids:
+                continue
+            chiavi_mini_viste.add(chiavi[i])
+            chiave_ord = (0 if tipo_f == "loved" else 1, -float(plays_arr[i]), _eta_ordinabile(eta_arr[i]), i)
+            candidati_mini.append((chiave_ord, i, tipo_f, m_type, t_id))
+
+        if candidati_mini:
+            candidati_mini.sort(key=lambda x: x[0])
+            mini_cands: list[Shelf] = []
+            for _, i, tipo_f, m_type, t_id in candidati_mini:
+                r_row = righe_arr[i]
+                titolo_seme = str(titles[r_row]) if titles is not None else chiavi[i]
+                anno_seme = int(years[r_row]) if years is not None else 0
+                prefisso_nome = "Perché hai amato" if tipo_f == "loved" else "Perché ti è piaciuto"
+                nome_mini = f"{prefisso_nome} {titolo_seme}"
+                cat_id = f"yaca_{t_id}_{m_type}"
+                eta_val = float(eta_arr[i])
+                semi_rep = [{
+                    "tmdbId": t_id,
+                    "medium": m_type,
+                    "titolo": titolo_seme,
+                    "anno": anno_seme,
+                    "plays": float(plays_arr[i]),
+                    **({"eta_giorni": eta_val} if not math.isnan(eta_val) else {}),
+                }]
+                semi_mem = [{
+                    "tmdbId": t_id,
+                    "medium": m_type,
+                    "titolo": titolo_seme,
+                    "anno": anno_seme,
+                }]
+                sh_mini = Shelf(
+                    catalog_id=cat_id,
+                    nome=nome_mini,
+                    nome_fonte="perche_hai_visto",
+                    confidenza=0.0,
+                    medium=m_type,
+                    semi_rappresentativi=semi_rep,
+                    semi_membri=semi_mem,
+                    size=1,
+                    min_eta=eta_val if not math.isnan(eta_val) else float("inf"),
+                    matched_entry=None,
+                    seeds_indices=[i],
+                    is_miniriga=True,
+                )
+                sh_mini.anime = _calcola_anime(sh_mini)
+                mini_cands.append(sh_mini)
+
+            mini_lunghezza = min(lunghezza_riga, cap_miniriga)
+            mini_extra = int(getattr(_P, "DIVERSITA_CANDIDATI_EXTRA", 0)) if (cap_saga_attivo() or cap_regista_attivo()) else 0
+            mini_cand_cap = mini_lunghezza + mini_extra
+
+            mini_recs = engine.raccomanda_multi(
+                [_semi_riga(sh.seeds_indices) for sh in mini_cands],
+                cap=mini_cand_cap,
+                medium=[sh.medium for sh in mini_cands],
+                esclusi=tutti_esclusi,
+                tono=tono,
+                complessita=complessita,
+                anime=[sh.anime for sh in mini_cands],
+                kids=kids,
+                base=r_profilo,
+                base_peso=profilo_peso,
+            )
+
+            mini_accettate = 0
+            for sh_mini, recs in zip(mini_cands, mini_recs):
+                if mini_accettate >= quota_minirighe:
+                    break
+                titoli_mini = _diversifica_titoli(engine, recs, mini_lunghezza)
+                if not titoli_mini:
+                    continue
+                sh_mini.titoli = titoli_mini
+                sh_mini.top10_cands = {r["key"] for r in sh_mini.titoli[:10]}
+                chosen.append(sh_mini)
+                mini_accettate += 1
+
+    if not chosen:
+        return []
+
+    # Ticket 07 + E09: Naming finale a tre regole in ordine sulle righe servite (escluse le mini-righe):
+    #   1. Regola 1 (keyword condivise sui primi NAMING_KW_TOP_TITOLI=8 titoli di testa della riga)
+    #   2. Regola 2 (tassonomia calibrata con test binomiale sui semi)
+    #   3. Regola 3 (astensione: fallback «Perché hai visto ...»)
+    # Si applica DOPO la selezione topologica/greedy così il naming non decide mai quali righe esistono.
+    extra_info_naming = _carica_tmdb_extra()
+    kw_tuple_naming = _carica_tfidf_keywords()
+    kw_names_naming, X_kw_naming = kw_tuple_naming if kw_tuple_naming is not None else ([], None)
+    adult_flags = meta.get("ADULTO")
+    n_top_kw = int(_param("NAMING_KW_TOP_TITOLI", 8))
+
+    for sh in chosen:
+        if getattr(sh, "is_miniriga", False) or not sh.seeds_indices:
+            continue
+        titoli_kws: list[set[str]] = []
+        if X_kw_naming is not None:
+            for tit in sh.titoli[:n_top_kw]:
+                r_t = engine.row_of.get(tit.get("key", ""))
+                if r_t is not None and 0 <= int(r_t) < engine.n:
+                    titoli_kws.append(_get_member_kws(int(r_t), kw_names_naming, X_kw_naming))
+        ev_sh, _ = _build_cluster_evidence(
+            sh.seeds_indices,
+            righe_arr=righe_arr,
+            engine_keys=engine.keys,
+            plays_arr=plays_arr,
+            eta_arr=eta_arr,
+            titles=titles,
+            anime_flags=anime_flags,
+            adult_flags=adult_flags,
+            extra_info=extra_info_naming,
+            kw_names=kw_names_naming,
+            X_kw=X_kw_naming,
+            medium_override=sh.medium,
+            titoli_kws=titoli_kws,
+        )
+        nome_fin, fonte_fin, conf_fin, entry_fin = assegna_etichetta_cluster(ev_sh)
+        sh.nome = nome_fin
+        sh.nome_display = nome_fin
+        sh.nome_fonte = fonte_fin
+        sh.confidenza = round(float(conf_fin), 3)
+        sh.matched_entry = entry_fin.nome if entry_fin is not None else None
 
     # Step 9: Ordinamento per esposizione UI:
     # Slot 1 = freshest named shelf, il resto dei named per r_comb;
-    # gli scaffali senza nome («Perché hai visto»), se presenti, vanno in coda (ordinati per r_comb).
-    named_shelves = [c for c in chosen if c.nome_fonte == "tassonomia"]
-    unnamed_shelves = [c for c in chosen if c.nome_fonte == "perche_hai_visto"]
+    # gli scaffali senza nome («Perché hai visto»), se presenti, vanno in coda (ordinati per r_comb),
+    # seguiti infine dalle mini-righe per semi isolati `loved`/`liked`.
+    mini_shelves = [c for c in chosen if getattr(c, "is_miniriga", False)]
+    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte in ("keyword", "tassonomia")]
+    unnamed_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte == "perche_hai_visto"]
 
     if named_shelves:
         best_freshest = min(named_shelves, key=lambda x: (x.min_eta, x.r_comb))
         rem_named = [c for c in named_shelves if c is not best_freshest]
         rem_named.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
         unnamed_shelves.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
-        ordered_shelves = [best_freshest] + rem_named + unnamed_shelves
-    else:
+        ordered_shelves = [best_freshest] + rem_named + unnamed_shelves + mini_shelves
+    elif unnamed_shelves:
         best_freshest = min(unnamed_shelves, key=lambda x: (x.min_eta, x.r_comb))
         rem = [c for c in unnamed_shelves if c is not best_freshest]
         rem.sort(key=lambda x: (x.r_comb, -x.consistenza, -x.size))
-        ordered_shelves = [best_freshest] + rem
+        ordered_shelves = [best_freshest] + rem + mini_shelves
+    else:
+        ordered_shelves = mini_shelves
 
     all_served: list[Shelf] = []
     if medium is None:

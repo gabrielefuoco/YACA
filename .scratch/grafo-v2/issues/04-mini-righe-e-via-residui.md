@@ -1,8 +1,20 @@
 Status: open
 Type: task
-Blocked by: 03
+Blocked by: —
 
-# 04 — Via la passata residua, dentro le mini-righe `loved`/`liked`
+> **SPLITTO IL 09/12/2026.** Il ticket aveva due metà con dipendenze diverse. La misura l'ha reso
+> evidente: `Oppenheimer` (l'unico `liked` del profilo reale) resta isolato **con qualunque clustering** —
+> affinità massima 0,133 — quindi oggi non produce nessuna riga né con la ricetta servita né con il
+> Correlation Clustering. Le mini-righe per i segnali forti sono **additive** e non dipendono dal ticket 03:
+> si fanno subito (04a). La rimozione della passata residua invece presuppone che i gruppi coesi si servano
+> da soli, quindi resta dopo il 03 (04b).
+>
+> - **04a — mini-righe per `loved`/`liked` isolati**: additivo, workable sul clustering attuale. È questa
+>   che riporta `Oppenheimer` e `Chien 51` in home.
+> - **04b — via la passata residua**: solo dopo il 03, perché senza il clustering nuovo servirebbe meno righe
+>   e si perderebbe recall (misurato: la passata compra +46 posti, densità 36% della media).
+
+# 04 — Mini-righe per i `loved`/`liked` isolati (04a), poi via la passata residua (04b)
 
 ## Perché
 

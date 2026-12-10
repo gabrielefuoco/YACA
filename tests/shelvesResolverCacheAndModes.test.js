@@ -28,17 +28,25 @@ describe('shelvesResolver & pool cache invariant (Ticket V45)', () => {
 
     let originalScaffali;
     let originalSemiDi;
+    let originalGetVersions;
+    let originalGetVersionsCached;
 
     beforeEach(() => {
         clearCachedProfileShelves();
         shelvesCache.clear();
         originalScaffali = graphClient.scaffali;
         originalSemiDi = library.semiDi;
+        originalGetVersions = graphClient.getGraphHealthVersions;
+        originalGetVersionsCached = graphClient.getGraphHealthVersionsCached;
+        graphClient.getGraphHealthVersions = jest.fn().mockResolvedValue({ artefatto: 'art_test', ricetta: 'ric_test' });
+        graphClient.getGraphHealthVersionsCached = jest.fn().mockReturnValue({ artefatto: 'art_test', ricetta: 'ric_test' });
     });
 
     afterEach(() => {
         graphClient.scaffali = originalScaffali;
         library.semiDi = originalSemiDi;
+        graphClient.getGraphHealthVersions = originalGetVersions;
+        graphClient.getGraphHealthVersionsCached = originalGetVersionsCached;
         clearCachedProfileShelves();
         shelvesCache.clear();
     });

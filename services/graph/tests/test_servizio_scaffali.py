@@ -26,6 +26,29 @@ from graph import servizio
 from conftest import richiedi_storia
 
 
+def _semi_da_trakt(utente: str) -> list[dict[str, Any]]:
+    """I semi di un utente Trakt, o uno SKIP DICHIARATO se la cache locale non c'è.
+
+    La cache `.cache/trakt/users/` non è versionata (1,3 GB) e si ricostruisce con
+    `services/graph/fetch/fetch-trakt-users.js`, che ricava gli utenti dagli autori delle liste
+    popolari. Il 09/12/2026 è stata persa e il rifetch mirato dei tre utenti delle fixture ha
+    risposto **403** (la cronologia pubblica non è più leggibile con la sola api-key): quindi i
+    test che dipendono da questi utenti non possono girare su una macchina senza la cache.
+
+    Non si lasciano rossi: un test rosso per ambiente nasconde le regressioni vere (è la stessa
+    regola della mappa `confini`, «le sonde sbagliano più del codice»). Si dichiara lo skip.
+    """
+    if not (K.TK / f"show-{utente}.json").exists() and not (K.TK / f"movie-{utente}.json").exists():
+        pytest.skip(f"cache Trakt assente per '{utente}' ({K.TK}): vedi fetch-trakt-users.js")
+    chiavi, _, plays, eta = K.storia_trakt(utente, ordine="recente")
+    if len(chiavi) == 0:
+        pytest.skip(f"cronologia Trakt vuota per '{utente}' ({K.TK})")
+    return [
+        {"key": str(k), "plays": float(pl), "eta_giorni": float(et)}
+        for k, pl, et in zip(chiavi, plays, eta)
+    ]
+
+
 @pytest.fixture(autouse=True)
 def clean_v45_singletons():
     """Assicura che lo stato dei singleton sia pulito tra i test."""
@@ -35,41 +58,17 @@ def clean_v45_singletons():
 
 @pytest.fixture(scope="module")
 def warnok_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = richiedi_storia("warnok")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("warnok")
 
 
 @pytest.fixture(scope="module")
 def carverclan_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = richiedi_storia("carverclan")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("carverclan")
 
 
 @pytest.fixture(scope="module")
 def sangam456_seeds() -> list[dict[str, Any]]:
-    chiavi, _, plays, eta = richiedi_storia("sangam456")
-    return [
-        {
-            "key": str(k),
-            "plays": float(pl),
-            "eta_giorni": float(et),
-        }
-        for k, pl, et in zip(chiavi, plays, eta)
-    ]
+    return _semi_da_trakt("sangam456")
 
 
 # ------------------------------------------------------------------------------
@@ -421,9 +420,14 @@ def test_schema_risposta_esatto(sangam456_seeds):
     assert status == 200
 
     # 1. Chiavi di primo livello ESATTE
-    assert set(res.keys()) == {"ok", "contratto_versione", "scaffali", "statistiche"}
+    # `versioni` è stata aggiunta dal ticket 01 della mappa grafo-v2 (09/12/2026): il client Node la
+    # usa nella chiave della cache degli scaffali, e senza di lei doveva ricadere su una cache di
+    # 60 s che può essere disallineata rispetto alla risposta appena ricevuta. È un campo in più:
+    # `contratto_versione` resta 2, e questa lista resta il blocco anti-regressione.
+    assert set(res.keys()) == {"ok", "contratto_versione", "versioni", "scaffali", "statistiche"}
     assert res["ok"] is True
     assert res["contratto_versione"] == 2
+    assert set(res["versioni"].keys()) == {"artefatto", "ricetta"}
 
     # 2. Chiavi di statistiche ESATTE
     assert set(res["statistiche"].keys()) == {"semi_totali", "semi_coperti", "righe"}
@@ -531,15 +535,15 @@ def test_profilo_corto_serve_scaffali(carverclan_seeds):
     assert res["statistiche"]["semi_totali"] == 7
     assert res["statistiche"]["semi_coperti"] >= 4
     assert res["statistiche"]["righe"] == len(res["scaffali"])
-    # L'invariante che conta dopo `TASSONOMIA_MIN_MEMBRI`: una riga CON NOME tassonomico o non ha
-    # membri propri (è la controparte di un altro medium) o ne ha almeno tre. Prima un nome si dava
-    # anche a un cluster di UN titolo, ed era il modo in cui «Horror soprannaturale» finiva su un
-    # singolo film. Su un profilo minuscolo come carverclan il fallback «Perché hai visto X» è la
-    # risposta giusta, non un ripiego.
+    # L'invariante che conta dopo il Ticket 07: una riga CON NOME tassonomico o non ha membri propri
+    # (è la controparte di un altro medium) o ha almeno `TASSONOMIA_MIN_MEMBRI` (= 2) membri e
+    # confidenza >= 0.80 dal test binomiale calibrato.
+    from graph import parametri as _P
     for s in res["scaffali"]:
         if s["nome_fonte"] == "tassonomia" and s["semi_membri"]:
-            assert len(s["semi_membri"]) >= 3, (
+            assert len(s["semi_membri"]) >= int(_P.TASSONOMIA_MIN_MEMBRI), (
                 f"riga con nome tassonomico e {len(s['semi_membri'])} membri: {s['nome']}")
+            assert s["confidenza"] >= float(_P.TASSONOMIA_CONF_MIN)
 
     # Verifica omogeneità rigorosa del medium
     for sh in res["scaffali"]:
@@ -728,3 +732,146 @@ def test_passata_residua_aumenta_copertura_e_righe(carverclan_seeds, monkeypatch
     for sh in con["scaffali"]:
         assert sh["titoli"], f"riga vuota: {sh['catalog_id']}"
         assert all(t["medium"] == sh["medium"] for t in sh["titoli"])
+
+
+# ------------------------------------------------------------------------------
+# 14. Ticket 01 (mappa grafo-v2): /scaffali dichiara le versioni che hanno prodotto la risposta
+# ------------------------------------------------------------------------------
+def test_scaffali_espone_le_versioni(warnok_seeds):
+    """`versioni` deve stare in `/scaffali` come sta in `/health` e `/vicini`.
+
+    PERCHÉ: il client Node la usa nella chiave della cache degli scaffali. Senza questo campo
+    doveva ricadere su `getGraphHealthVersionsCached()` — una cache di 60 s che può essere
+    disallineata rispetto alla risposta appena ricevuta, cioè il manifest di Stremio poteva
+    restare fermo su un grafo che non c'era più.
+    """
+    from graph import parametri as P
+
+    status, res = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 2, "cap": 20})
+    assert status == 200
+    assert "versioni" in res, "la risposta di /scaffali non dichiara le versioni"
+    versioni = res["versioni"]
+    assert set(versioni) == {"artefatto", "ricetta"}
+    assert versioni["ricetta"] == P.impronta()
+    # `artefatto` è il nome dell'artefatto di transizione servito (come in /health), non null
+    assert versioni["artefatto"], "versioni.artefatto non può essere vuoto: la transizione è caricata"
+    # il contratto non cambia: `versioni` è un campo in più, non una versione nuova
+    assert res["contratto_versione"] == 2
+
+
+# ------------------------------------------------------------------------------
+# 15. Ticket 04a: mini-righe `loved`/`liked` non entrano in `semi_coperti`
+# ------------------------------------------------------------------------------
+def test_miniriga_non_conta_in_semi_coperti(monkeypatch):
+    """`semi_coperti` conta solo i semi coperti dai cluster, non le mini-righe di servizio."""
+    import numpy as np
+    import scipy.sparse as sp
+    from graph import camminata as _cam
+    from graph import interessi as I
+    from graph.runtime import Engine
+
+    n_nodes = 350
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+    titles[8] = "Film Amato Uno"
+    titles[9] = "Film Watchlist Due"
+
+    w_rows, w_cols, w_vals = [], [], []
+    for s in range(4):
+        for c in range(20, 25):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(25, 30):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 17)):
+        c = 330 + idx
+        w_rows.extend([s, c])
+        w_cols.extend([c, s])
+        w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    t_rows, t_cols, t_vals = [], [], []
+    for s in range(0, 4):
+        for c in range(30, 55):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(55, 80):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 17)):
+        base_c = 80 + idx * 25
+        for c in range(base_c, base_c + 25):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = np.zeros(n_nodes, dtype=bool)
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": np.zeros(n_nodes, dtype=bool),
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+    monkeypatch.setattr(servizio, "get_assi_canone", lambda: (eng.tono, eng.complessita))
+
+    semi_cluster = (
+        [{"tmdbId": 100 + i, "medium": "movie", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [{"tmdbId": 110 + i, "medium": "movie", "tipo": "library", "library_only": True} for i in range(8)]
+    )
+    semi_con_loved = semi_cluster + [
+        {"tmdbId": 108, "medium": "movie", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+        {"tmdbId": 109, "medium": "movie", "tipo": "library", "library_only": True},
+    ]
+
+    st_base, res_base = servizio.esegui_scaffali(
+        {"semi": semi_cluster, "medium": "movie", "n": 8},
+        engine=eng,
+        W_aff=W_aff,
+    )
+    st_con, res_con = servizio.esegui_scaffali(
+        {"semi": semi_con_loved, "medium": "movie", "n": 8},
+        engine=eng,
+        W_aff=W_aff,
+    )
+
+    assert st_base == 200 and st_con == 200
+    assert res_base["statistiche"]["semi_coperti"] == 8
+    assert any(sh["nome"] == "Perché hai amato Film Amato Uno" for sh in res_con["scaffali"])
+    assert not any("Film Watchlist Due" in sh["nome"] for sh in res_con["scaffali"])
+    assert res_con["statistiche"]["semi_coperti"] == res_base["statistiche"]["semi_coperti"] == 8
+    assert res_con["statistiche"]["righe"] == res_base["statistiche"]["righe"] + 1
+    mini_out = next(sh for sh in res_con["scaffali"] if sh["nome"] == "Perché hai amato Film Amato Uno")
+    assert len(mini_out["titoli"]) <= 20
+    assert mini_out["slot"] == len(res_con["scaffali"])

@@ -679,3 +679,401 @@ def test_shelf_anime_attribute_and_threshold():
     )
     assert sh.anime is True
 
+
+# ==============================================================================
+# 12. MINI-RIGHE PER SEMI `loved` / `liked` ISOLATI (Ticket 04a)
+# ==============================================================================
+
+def _mondo_sintetico_minirighe(monkeypatch):
+    """Costruisce un Engine e una matrice W_aff sintetici e offline con 2 cluster e 12 nodi isolati."""
+    from graph import camminata as _cam
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.runtime import Engine
+
+    n_nodes = 400
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+    titles[8] = "Film Amato Uno"
+    titles[9] = "Film Piaciuto Due"
+    titles[10] = "Film Watchlist Tre"
+    titles[11] = "Film Visto Quattro"
+    titles[12] = "Film Amato Cinque"
+    titles[13] = "Film Amato Sei"
+    titles[14] = "Film Piaciuto Sette"
+
+    # W_aff:
+    # - Cluster A (0..3) condividono vicini 20..24
+    # - Cluster B (4..7) condividono vicini 25..29
+    # - Nodi 8..19 hanno ciascuno un vicino disgiunto (380..391), quindi restano isolati.
+    w_rows, w_cols, w_vals = [], [], []
+    for s in range(4):
+        for c in range(20, 25):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(25, 30):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 20)):
+        c = 380 + idx
+        w_rows.extend([s, c])
+        w_cols.extend([c, s])
+        w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    # Tr: ogni cluster e ogni seme isolato punta a 25 candidati disgiunti in 30..379
+    t_rows, t_cols, t_vals = [], [], []
+    for s in range(0, 4):
+        for c in range(30, 55):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for s in range(4, 8):
+        for c in range(55, 80):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    for idx, s in enumerate(range(8, 20)):
+        base_c = 80 + idx * 25
+        for c in range(base_c, base_c + 25):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = np.zeros(n_nodes, dtype=bool)
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": np.zeros(n_nodes, dtype=bool),
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+    return eng, W_aff
+
+
+def test_miniriga_isolato_loved_e_liked(monkeypatch):
+    """Un seme isolato `loved` o `liked` genera una mini-riga dedicata in coda da <= 20 titoli."""
+    from graph import parametri as P
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi = (
+        [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [
+            {"key": "movie:108", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+            {"key": "movie:109", "tipo": "liked", "plays": 1.0, "eta_giorni": 2.0},
+        ]
+        + [{"key": f"movie:{114 + i}", "tipo": "library", "library_only": True} for i in range(6)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 4  # 2 cluster + 2 mini-righe
+
+    mini_loved = serviti[2]
+    mini_liked = serviti[3]
+
+    assert mini_loved.nome == "Perché hai amato Film Amato Uno"
+    assert mini_loved.nome_fonte == "perche_hai_visto"
+    assert mini_loved.confidenza == 0.0
+    assert mini_loved.catalog_id == "yaca_108_movie"
+    assert mini_loved.size == 1
+    assert len(mini_loved.semi_membri) == 1
+    assert mini_loved.semi_membri[0]["tmdbId"] == 108
+    assert 1 <= len(mini_loved.titoli) <= int(P.MINIRIGHE_CAP)
+    assert len(mini_loved.titoli) == 20
+    assert mini_loved.is_miniriga is True
+
+    assert mini_liked.nome == "Perché ti è piaciuto Film Piaciuto Due"
+    assert mini_liked.nome_fonte == "perche_hai_visto"
+    assert mini_liked.confidenza == 0.0
+    assert mini_liked.catalog_id == "yaca_109_movie"
+    assert len(mini_liked.titoli) <= int(P.MINIRIGHE_CAP)
+    assert mini_liked.is_miniriga is True
+
+
+def test_miniriga_isolato_library_e_watched_non_producono_nulla(monkeypatch):
+    """Un seme isolato `library` o `watched` NON genera alcuna mini-riga."""
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi = (
+        [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+        + [
+            {"key": "movie:110", "tipo": "library", "plays": 1.0, "library_only": True},
+            {"key": "movie:111", "tipo": "watched", "plays": 1.0, "eta_giorni": 5.0},
+        ]
+        + [{"key": f"movie:{114 + i}", "tipo": "library", "library_only": True} for i in range(6)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 2
+    assert all(not sh.is_miniriga for sh in serviti)
+    membri_tutti = {m["tmdbId"] for sh in serviti for m in sh.semi_membri}
+    assert 110 not in membri_tutti
+    assert 111 not in membri_tutti
+
+
+def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):
+    """Le mini-righe restano dentro il budget `n` e non superano `MINIRIGHE_MAX` (= 3)."""
+    from graph import parametri as P
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    semi_base = [
+        {"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)}
+        for i in range(8)
+    ]
+    semi_isolati = [
+        {"key": "movie:108", "tipo": "loved", "plays": 1.0, "eta_giorni": 1.0},
+        {"key": "movie:109", "tipo": "liked", "plays": 1.0, "eta_giorni": 2.0},
+        {"key": "movie:112", "tipo": "loved", "plays": 1.0, "eta_giorni": 3.0},
+        {"key": "movie:113", "tipo": "loved", "plays": 1.0, "eta_giorni": 4.0},
+        {"key": "movie:114", "tipo": "liked", "plays": 1.0, "eta_giorni": 5.0},
+        {"key": "movie:115", "tipo": "library", "library_only": True},
+        {"key": "movie:116", "tipo": "library", "library_only": True},
+        {"key": "movie:117", "tipo": "library", "library_only": True},
+    ]
+
+    # (1) Con budget n = 2 gia' pieno dai 2 cluster, nessuna mini-riga puo' sforare n
+    serviti_pieno = scaffali(eng, semi_base + semi_isolati, n=2, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti_pieno) == 2
+    assert all(not sh.is_miniriga for sh in serviti_pieno)
+
+    # (2) Con budget n = 10 e 5 isolati forti, al massimo MINIRIGHE_MAX (3) mini-righe
+    serviti_max = scaffali(eng, semi_base + semi_isolati, n=10, medium="movie", W_aff=W_aff, cap=60)
+    mini = [sh for sh in serviti_max if sh.is_miniriga]
+    assert len(mini) == int(P.MINIRIGHE_MAX) == 3
+    assert len(serviti_max) == 2 + 3
+    # Le mini-righe sono in coda dopo le righe normali
+    assert [sh.is_miniriga for sh in serviti_max] == [False, False, True, True, True]
+
+
+# ==============================================================================
+# 13. TEST TICKET 07: MAPPA ETICHETTE_KW, TEST BINOMIALE & INTEGRAZIONE SCAFFALI
+# ==============================================================================
+
+def test_etichette_kw_mappa_curata_e_composizione():
+    """Verifica la mappa curata (40-60 voci), il divieto di keyword non mappate e la composizione 1-2 kw."""
+    from graph.etichette_kw import ETICHETTE_KW, nomina_da_keyword
+
+    assert 40 <= len(ETICHETTE_KW) <= 60
+    for k in (
+        "sitcom",
+        "3d animation",
+        "marvel cinematic universe (mcu)",
+        "superhero",
+        "based on comic",
+        "based on novel or book",
+        "middle ages (476-1453)",
+        "atomic bomb",
+        "thriller",
+        "workplace comedy",
+        "sequel",
+    ):
+        assert k in ETICHETTE_KW
+
+    # 1. Keyword dominante: 15/20 `3d animation` batte nettamente `sequel` 6/20 -> nome singolo
+    titoli_flow = (
+        [{"3d animation", "aftercreditsstinger"}] * 9
+        + [{"3d animation", "sequel"}] * 6
+        + [set()] * 5
+    )
+    nome, cov = nomina_da_keyword(
+        titoli_flow,
+        kw_idf={"3d animation": 4.23, "sequel": 3.65},
+        top_titoli=20,
+    )
+    assert nome == "Animazione 3D"
+    assert cov == 0.75
+
+    # 1b. E09: di default si legge solo la TESTA (NAMING_KW_TOP_TITOLI=8); keyword nella coda non nominano
+    titoli_coda_marvel = (
+        [set()] * 8
+        + [{"marvel cinematic universe (mcu)", "based on comic"}] * 12
+    )
+    nome_coda, cov_coda = nomina_da_keyword(titoli_coda_marvel)
+    assert nome_coda is None and cov_coda == 0.0
+
+    # 2. Keyword fuori mappa ignorate anche al 100%
+    nome_none, cov_none = nomina_da_keyword([{"aftercreditsstinger", "woman director"}] * 20)
+    assert nome_none is None and cov_none == 0.0
+
+    # 3. Sotto il minimo di 3 titoli si astiene anche se 2/2 = 100%
+    nome_corto, _ = nomina_da_keyword([{"sitcom"}, {"sitcom"}])
+    assert nome_corto is None
+
+
+def test_regola_2_margine_e_confidenza():
+    """Verifica che la Regola 2 si astenga in caso di ambiguità (score_1/score_2 < 1.20) o conf < 0.80."""
+    from graph.tassonomia import TaxonomyEntry, assegna_etichetta_cluster
+
+    e1 = TaxonomyEntry(
+        nome="Voce Uno", tema="Test", priorita=90, derived_from_data=True, data_note="test",
+        keywords=frozenset({"kw_a"}),
+    )
+    e2 = TaxonomyEntry(
+        nome="Voce Due", tema="Test", priorita=80, derived_from_data=True, data_note="test",
+        keywords=frozenset({"kw_b"}),
+    )
+    ev = {
+        "size": 5,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"kw_a", "kw_b"}] * 5,
+        "languages": {"en": 5},
+        "repr_seeds": ["Titolo 1", "Titolo 2"],
+        "is_piccolo": False,
+    }
+    # Con IDF e prior quasi identici, score_1/score_2 < 1.20 -> astensione su Regola 3
+    nome, fonte, _, _ = assegna_etichetta_cluster(
+        ev,
+        tassonomia=[e1, e2],
+        kw_idf={"kw_a": 5.0, "kw_b": 4.9},
+        priors={("Voce Uno", "movie"): 0.01, ("Voce Due", "movie"): 0.01},
+    )
+    assert fonte == "perche_hai_visto"
+    assert nome == "Perché hai visto Titolo 1 e Titolo 2"
+
+    # Con prior troppo alto (0.30 su 3/5), p_val non supera Bonferroni/confidenza -> astensione
+    ev_alto = dict(ev, member_kws=[{"kw_a"}] * 3 + [set()] * 2)
+    nome_hi, fonte_hi, _, _ = assegna_etichetta_cluster(
+        ev_alto,
+        tassonomia=[e1],
+        kw_idf={"kw_a": 5.0},
+        priors={("Voce Uno", "movie"): 0.30},
+    )
+    assert fonte_hi == "perche_hai_visto"
+
+
+def test_scaffali_nomina_da_titoli_regola_1(monkeypatch):
+    """Verifica end-to-end offline che `scaffali()` usi i titoli di testa serviti per la Regola 1."""
+    from graph import interessi as I
+
+    eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
+    # Nel mondo sintetico: cluster A = nodi 0..3 -> candidati 30..54 (25 titoli).
+    # Assegniamo `3d animation` ai candidati 30..44 (tutti gli 8 titoli di testa) e nessuna keyword ai semi 0..3.
+    kw_names = ["3d animation", "aftercreditsstinger"]
+    rows, cols, vals = [], [], []
+    for c in range(30, 45):
+        rows.extend([c, c])
+        cols.extend([0, 1])
+        vals.extend([1.0, 1.0])
+    X_kw = sp.csr_matrix((vals, (rows, cols)), shape=(eng.n, len(kw_names)), dtype=np.float32)
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+
+    semi = [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 2
+    nomi_e_fonti = [(sh.nome, sh.nome_fonte) for sh in serviti]
+    assert ("Animazione 3D", "keyword") in nomi_e_fonti
+    # Il secondo cluster non ha keyword condivise -> fallback trasparente (la topologia resta intatta: 2 righe)
+    assert any(sh.nome_fonte == "perche_hai_visto" for sh in serviti)
+
+
+# ==============================================================================
+# 14. TEST TICKET 12: PRE-MERGE SULLE SAGHE (COLL > 0 SENZA PERMESSO COESIONE)
+# ==============================================================================
+
+def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
+    """4 semi: due con stessa COLL a 0.18 di affinita' e due estranei a 0.30 -> dopo il pre-merge i due della saga stanno insieme."""
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.interessi import _staple_diet_split, premerge_saghe_senza_coesione
+
+    # Caso Avatar 2 (0) / Avatar 3 (1) a 0.18, legati a due estranei (2, 3) a 0.30:
+    # il correlation clustering separa [0, 2] e [1, 3]; il pre-merge su COLL li unisce.
+    S = np.array([
+        [1.00, 0.18, 0.30, 0.00],
+        [0.18, 1.00, 0.00, 0.30],
+        [0.30, 0.00, 1.00, 0.00],
+        [0.00, 0.30, 0.00, 1.00],
+    ], dtype=np.float64)
+    valid, isolated = cluster_correlation(S, theta=0.14)
+    assert valid == [[0, 2], [1, 3]]
+    assert isolated == []
+
+    coll_ids = np.array([999, 999, 0, 0], dtype=np.int64)
+    merged_valid, merged_iso, saga_idx = premerge_saghe_senza_coesione(valid, isolated, coll_ids)
+    assert merged_iso == []
+    assert len(merged_valid) == 1
+    assert merged_valid[0] == [0, 1, 2, 3]
+    assert 0 in saga_idx
+
+    # Anche con coppia della saga isolata sotto theta (0.10 < 0.14) e due estranei a 0.30:
+    # i due della saga si uniscono senza chiedere permesso alla coesione.
+    S_low = np.array([
+        [1.00, 0.10, 0.00, 0.00],
+        [0.10, 1.00, 0.00, 0.00],
+        [0.00, 0.00, 1.00, 0.30],
+        [0.00, 0.00, 0.30, 1.00],
+    ], dtype=np.float64)
+    v_low, iso_low = cluster_correlation(S_low, theta=0.14)
+    assert v_low == [[2, 3]]
+    assert iso_low == [0, 1]
+    mv_low, mi_low, saga_low = premerge_saghe_senza_coesione(v_low, iso_low, coll_ids)
+    assert mi_low == []
+    assert sorted(mv_low) == [[0, 1], [2, 3]]
+    assert len(saga_low) == 1
+
+    # Verifica anche in clusters() che il gruppo unito per saga non venga respinto da _cluster_ammesso
+    # nonostante la coesione media dell'unione [0,1,2,3] sia (0.18+0.30+0.30)/6 = 0.13 < 0.14.
+    eng, W_aff_base = _mondo_sintetico_minirighe(monkeypatch)
+    # Costruiamo una W_aff che riproduce affinita' vicine al caso sopra per i nodi 0..3
+    # (0,1 condividono 20; 0,2 condividono 21,22; 1,3 condividono 23,24)
+    w_r = [0, 20, 1, 20, 0, 21, 2, 21, 0, 22, 2, 22, 1, 23, 3, 23, 1, 24, 3, 24]
+    w_c = [20, 0, 20, 1, 21, 0, 21, 2, 22, 0, 22, 2, 23, 1, 23, 3, 24, 1, 24, 3]
+    W_saga = sp.csr_matrix((np.ones(len(w_r), dtype=np.float32), (w_r, w_c)), shape=(eng.n, eng.n))
+    coll_all = np.zeros(eng.n, dtype=np.int64)
+    coll_all[0] = 999
+    coll_all[1] = 999
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array([f"Titolo {100 + i}" for i in range(eng.n)]),
+            "ANNO": np.full(eng.n, 2020, dtype=np.int64),
+            "ANIME": np.zeros(eng.n, dtype=bool),
+            "ADULTO": np.zeros(eng.n, dtype=bool),
+            "COLL": coll_all,
+            "DIR": None,
+        },
+    )
+    sh_list = I.clusters(eng, np.array([0, 1, 2, 3], dtype=np.int64), medium="movie", W_aff=W_saga)
+    assert len(sh_list) == 1
+    assert set(sh_list[0].seeds_indices) == {0, 1, 2, 3}
+
+    # Verifica che una collezione da 30 semi unita dal pre-merge venga splittata da CLUSTERING_STAPLE_MAX_SEMI (25)
+    S_30 = np.full((30, 30), 0.16, dtype=np.float64)
+    S_30[:15, :15] = 0.45
+    S_30[15:, 15:] = 0.45
+    np.fill_diagonal(S_30, 1.0)
+    mv_30, _, _ = premerge_saghe_senza_coesione([list(range(15)), list(range(15, 30))], [], np.full(30, 77, dtype=np.int64))
+    assert len(mv_30) == 1 and len(mv_30[0]) == 30
+    split_30 = _staple_diet_split(S_30, mv_30[0], theta=0.14, max_semi=25, delta_theta=0.05,
+                                  milp_max_comp=16, min_pair_guard=0.02)
+    assert len(split_30) == 2
+    assert all(len(p) <= 25 for p in split_30)
