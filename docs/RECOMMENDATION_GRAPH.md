@@ -96,24 +96,87 @@ Costruita da [`costruisci_health_payload`](../services/graph/servizio.py#L340-L3
 
 ### B. `POST /scaffali` ([`servizio.py:989-1008`](../services/graph/servizio.py#L989-L1008), [`esegui_scaffali`](../services/graph/servizio.py#L536-L936))
 
-È il motore vivo della home/feed personalizzato (contratto versione `2`). Esegue clustering personale in 12 passaggi su `vicini-top100.npz`, nomina i filoni con `TASSONOMIA_36` (o fallback «Perché hai visto»), applica separazione rigorosa per medium (policy P2), ammette controparti dell'altro medium a soglia $\tau = 2,5\%$ e diffonde tramite PPR su `transizione-pota16.npz` con eventuale filtro su `tono`, `complessita`, `kids` e `anime`.
+È il motore vivo della home/feed personalizzato (contratto versione `2`). **La pipeline è cambiata il
+09/12/2026** (mappa `grafo-v2`): non è più quella a 12 passaggi con `micro_tau`, `macro_merge` e floor
+adattivo. Ora è, nell'ordine:
 
-**Il punteggio servito non è più «solo massa»** (08/12/2026). Per ogni candidato (`runtime/engine.py`, `_applica_modulazione`):
+**1. Affinità e clustering.** `calcola_sim_affinity` costruisce la matrice densa dei semi (coseno sulle borse
+dei top-100 vicini in `vicini-top100.npz`), poi `cluster_correlation` fa **Correlation Clustering**:
+componenti connesse del grafo positivo `G+ = {S ≥ CLUSTERING_THETA}` (0,14), MILP esatto
+(`scipy.optimize.milp`) sulle componenti fino a `CLUSTERING_MILP_MAX_COMP` (16), greedy + local search
+sopra, e `_enforce_min_pair` per spezzare i cluster con una coppia estranea. Il motivo è misurato: con
+average linkage a 0,02 tutto diventava **una catena** — `{American History X, Léon}` (0,443) e
+`{Harry Potter, LotR}` (0,200) saldati da anelli a 0,04, una riga con una coppia interna a **0,000**.
+
+**2. Guardia di ammissione.** Un cluster è un interesse solo se `coesione ≥ CLUSTERING_COESIONE_COPPIA_MIN`
+(0,16) per le coppie, `≥ CLUSTERING_COESIONE_MIN` (0,14) per `|C| ≥ 3`, e `≥ CLUSTERING_COESIONE_SOLO_LIBRARY`
+(0,22) se è fatto **solo** di watchlist. **Eccezione dichiarata**: due semi con la stessa `collection_id`
+stanno insieme senza chiedere permesso alla coesione (pre-merge sulle saghe) — due capitoli della stessa
+saga sono lo stesso interesse per definizione.
+
+**3. Passata residua.** I semi che non entrano in nessun cluster servito si ri-clusterizzano con
+`RESIDUI_FLOOR = 2`; se i loro titoli somigliano (Jaccard sui primi 20 ≥ `RESIDUI_JACCARD_ACCORPA`) a una
+riga già scelta vengono **accorpati**, altrimenti diventano una riga. Resta perché è l'unico meccanismo che
+oggi copre gli interessi piccoli, ma il suo obiettivo è sparire quando il clustering li coprirà da solo.
+
+**4. Mini-righe per i segnali forti isolati.** Un seme `loved` o `liked` che resta fuori da ogni cluster
+genera una riga propria da `MINIRIGHE_CAP = 20` titoli («Perché hai amato X» / «Perché ti è piaciuto X»), al
+massimo `MINIRIGHE_MAX = 3`, in coda e dentro il budget `n`. Un isolato di sola `library` **non** genera
+riga: una lista di desideri non è un gusto.
+
+**5. Selezione.** Greedy submodulare (`select_shelves_greedy`): obiettivo
+`Σ_s w_s·min(1, Σ_r a_sr) + λ_q·Σ q_r − λ_ov·Σ RBO(r,r')` con `q_r = coesione^α·(1+β·1[ha un loved/liked])`,
+vincoli rigidi (max 1 riga per etichetta, max 1 per collection dominante, `RBO ≥ ACCORPA_RBO_HARD` ⇒
+incompatibili) e **budget dinamico**: una riga entra solo se il guadagno marginale supera
+`SELEZIONE_TAU_STOP`.
+
+**6. Accorpamento e dedupe con RBO.** Al posto del Jaccard sui top-10 grezzi: **RBO `p = 0,85`** sui top-20
+**già passati da `_diversifica_titoli`**. Sopra `ACCORPA_RBO_HARD` (0,45) le due righe non si servono
+entrambe; sopra `ACCORPA_RBO_FUSIONE` (0,40) i semi della minore si accorpano alla maggiore **di sola
+attribuzione** (peso 0 nel restart: la riga ospite non cambia titoli), un solo round, senza transitività.
+
+**7. Ordinamento degli slot (Utility-MMR).** `U(r) = 0.40·W_sig_norm + 0.30·coesione + 0.20·exp(−min_eta/45)
++ 0.10·1[nominata]`, poi MMR con `MMR_GAMMA` rispetto agli ultimi 2 slot piazzati. Le mini-righe e le righe
+senza nome vanno in coda.
+
+**8. Nomi a tre regole** (`tassonomia.assegna_etichetta_cluster`, in quest'ordine):
+- **Regola 1 — keyword condivise**: sui **primi `NAMING_KW_TOP_TITOLI` (8) titoli** della riga, le keyword
+  presenti in ≥ `NAMING_KW_COPERTURA_MIN` (30%, minimo 3 titoli), ordinate per copertura pesata per IDF, rese
+  con la mappa curata `services/graph/etichette_kw.py` (59 voci italiane). Una keyword **senza etichetta non
+  si usa**: meglio tacere che scrivere `aftercreditsstinger`. La finestra è la **testa** perché l'utente vede
+  5-8 locandine: contando 20 titoli il nome descriveva la coda (`Marvel · Dal fumetto` su una riga che
+  comincia con *Il Trono di Spade*).
+- **Regola 2 — tassonomia significativa**: `TASSONOMIA_36` con **test binomiale** (`TASSONOMIA_ALPHA_FWER`
+  corretto per 36 voci, margine `TASSONOMIA_MARGINE_MIN`, confidenza `≥ TASSONOMIA_CONF_MIN`). Il prior
+  `p_e` è calcolato sul canone per voce e medium. Sostituisce la vecchia copertura maggioritaria, che su due
+  membri dava un'etichetta piena con **una** keyword di **un** titolo (`{Robin Hood, Alex Cross}` →
+  «Docufiction true crime»). `TASSONOMIA_MIN_MEMBRI` resta come guardia di sanità, a 2.
+- **Regola 3 — astensione**: fallback «Perché hai visto X e Y». Sempre meglio un nome generico vero di uno
+  specifico sbagliato (l'asimmetria dei costi è nel §E.17 del handoff al Senior).
+
+**9. Punteggio.** Per ogni candidato (`runtime/engine.py`, `_applica_modulazione`):
 
 ```
-score(i | riga) = r_i**(1-p) · (r_profilo_i / max)^p · SI(i)^RARITA_GAMMA · Q(i)^RARITA_QUALITA_DELTA
+score(i | riga) = r_i · SI_age(i)^RARITA_GAMMA · Q(i)^RARITA_QUALITA_DELTA
 ```
 
-- `r_i` è la massa PPR del **cluster** che genera la riga; il secondo fattore è il contributo del **profilo intero**, spento (`PROFILO_PESO = 0`) perché il banco l'ha bocciato: alzarlo costa recall e rende il servito *più* popolare. Quando è acceso agisce solo dentro `PROFILO_GATE = 200` candidati (riordina, non importa).
-- `SI` è l'auto-informazione (`canon.auto_informazione`), normalizzata in `(0, 1]` perché possa solo ridurre; `RARITA_GAMMA = 0,50`.
-- `Q` è il bayesiano del ranking V10 (`BAYESIAN_M/C`, `RANKING_BAYES_*`), `RARITA_QUALITA_DELTA = 1,0`: senza di lui la rarità promuove i B-movie poco votati.
-- I **semi** restano esenti da ogni modulazione: il loro punteggio è un diagnostico, non una raccomandazione.
+- `SI_age` è la rarità **corretta per età** (`_rarita_da_eta`): z-score di `log1p(VOT)` dentro la coorte
+  d'età (anno per anno negli ultimi 10, poi a passi di 5, fallback globale sotto 30 titoli), mappato in
+  `[0,35; 1]`. Serve perché `vote_count` grezzo confonde **età** e nicchia: un film del 2026 con 1.200 voti
+  non è raro, ha avuto pochi mesi (`RARITA_GAMMA = 0,30`, da rimisurare).
+- `Q` è il bayesiano di V10 ma **asimmetrico**: nessun boost sopra 7,0 e penalizzazione netta sotto 6,2.
+- **Popolarità calibrata per utente** (`CALIBRAZIONE_*`): nel re-ranking del top-k dentro un gate di
+  `CALIBRAZIONE_GATE = 80` candidati, greedy che massimizza rilevanza meno divergenza JS fra la
+  distribuzione di fasce della riga e `p_u(f)` del profilo (Dirichlet `k = 5`) spostata di
+  `CALIBRAZIONE_SHIFT_TESTA = −0,10`. Misurato: `slot-testa` 41,2% contro il **44,8%** che gli utenti
+  guardano davvero. Un γ unico per tutti era sbagliato: puniva i mainstream e sotto-calibrava la nicchia.
+- I **semi** restano esenti da ogni modulazione: il loro punteggio è un diagnostico.
 
-**I cap anti-monopolio sono vivi** (`interessi._diversifica_titoli`): `DIVERSITA_SAGA_MAX = 1` e `DIVERSITA_REGISTA_MAX = 2` sui primi `DIVERSITA_SLOT_MAX = 20` slot, con `DIVERSITA_CANDIDATI_EXTRA = 40` di margine perché il cap riordina e non accorcia la riga. Fino all'08/12/2026 erano dichiarati in `parametri.py` e consumati solo da `motore.py` (archiviato in `_archivio-v10`): inerti, con sette Harry Potter di fila in una riga reale.
-
-**La passata residua** (`RESIDUI_*`) ri-clusterizza con `floor = 2` i semi che il floor adattivo scarta, e ne fa righe nuove **solo se** i loro titoli non somigliano (Jaccard sui primi 20 ≥ `RESIDUI_JACCARD_ACCORPA = 0,40`) a una riga già scelta; altrimenti li **accorpa** a quella. Le righe residue stanno dentro il budget `n`, non sopra.
-
-**I nomi hanno una soglia**: `TASSONOMIA_MIN_MEMBRI = 3`. Sotto tre membri il cluster non riceve un'etichetta tassonomica ma il fallback «Perché hai visto X e Y», perché la copertura keyword è maggioritaria e su due membri una keyword di un solo titolo fa il 50%.
+**10. Cap anti-monopolio** (`interessi._diversifica_titoli`): `DIVERSITA_SAGA_MAX = 1` sui primi
+`DIVERSITA_SLOT_MAX = 20` slot, con `DIVERSITA_CANDIDATI_EXTRA = 40` di margine. Misurato: il massimo di
+titoli della stessa saga nei primi 20 scende da **20 a 2**. `DIVERSITA_REGISTA_MAX = 2` è **quasi inerte** e
+dichiarato tale: `DIR` è popolato al 91,2% ed è corretto, ma nessuna riga reale contiene più di 2 titoli dello
+stesso regista (le righe nascono dall'unione di più semi).
 
 **Payload atteso (`application/json`)**:
 ```json

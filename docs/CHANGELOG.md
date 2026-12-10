@@ -4,6 +4,42 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Novembre – Dicembre 2026]
 
+### La mappa `grafo-v2`: righe coese, nomi veri, popolarità calibrata (09/12/2026)
+
+Nove ticket in un giorno, ognuno con una misura e un verdetto in `.scratch/grafo-v2/esperimenti.md`
+(13 esperimenti registrati). Effetto complessivo sul banco degli scaffali (100 utenti Trakt, split 70/30,
+320 posti, artefatti di produzione): **recall a parità di posti 19,96% → 22,80%**, `ndcg_2d` 0,1423 → 0,1573,
+slot-testa 35,7% → **41,2%** (il futuro reale degli utenti è 44,8%), `pop_jsd` dimezzato, coesione media
+0,183 → **0,342**, righe con una coppia interna estranea **68,5% → 6,3%**.
+
+- **Correlation Clustering al posto di micro+macro+floor**: `cluster_correlation` (θ=0,14, MILP esatto ≤16,
+  guardia di coesione 0,16/0,14/0,22) e **pre-merge sulle saghe** (due capitoli della stessa `collection_id`
+  stanno insieme per definizione). Via `macro_merge`, `unnameable rule`, floor adattivo.
+- **Mini-righe** per i semi `loved`/`liked` che restano isolati (max 3, `cap = 20`, in coda, dentro `n`): un
+  `library` isolato non ne genera — una lista di desideri non è un gusto. Riporta in home `Oppenheimer`,
+  `Chien 51` e `Avatar — La leggenda di Aang`.
+- **Selezione submodulare** (`select_shelves_greedy`: copertura pesata + qualità − ridondanza) con **budget
+  dinamico** a guadagno marginale, **ordinamento Utility-MMR** e **dedupe/accorpamento con RBO** al posto del
+  Jaccard sui top-10 grezzi (accorpamento di sola attribuzione: la riga ospite non cambia).
+- **Nomi a tre regole**: keyword condivise sulla **testa** (8 titoli, mappa curata di 59 etichette italiane) →
+  tassonomia con **test binomiale** → astensione. `TASSONOMIA_MIN_MEMBRI` scende a 2 come guardia.
+- **Rarità corretta per età** (coorti di `vote_count`) e **popolarità calibrata per utente** (Dirichlet +
+  divergenza JS dentro un gate di 80 candidati): il γ globale unico era sbagliato, puniva i mainstream.
+- **Cap della watchlist** per cluster (`PESO_LIBRARY = 0,5`, `WATCHLIST_QUOTA_MAX = 0,25`): la massa `library`
+  di una riga mista scende dal 56,1% al 27,0%.
+- **Fixture pytest offline** (`tests/fixtures/profilo_sintetico.json`): 31 skip per cache Trakt mancante → 0.
+  Suite: **154 passed, 6 skipped**.
+- **Node**: `medium: null` non collassa più a `series` (il ramo delle controparti era codice morto), la cache
+  RAM degli scaffali è chiavata su `(profilo, medium, artefatto, ricetta)`, e `POST /scaffali` dichiara
+  `versioni` come già facevano `/health` e `/vicini`.
+- **Trappole nuove, pagate**: mai **junction** dentro un worktree da integrare (git le segue e svuota i
+  bersagli: persi 1,3 GB di cache Trakt e il `collocatore` locale); `getattr(P, "X", d) or d` non rappresenta
+  lo `0`; `semi_coperti` contava righe poi svuotate dai filtri; un parametro non è «attivo» perché è nel
+  codice — si misura quante volte scatta (`DIVERSITA_REGISTA_MAX`).
+- **Resta aperto**: la riga `Animazione d'autore` viene calcolata e **svuotata** dal filtro `anime: "exclude"`
+  del modo `film` (i film d'animazione sono marcati `ANIME`): è una decisione di prodotto, tre opzioni nel
+  quaderno. E `RESIDUI_*` va rimosso quando il clustering coprirà da solo gli interessi piccoli (04b).
+
 ### Il punteggio servito smette di essere solo massa (08/12/2026)
 
 - **Rarità e qualità nel punteggio**: `Engine.raccomanda`/`raccomanda_multi` moltiplicano la massa PPR per `SI(i)**RARITA_GAMMA · Q(i)**RARITA_QUALITA_DELTA` (`SI` = auto-informazione di `canon.py`, `Q` = bayesiano di V10). Prima il punteggio era **solo massa** (`punteggio = float(cand[idx])`): nessun termine distingueva «assorbe massa perché è ovunque» da «assorbe massa perché è il tuo gusto». I semi restano esenti dalla modulazione (il loro punteggio è un diagnostico, non una raccomandazione).
