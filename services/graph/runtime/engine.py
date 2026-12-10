@@ -86,22 +86,96 @@ def _rarita_da_voti(voti) -> np.ndarray | None:
     return (eps + (1.0 - eps) * x).astype(np.float64)   # in [eps, 1]: non supera mai 1
 
 
+def _rarita_da_eta(
+    vot,
+    anno,
+    is_tv=None,
+    anno_rif: int | None = None,
+    min_coorte: int = 30,
+    temp: float = 2.0,
+) -> np.ndarray | None:
+    """Rarita' intrinseca corretta per eta' in (0, 1], disaccoppiata dall'anno di uscita.
+
+    PERCHÉ ESISTE. `vote_count` grezzo confonde eta' con nicchia: un film del 2026 con 1.200
+    voti ha avuto pochi mesi per accumulare voti, non e' di nicchia. Calcolando lo z-score di
+    `log1p(VOT)` dentro la coorte d'eta' (separata per medium: anno per anno negli ultimi 10 anni
+    rispetto ad `anno_rif`, poi a passi di 5 anni, con fallback alle statistiche globali del
+    medium sotto `min_coorte` titoli e per `anno == 0`), `SI_age = 0.35 + 0.65 * sigmoid(-z / 2)`
+    resta in (0.35, 1.0) e non supera mai 1 (il moltiplicatore puo' solo ridurre).
+    Il binning relativo ad `anno_rif` rende la funzione invariante a traslazioni uniformi degli anni.
+    """
+    if vot is None or anno is None:
+        return None
+    v = np.maximum(np.nan_to_num(np.asarray(vot, dtype=np.float64), nan=0.0), 0.0)
+    a = np.nan_to_num(np.asarray(anno, dtype=np.float64), nan=0.0).astype(np.int64)
+    n = len(v)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    tv_arr = np.zeros(n, dtype=bool) if is_tv is None else np.asarray(is_tv, dtype=bool)
+
+    if anno_rif is None:
+        pos_a = a[a > 0]
+        ref = int(pos_a.max()) if len(pos_a) else 2026
+    else:
+        ref = int(anno_rif)
+
+    log_v = np.log1p(v)
+    z_pop = np.zeros(n, dtype=np.float64)
+
+    for tv_flag in (False, True):
+        mask_m = tv_arr == tv_flag
+        if not np.any(mask_m):
+            continue
+        anni_m = a[mask_m]
+        lv_m = log_v[mask_m]
+
+        pos_lv = lv_m[lv_m > 0]
+        glob_med = float(np.median(pos_lv)) if len(pos_lv) else 3.0
+        glob_iqr = float(np.subtract(*np.percentile(pos_lv, [75, 25]))) if len(pos_lv) else 1.5
+        glob_scale = max(glob_iqr / 1.349, 0.5)
+
+        z_m = np.zeros(len(lv_m), dtype=np.float64)
+        # Esclude anno <= 0; ultimi 10 anni per anno singolo, precedenti a passi di 5 relativi a ref.
+        bins = np.where(
+            anni_m <= 0,
+            -999_999,
+            np.where(
+                anni_m >= ref - 10,
+                1_000_000 + (anni_m - ref),
+                (anni_m - ref) // 5,
+            ),
+        )
+        for b in np.unique(bins):
+            idx_b = np.where(bins == b)[0]
+            if b == -999_999 or len(idx_b) < min_coorte:
+                med, scale = glob_med, glob_scale
+            else:
+                vals = lv_m[idx_b]
+                med = float(np.median(vals))
+                iqr = float(np.subtract(*np.percentile(vals, [75, 25])))
+                scale = max(iqr / 1.349, 0.5)
+            z_m[idx_b] = (lv_m[idx_b] - med) / scale
+
+        z_pop[mask_m] = z_m
+
+    sig = 1.0 / (1.0 + np.exp(np.clip(z_pop / float(temp), -10.0, 10.0)))
+    return (0.35 + 0.65 * sig).astype(np.float64)
+
+
 def _qualita_da_voti(voti, vave) -> np.ndarray | None:
-    """Il termine di QUALITA' bayesiano, gia' dichiarato in `parametri.py` (V10, `motore.py`).
+    """Il termine di QUALITA' bayesiano asimmetrico (Ticket 06, §D.14).
 
     PERCHÉ ESISTE. La rarità da sola non distingue «poco votato perché è nuovo» da «poco votato perché
-    nessuno l'ha voluto vedere»: misurato sul profilo reale di prova, con la sola rarità entrava
-    «I dominatori dell'universo» (1987) e la mediana `VAVE` del servito **scendeva** da 7,70 a 7,58.
-    Il termine di qualità è la formula bayesiana di V10 — `bayes = (M*C + voti*voto) / (M + voti)`
-    modulata da `RANKING_BAYES_BASE` ed `RANKING_BAYES_EXP` — cioè un parametro **già misurato e
-    dichiarato**, non un'aggiunta nuova: il percorso V46 servito l'aveva semplicemente perso.
+    nessuno l'ha voluto vedere». Il termine asimmetrico `clip((bayes - 5.5) / 1.5, 0.25, 1.0)**1.5`
+    non dà alcun boost sopra 7,0 (un buon film da 7,0 non viene surclassato da un 8,3 solo perché
+    più mainstream) ma penalizza nettamente sotto 6,2 (un B-movie da 5,9 scende a ~0,14x).
 
     Args:
         voti: vote_count TMDB per riga.
         vave: voto medio TMDB per riga.
 
     Returns:
-        Array `(N,)` di moltiplicatori positivi, oppure `None` se i metadati mancano.
+        Array `(N,)` di moltiplicatori in [0.125, 1.0], oppure `None` se i metadati mancano.
     """
     if voti is None or vave is None:
         return None
@@ -112,7 +186,90 @@ def _qualita_da_voti(voti, vave) -> np.ndarray | None:
     bayes = (m_conf * c_priore + v * a) / (m_conf + v)
     base = float(getattr(P, "RANKING_BAYES_BASE", 7.0)) or 7.0
     esp = float(getattr(P, "RANKING_BAYES_EXP", 1.5))
-    return np.power(bayes / base, esp)
+    floor_val = 5.5
+    scala = max(base - floor_val, 1e-6)
+    return np.power(np.clip((bayes - floor_val) / scala, 0.25, 1.0), esp)
+
+
+def _js_divergenza(p: np.ndarray, q: np.ndarray) -> float:
+    """Divergenza di Jensen-Shannon in base 2 tra due distribuzioni su 3 fasce, in [0, 1]."""
+    m = 0.5 * (p + q)
+    mp = p > 0.0
+    mq = q > 0.0
+    kl_p = float(np.sum(p[mp] * np.log2(p[mp] / m[mp]))) if np.any(mp) else 0.0
+    kl_q = float(np.sum(q[mq] * np.log2(q[mq] / m[mq]))) if np.any(mq) else 0.0
+    return 0.5 * (kl_p + kl_q)
+
+
+def _calcola_priori_fasce(fasce: np.ndarray, is_tv: np.ndarray) -> dict[str | None, np.ndarray]:
+    """Distribuzioni a priori delle 3 fasce [testa, mezzo, coda] per medium e globale."""
+    def _norm(arr: np.ndarray) -> np.ndarray:
+        if len(arr) == 0:
+            return np.full(3, 1.0 / 3.0, dtype=np.float64)
+        c = np.bincount(arr, minlength=3).astype(np.float64)
+        tot = float(c.sum())
+        return c / tot if tot > 0.0 else np.full(3, 1.0 / 3.0, dtype=np.float64)
+
+    p_all = _norm(fasce)
+    p_mov = _norm(fasce[~is_tv]) if np.any(~is_tv) else p_all
+    p_ser = _norm(fasce[is_tv]) if np.any(is_tv) else p_all
+    return {
+        None: p_all,
+        "movie": p_mov,
+        "series": p_ser,
+        "tv": p_ser,
+    }
+
+
+def _distribuzione_target_utente(
+    fasce: np.ndarray,
+    seed_rows: Iterable[int],
+    prior: np.ndarray,
+    dirichlet_k: float,
+    shift_testa: float,
+) -> np.ndarray:
+    """Stima p_u(f) dai semi con smoothing di Dirichlet e la sposta verso mezzo+coda."""
+    rows_arr = np.fromiter((int(r) for r in seed_rows if 0 <= int(r) < len(fasce)), dtype=np.int64)
+    if len(rows_arr) > 0:
+        counts = np.bincount(fasce[rows_arr], minlength=3).astype(np.float64)
+        n_u = float(len(rows_arr))
+    else:
+        counts = np.zeros(3, dtype=np.float64)
+        n_u = 0.0
+
+    k = max(float(dirichlet_k), 0.0)
+    denom = n_u + k
+    p_u = (counts + k * prior) / denom if denom > 0.0 else prior.copy()
+    tot = float(p_u.sum())
+    if tot > 0.0:
+        p_u /= tot
+
+    p_star = p_u.copy()
+    shift = float(shift_testa)
+    if shift < 0.0:
+        nuova_testa = max(0.0, float(p_star[0]) + shift)
+        spostato = float(p_star[0]) - nuova_testa
+        p_star[0] = nuova_testa
+        resto = float(p_star[1] + p_star[2])
+        if resto > 1e-12:
+            p_star[1] += spostato * (p_star[1] / resto)
+            p_star[2] += spostato * (p_star[2] / resto)
+        else:
+            p_star[1] += 0.5 * spostato
+            p_star[2] += 0.5 * spostato
+    elif shift > 0.0:
+        nuova_testa = min(1.0, float(p_star[0]) + shift)
+        aggiunto = nuova_testa - float(p_star[0])
+        p_star[0] = nuova_testa
+        resto = float(p_star[1] + p_star[2])
+        if resto > 1e-12:
+            p_star[1] = max(0.0, p_star[1] - aggiunto * (p_star[1] / resto))
+            p_star[2] = max(0.0, p_star[2] - aggiunto * (p_star[2] / resto))
+
+    s_tot = float(p_star.sum())
+    if s_tot > 0.0:
+        p_star /= s_tot
+    return p_star
 
 
 def _applica_modulazione(
@@ -179,6 +336,10 @@ class Engine:
         self.complessita: np.ndarray | None = None
         self.kids_ok: np.ndarray | None = None
         self.kids_errore: str | None = None
+        self.rarita: np.ndarray | None = None
+        self.qualita: np.ndarray | None = None
+        self.fasce: np.ndarray | None = None
+        self._prior_fasce: dict[str | None, np.ndarray] = {}
         self.tmdb_to_indices: dict[int, list[int]] = {}
         self._chiavi_scartate: list[str] = []
         self.ultimo_scarto: dict[str, Any] = {
@@ -214,8 +375,19 @@ class Engine:
             self.is_tv = np.asarray(canon_is_tv, dtype=bool)
             meta = K.metadati()
             self.nep = np.asarray(meta["NEP"], dtype=np.float64)
-            self.rarita = _rarita_da_voti(meta.get("VOT"))
-            self.qualita = _qualita_da_voti(meta.get("VOT"), meta.get("VAVE"))
+            vot = meta.get("VOT")
+            anno = meta.get("ANNO")
+            if vot is not None and anno is not None:
+                self.rarita = _rarita_da_eta(vot, anno, self.is_tv)
+            else:
+                self.rarita = _rarita_da_voti(vot)
+            self.qualita = _qualita_da_voti(vot, meta.get("VAVE"))
+            if vot is not None and len(vot) == n:
+                self.fasce = K.fasce(vot)
+                self._prior_fasce = _calcola_priori_fasce(self.fasce, self.is_tv)
+            else:
+                self.fasce = None
+                self._prior_fasce = {}
             self.anime = np.asarray(meta["ANIME"], dtype=bool) if ("ANIME" in meta and meta["ANIME"] is not None) else np.zeros(n, dtype=bool)
             try:
                 self.tono, self.complessita = _assi.carica_assi()
@@ -235,6 +407,8 @@ class Engine:
             self.nep = np.ones(n, dtype=np.float64)
             self.rarita = np.ones(n, dtype=np.float64)
             self.qualita = np.ones(n, dtype=np.float64)
+            self.fasce = None
+            self._prior_fasce = {}
             self.anime = np.zeros(n, dtype=bool)
             self.tono = np.zeros(n, dtype=np.float32)
             self.complessita = np.zeros(n, dtype=np.float32)
@@ -777,6 +951,90 @@ class Engine:
             esenti=final_rows,
         )
 
+    def _seleziona_top_calibrato(
+        self,
+        cand: np.ndarray,
+        valid_idx: np.ndarray,
+        cap: int,
+        seed_rows: Iterable[int],
+        medium: str | None,
+    ) -> np.ndarray:
+        """Seleziona i top-k candidati applicando la Calibrated Popularity (Steck 2018) dentro il gate."""
+        k = min(cap, len(valid_idx))
+        if k <= 0:
+            return np.zeros(0, dtype=np.int64)
+
+        lam = float(getattr(P, "CALIBRAZIONE_PESO", 0.0) or 0.0)
+        gate = int(getattr(P, "CALIBRAZIONE_GATE", 80) or 0)
+        fasce = getattr(self, "fasce", None)
+
+        if lam <= 0.0 or gate <= 0 or fasce is None or len(fasce) != self.n or len(valid_idx) <= 1:
+            if k < len(valid_idx):
+                rel_top = np.argpartition(-cand[valid_idx], k - 1)[:k]
+                top_idx = valid_idx[rel_top]
+            else:
+                top_idx = valid_idx
+            return top_idx[np.argsort(-cand[top_idx], kind="stable")]
+
+        m_pool = min(max(gate, k), len(valid_idx))
+        if m_pool < len(valid_idx):
+            rel_pool = np.argpartition(-cand[valid_idx], m_pool - 1)[:m_pool]
+            pool_idx = valid_idx[rel_pool]
+        else:
+            pool_idx = valid_idx
+        pool_idx = pool_idx[np.argsort(-cand[pool_idx], kind="stable")]
+
+        gate_idx = pool_idx[:gate]
+        tail_idx = pool_idx[gate:k]
+        g = len(gate_idx)
+        n_pick = min(k, g)
+        if n_pick <= 1 or g <= 1:
+            return pool_idx[:k]
+
+        priors = getattr(self, "_prior_fasce", None)
+        if not priors or medium not in priors:
+            priors = _calcola_priori_fasce(fasce, self.is_tv)
+            self._prior_fasce = priors
+        prior = priors.get(medium, priors[None])
+
+        dir_k = float(getattr(P, "CALIBRAZIONE_DIRICHLET_K", 5))
+        shift = float(getattr(P, "CALIBRAZIONE_SHIFT_TESTA", -0.10))
+        p_star = _distribuzione_target_utente(fasce, seed_rows, prior, dir_k, shift)
+
+        scores_gate = cand[gate_idx].astype(np.float64, copy=False)
+        s_max = float(scores_gate[0])
+        s_min = float(scores_gate[-1])
+        if s_max > s_min + 1e-18:
+            rel = (scores_gate - s_min) / (s_max - s_min)
+        elif s_max > 0.0:
+            rel = np.ones(g, dtype=np.float64)
+        else:
+            rel = np.zeros(g, dtype=np.float64)
+
+        bands_gate = fasce[gate_idx]
+        counts_L = np.zeros(3, dtype=np.float64)
+        available = np.ones(g, dtype=bool)
+        chosen_gate = np.empty(n_pick, dtype=np.int64)
+        js_b = np.empty(3, dtype=np.float64)
+
+        for t in range(n_pick):
+            denom = float(t + 1)
+            for b in (0, 1, 2):
+                q = counts_L.copy()
+                q[b] += 1.0
+                q /= denom
+                js_b[b] = _js_divergenza(p_star, q)
+            obj = (1.0 - lam) * rel - lam * js_b[bands_gate]
+            obj[~available] = -np.inf
+            best_pos = int(np.argmax(obj))
+            available[best_pos] = False
+            counts_L[bands_gate[best_pos]] += 1.0
+            chosen_gate[t] = gate_idx[best_pos]
+
+        if len(tail_idx) > 0:
+            return np.concatenate([chosen_gate, tail_idx])
+        return chosen_gate
+
     def raccomanda(
         self,
         semi: list | tuple,
@@ -907,16 +1165,7 @@ class Engine:
             )
             cand[valid_idx] = cand[valid_idx] * penalita
 
-        k = min(cap, len(valid_idx))
-        if k < len(valid_idx):
-            # argpartition individua i migliori k in tempo O(N)
-            rel_top = np.argpartition(-cand[valid_idx], k - 1)[:k]
-            top_idx = valid_idx[rel_top]
-        else:
-            top_idx = valid_idx
-
-        # Ordina stabilmente per punteggio decrescente garantendo determinismo
-        top_idx = top_idx[np.argsort(-cand[top_idx], kind="stable")]
+        top_idx = self._seleziona_top_calibrato(cand, valid_idx, cap, final_rows, medium)
 
         risultati: list[dict] = []
         for idx in top_idx:
@@ -1169,14 +1418,9 @@ class Engine:
                 )
                 cand[valid_idx] = cand[valid_idx] * penalita
 
-            k = min(cap_list[j], len(valid_idx))
-            if k < len(valid_idx):
-                rel_top = np.argpartition(-cand[valid_idx], k - 1)[:k]
-                top_idx = valid_idx[rel_top]
-            else:
-                top_idx = valid_idx
-
-            top_idx = top_idx[np.argsort(-cand[top_idx], kind="stable")]
+            top_idx = self._seleziona_top_calibrato(
+                cand, valid_idx, cap_list[j], unique_rows_pesi[u_idx][0], med_j
+            )
 
             out = [
                 {

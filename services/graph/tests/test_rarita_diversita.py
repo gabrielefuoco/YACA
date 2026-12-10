@@ -341,3 +341,160 @@ def test_astensione_quando_nessuna_keyword_e_dominante():
     assert nome2 == "Animazione per famiglie"
     assert conf2 >= 0.80
     assert entry2 is not None and entry2.nome == "Animazione per famiglie"
+
+
+# ---------------------------------------------------------------- ticket 06: eta', Q asimmetrico, calibrazione
+
+def test_rarita_da_eta_intervallo_e_coorte_sintetica():
+    """`_rarita_da_eta` resta in (0, 1], non supera 1, e distingue la coorte d'eta'."""
+    assert E._rarita_da_eta(None, np.array([2020])) is None
+    assert E._rarita_da_eta(np.array([100.0]), None) is None
+
+    rng = np.random.default_rng(42)
+    # Coorte 2026 recente con mediana voti ~150 e coorte 1995 matura con mediana voti ~1000 (40 titoli >= 30)
+    vot_2026 = rng.lognormal(mean=np.log(150.0), sigma=0.7, size=40)
+    vot_1995 = rng.lognormal(mean=np.log(1000.0), sigma=0.7, size=40)
+    vot = np.concatenate([vot_2026, vot_1995, np.array([1200.0, 1200.0, 50.0])])
+    anno = np.concatenate([
+        np.full(40, 2026, dtype=np.int64),
+        np.full(40, 1995, dtype=np.int64),
+        np.array([2026, 1995, 0], dtype=np.int64),
+    ])
+    is_tv = np.zeros(len(vot), dtype=bool)
+
+    si_age = E._rarita_da_eta(vot, anno, is_tv, anno_rif=2026)
+    assert si_age is not None
+    assert si_age.shape == vot.shape
+    assert np.all(si_age > 0.0) and np.all(si_age <= 1.0)
+    # Un film 2026 con 1.200 voti NON deve risultare piu' raro (SI_age piu' alto) di un film 1995 con 1.200 voti
+    assert si_age[-3] <= si_age[-2]
+
+
+def test_rarita_da_eta_2026_vs_1995_sul_canone_reale(engine):
+    """Sul canone reale: un film 2026 con 1.200 voti ha SI_age <= di un film 1995 con 1.200 voti."""
+    assert engine.rarita is not None
+    assert np.all(engine.rarita > 0.0) and np.all(engine.rarita <= 1.0)
+
+    meta = K.metadati()
+    vot = np.concatenate([np.asarray(meta["VOT"], dtype=np.float64), np.array([1200.0, 1200.0])])
+    anno = np.concatenate([np.asarray(meta["ANNO"], dtype=np.int64), np.array([2026, 1995], dtype=np.int64)])
+    is_tv = np.concatenate([engine.is_tv, np.array([False, False], dtype=bool)])
+
+    si_age = E._rarita_da_eta(vot, anno, is_tv, anno_rif=2026)
+    assert np.all(si_age > 0.0) and np.all(si_age <= 1.0)
+    assert si_age[-2] <= si_age[-1], (
+        f"Film 2026 con 1200 voti ({si_age[-2]:.4f}) non puo' avere SI_age > film 1995 ({si_age[-1]:.4f})"
+    )
+
+
+def test_rarita_da_eta_invariante_a_traslazione_anni():
+    """Una traslazione uniforme degli anni (e di anno_rif) lascia identico SI_age."""
+    rng = np.random.default_rng(7)
+    anni = rng.integers(1975, 2027, size=240, dtype=np.int64)
+    voti = rng.lognormal(mean=5.0, sigma=1.4, size=240)
+    is_tv = rng.random(240) < 0.25
+
+    base = E._rarita_da_eta(voti, anni, is_tv, anno_rif=2026)
+    shift_pos = E._rarita_da_eta(voti, anni + 13, is_tv, anno_rif=2039)
+    shift_neg = E._rarita_da_eta(voti, anni - 100, is_tv, anno_rif=1926)
+    auto_ref_1 = E._rarita_da_eta(voti, anni, is_tv)
+    auto_ref_2 = E._rarita_da_eta(voti, anni + 37, is_tv)
+
+    assert np.allclose(base, shift_pos, atol=1e-12)
+    assert np.allclose(base, shift_neg, atol=1e-12)
+    assert np.allclose(auto_ref_1, auto_ref_2, atol=1e-12)
+
+
+def test_qualita_asimmetrica_penalizza_sotto_62_e_non_boosta_sopra_70():
+    """Q asimmetrico: voto 5,9 < 0,3 (~0,14x), 7,0 = 1,0, nessun boost sopra 7,0."""
+    voti = np.array([1_000_000.0, 1_000_000_000.0, 1_000_000.0, 1_000_000.0])
+    vave = np.array([5.9, 7.0, 8.3, 4.0])
+    q = E._qualita_da_voti(voti, vave)
+    assert q is not None
+    assert q[0] < 0.3
+    assert q[0] == pytest.approx(0.1378, abs=0.01)
+    assert q[1] == pytest.approx(1.0, abs=1e-6)
+    assert q[2] == pytest.approx(1.0, abs=1e-6)
+    assert q[3] == pytest.approx(0.25 ** 1.5, abs=1e-6)
+
+
+def test_parametri_ticket_06_dichiarati():
+    """Verifica i parametri di Ticket 06 in parametri.py."""
+    assert P.RARITA_GAMMA == pytest.approx(0.30)
+    assert "rimisurare" in P.stato_di("RARITA_GAMMA").lower()
+    assert P.CALIBRAZIONE_PESO == pytest.approx(0.25)
+    assert P.CALIBRAZIONE_GATE == 80
+    assert P.CALIBRAZIONE_SHIFT_TESTA == pytest.approx(-0.10)
+    assert P.CALIBRAZIONE_DIRICHLET_K == 5
+    assert P.stato_di("CALIBRAZIONE_PESO") == "DICHIARATO"
+
+
+def test_calibrazione_no_op_a_zero_e_rispetta_gate(engine, monkeypatch):
+    """A peso 0 la calibrazione e' no-op; a peso 0,25 resta nel gate top-80 ed e' uguale in multi."""
+    semi = [{"key": "movie:603"}, {"key": "movie:27205"}]
+
+    monkeypatch.setattr(P, "CALIBRAZIONE_PESO", 0.0)
+    uncal_80 = engine.raccomanda(semi, cap=80, medium="movie")
+    gate_keys = {r["key"] for r in uncal_80}
+
+    monkeypatch.setattr(P, "CALIBRAZIONE_PESO", 0.25)
+    cal_20 = engine.raccomanda(semi, cap=20, medium="movie")
+    cal_multi_20 = engine.raccomanda_multi([semi], cap=20, medium="movie")[0]
+
+    assert len(cal_20) == 20
+    assert {r["key"] for r in cal_20} <= gate_keys
+    assert [r["key"] for r in cal_20] == [r["key"] for r in cal_multi_20]
+    assert np.allclose(
+        [r["punteggio"] for r in cal_20],
+        [r["punteggio"] for r in cal_multi_20],
+        atol=1e-10,
+    )
+
+
+def test_caso_2026_e_bmovie_spenti_su_profilo_reale(engine):
+    """Sul profilo reale film, Mortal Kombat II/TRON: Ares/Rebel Moon 2 non stanno in top-5 e Masters < 20."""
+    import json
+    from pathlib import Path
+
+    payload_path = Path(r"C:\Users\gabri\APP\YACA\.scratch\grafo-cataloghi\payloads.json")
+    if not payload_path.is_file():
+        pytest.skip("payloads.json del profilo reale assente")
+
+    from graph.servizio import esegui_scaffali
+
+    pl = json.loads(payload_path.read_text(encoding="utf-8"))["film"]
+    st, res = esegui_scaffali(pl, engine=engine)
+    assert st == 200
+    assert res["scaffali"]
+
+    meta = K.metadati()
+    tit = meta["TIT"]
+    prima_riga = res["scaffali"][0]
+    top5_nomi = [str(tit[engine.row_of[t["key"]]]) for t in prima_riga["titoli"][:5] if t["key"] in engine.row_of]
+    top20_nomi = [str(tit[engine.row_of[t["key"]]]) for t in prima_riga["titoli"][:20] if t["key"] in engine.row_of]
+
+    for spurio in ("Mortal Kombat II", "TRON: Ares", "Rebel Moon"):
+        assert not any(spurio.lower() in n.lower() for n in top5_nomi), f"{spurio} ancora in top-5: {top5_nomi}"
+    for bmovie in ("Masters of the Universe", "I dominatori dell'universo"):
+        assert not any(bmovie.lower() in n.lower() for n in top20_nomi), f"{bmovie} ancora in top-20: {top20_nomi}"
+
+
+def test_calibrazione_adatta_head_share_a_utente(engine):
+    """Un utente con semi di nicchia riceve head_share piu' basso di uno blockbuster."""
+    assert engine.fasce is not None
+    # Scegliamo due cluster misti o semi rappresentativi dello stesso genere (o usa il profilo film vs nicchia)
+    # Verifica diretta di _distribuzione_target_utente su semi testa vs coda
+    testa_rows = np.flatnonzero((~engine.is_tv) & (engine.fasce == 0))[:15]
+    coda_rows = np.flatnonzero((~engine.is_tv) & (engine.fasce == 2))[:15]
+    prior = engine._prior_fasce["movie"]
+
+    p_block = E._distribuzione_target_utente(engine.fasce, testa_rows, prior, 5, -0.10)
+    p_niche = E._distribuzione_target_utente(engine.fasce, coda_rows, prior, 5, -0.10)
+
+    assert p_block.sum() == pytest.approx(1.0)
+    assert p_niche.sum() == pytest.approx(1.0)
+    assert p_niche[0] < p_block[0]
+    assert p_niche[0] < 0.05
+    assert p_block[0] == pytest.approx((15 + 5 * prior[0]) / 20.0 - 0.10)
+
+
