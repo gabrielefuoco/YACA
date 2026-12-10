@@ -22,6 +22,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass, asdict
 import glob
 import hashlib
@@ -229,6 +230,8 @@ def genera_blind_ab(
     righe_treat: Sequence[Any],
     salt: str = "exp-2026-12-10",
     title_of: Mapping[str, str] | None = None,
+    cronologia: str = "",
+    descrizione: str = "",
 ) -> tuple[str, dict[str, str]]:
     """Formatta un confronto cieco A vs B con permutazione deterministica.
     Restituisce (markdown_cieco, chiave_svelamento).
@@ -257,7 +260,10 @@ def genera_blind_ab(
             lines.append(f"{idx}. **{nome_disp}** ({nome_f}, coh={coh:.2f}) -> {top5}")
         return "\n".join(lines)
 
-    md = f"## Profilo `{profilo_id}`\n\n{fmt('A', A)}\n\n{fmt('B', B)}\n"
+    testa = f"## Profilo `{profilo_id}`"
+    if descrizione:
+        testa += f" — {descrizione}"
+    md = f"{testa}\n\n{cronologia}\n\n{fmt('A', A)}\n\n{fmt('B', B)}\n"
     return md, chiave
 
 
@@ -1440,7 +1446,101 @@ def seleziona_5_profili_fissi(
             }
         )
 
+    # Archetipo 5: Anime-heavy (frazione alta di `is_tv`+animazione nei semi)
+    _anime = K.metadati().get("ANIME")
+    if _anime is not None:
+        for _c in candidati:
+            _idx = list(_c["idx_mov"]) + list(_c["idx_ser"])
+            if _idx:
+                _c["anime_frac"] = float(np.mean([bool(_anime[int(_c["righe"][i])]) for i in _idx]))
+            else:
+                _c["anime_frac"] = 0.0
+    pool_anime = [c for c in candidati if c["utente"] not in usati and (c["n_m"] + c["n_s"]) >= 30]
+    if pool_anime:
+        c_an = max(pool_anime, key=lambda c: c.get("anime_frac", 0.0))
+        if c_an.get("anime_frac", 0.0) >= 0.25:
+            usati.add(c_an["utente"])
+            profili.append({
+                "profilo_id": f"trakt_anime_{c_an['utente']}",
+                "descrizione": f"Anime-heavy ({c_an['anime_frac']:.0%} animazione, {c_an['n_m']} film / {c_an['n_s']} serie)",
+                "semi": _semi_da(c_an, list(c_an["idx_mov"]) + list(c_an["idx_ser"])),
+                "medium": None,
+            })
+
+    # Archetipo 6: Blockbuster / testa di distribuzione (bassa frazione mezzo+coda)
+    pool_head = [c for c in candidati if c["utente"] not in usati and c["n_m"] >= 40]
+    if pool_head:
+        c_hd = min(pool_head, key=lambda c: c["lt_m"])
+        usati.add(c_hd["utente"])
+        profili.append({
+            "profilo_id": f"trakt_blockbuster_{c_hd['utente']}",
+            "descrizione": f"Blockbuster ({c_hd['n_m']} film, solo {c_hd['lt_m']:.0%} mezzo+coda)",
+            "semi": _semi_da(c_hd, c_hd["idx_mov"]),
+            "medium": "movie",
+        })
+
+    # Archetipo 7: Profilo misto (film e serie insieme, modo generale)
+    pool_misti = [
+        c for c in candidati
+        if c["utente"] not in usati and c["n_m"] >= 25 and c["n_s"] >= 20
+    ]
+    if pool_misti:
+        c_mx = max(pool_misti, key=lambda c: min(c["n_m"], c["n_s"]))
+        usati.add(c_mx["utente"])
+        profili.append({
+            "profilo_id": f"trakt_misto_{c_mx['utente']}",
+            "descrizione": f"Misto ({c_mx['n_m']} film + {c_mx['n_s']} serie, modo generale)",
+            "semi": _semi_da(c_mx, list(c_mx["idx_mov"]) + list(c_mx["idx_ser"])),
+            "medium": None,
+        })
+
+    # Archetipo 8: Profilo lungo (molti semi: stress del clustering)
+    pool_lunghi = [c for c in candidati if c["utente"] not in usati and (c["n_m"] + c["n_s"]) >= 200]
+    if pool_lunghi:
+        c_lg = max(pool_lunghi, key=lambda c: c["n_m"] + c["n_s"])
+        usati.add(c_lg["utente"])
+        profili.append({
+            "profilo_id": f"trakt_lungo_{c_lg['utente']}",
+            "descrizione": f"Profilo lungo ({c_lg['n_m']} film + {c_lg['n_s']} serie)",
+            "semi": _semi_da(c_lg, list(c_lg["idx_mov"]) + list(c_lg["idx_ser"])),
+            "medium": None,
+        })
+
     return profili
+
+
+def _cronologia_profilo(prof: dict[str, Any], title_of: Mapping[str, str], years: Mapping[str, int]) -> str:
+    """Blocco di contesto umano: cosa ha visto questo utente, per giudicare le righe servite.
+
+    Mostra solo il PASSATO (i semi), mai il futuro su cui il banco misura: altrimenti chi giudica
+    saprebbe quali titoli "deve" vedere e il confronto cieco non sarebbe piu' cieco.
+    """
+    semi = prof.get("semi", []) or []
+    if not semi:
+        return "_nessun seme disponibile per questo profilo_"
+    chiavi = [str(x.get("key", "")) for x in semi]
+    n_film = sum(1 for k in chiavi if k.startswith("movie:"))
+    n_serie = len(chiavi) - n_film
+    anni = [years.get(k, 0) for k in chiavi if years.get(k, 0)]
+    ordina = sorted(semi, key=lambda x: -float(x.get("plays", 0.0) or 0.0))[:10]
+    righe = [
+        f"**Cronologia**: {len(semi)} semi ({n_film} film · {n_serie} serie)"
+        + (f" · anni {min(anni)}–{max(anni)}" if anni else "")
+        + f" · mediana anno {int(np.median(anni)) if anni else 'n/d'}",
+        "",
+        "| # | titolo | anno | plays |",
+        "|---|---|---|---|",
+    ]
+    for i, x in enumerate(ordina, 1):
+        k = str(x.get("key", ""))
+        righe.append(
+            f"| {i} | {title_of.get(k, k)} | {years.get(k, '')} | {float(x.get('plays', 0.0) or 0.0):.2f} |"
+        )
+    if anni:
+        decenni = Counter((a // 10) * 10 for a in anni)
+        dist = " · ".join(f"{d}s {100.0 * n / len(anni):.0f}%" for d, n in sorted(decenni.items()))
+        righe += ["", f"**Distribuzione per decennio**: {dist}"]
+    return "\n".join(righe)
 
 
 def esegui_blind_ab_5_profili(
@@ -1494,8 +1594,13 @@ def esegui_blind_ab_5_profili(
         finally:
             _ripristina_parametri(prev)
 
+    years_of: dict[str, int] = {}
+    anno_arr = meta.get("ANNO")
+    if anno_arr is not None:
+        for k, r in row_of.items():
+            years_of[str(k)] = int(anno_arr[int(r)])
     blocchi = [
-        "# Confronto cieco A/B (5 profili fissi)",
+        f"# Confronto cieco A/B ({len(profili)} profili fissi)",
         "",
         f"Salt permutazione: `{salt}` · Segna `A`, `B` o `=` su ciascun profilo prima di leggere la chiave.",
         "",
@@ -1510,6 +1615,8 @@ def esegui_blind_ab_5_profili(
             r_treat,
             salt=salt,
             title_of=title_of,
+            cronologia=_cronologia_profilo(prof, title_of, years_of),
+            descrizione=str(prof.get("descrizione", "")),
         )
         blocchi.append(md_p)
         chiavi[prof["profilo_id"]] = {**ch_p, "descrizione": prof["descrizione"]}
@@ -1548,7 +1655,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--split", choices=("all", "dev", "test"), default=os.environ.get("BENCH_SPLIT", "all"))
     parser.add_argument("--no-short", action="store_true", help="Salta lo strato profilo corto (20-35 semi)")
     parser.add_argument("--no-watchlist-sim", action="store_true", help="Salta la variante watchlist simulata")
-    parser.add_argument("--blind-ab", action="store_true", help="Genera confronto cieco A/B sui 5 profili fissi")
+    parser.add_argument("--blind-ab", action="store_true", help="Genera confronto cieco A/B sui profili fissi")
     parser.add_argument("--blind-ab-only", action="store_true", help="Esegue solo il confronto cieco A/B sui 5 profili")
     parser.add_argument("--blind-ab-out", default=os.environ.get("BLIND_AB_OUT", ""), help="Percorso Markdown per blind A/B")
     parser.add_argument("--blind-ab-salt", default=os.environ.get("BLIND_AB_SALT", "exp-2026-12-10"))
