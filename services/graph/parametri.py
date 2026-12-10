@@ -214,28 +214,41 @@ SCHEDA = [
     ("RANKING_BAYES_EXP", 1.5, "DICHIARATO",
      "Esponente di modulazione della qualita' nel ranking combinato (Ticket 03).",
      "services/graph/motore.py"),
-    ("RARITA_GAMMA", 0.50, "MISURATO",
-     "Esponente dell'auto-informazione nel punteggio: score = r * SI(i)**gamma * Q(i)**delta. SI e' -log2 "
-     "della probabilita' di popolarita' (canon.auto_informazione), normalizzata in (0, 1] perche' possa "
-     "solo ridurre, mai gonfiare; a gamma = 0 il comportamento e' identico a prima (multiplier 1). "
-     "MISURATO DUE VOLTE, e la seconda misura ha CORRETTO la prima. "
-     "(a) banco della CAMMINATA (20 posti per utente, banco4.py): gamma 0,75 era il ginocchio, recall "
-     "3,12% -> 3,23% con delta 1,0. "
-     "(b) banco degli SCAFFALI (320 posti per utente, il percorso servito vero, banco_scaffali2.py): con "
-     "cap e passata residua attivi la curva e' piu' bassa e il ginocchio si sposta — gamma 0 -> recall "
-     "22,29% · slot-testa 43%; gamma 0,50 -> 21,93% · 38%; gamma 0,75 con delta 0,5 -> 20,01% · 33%; "
-     "gamma 0,75 con delta 1,0 -> 20,67% · 34%. Quindi 0,50 costa 0,36 punti (-1,6% relativo) e toglie "
-     "5 punti di popolarita'; a 0,75 il prezzo triplica senza guadagno.",
-     "banco: 100 utenti Trakt, banco_scaffali.py + banco_scaffali2.py"),
+    ("RARITA_GAMMA", 0.30, "DICHIARATO (da rimisurare sul banco)",
+     "Esponente della rarita' corretta per eta' nel punteggio: score = r * SI_age(i)**gamma * Q(i)**delta. "
+     "SI_age e' 0,35 + 0,65 * sigmoid(-z_pop / 2) sullo z-score di log1p(VOT) dentro la coorte d'eta' "
+     "(separata per medium), cosi' i titoli recenti non vengono scambiati per nicchia (Ticket 06). "
+     "Con vote_count grezzo (SI) il banco aveva misurato 0,50 (recall 21,93% vs 22,29% a gamma 0, "
+     "banco_scaffali2.py); passando a SI_age il valore e' impostato a 0,30 (intervallo [0,25; 0,35] "
+     "indicato dal Senior) e va rimisurato sul banco con IC 95%.",
+     "services/graph/runtime/engine.py (da rimisurare sul banco)"),
     ("RARITA_QUALITA_DELTA", 1.0, "MISURATO",
      "Esponente del termine di qualita' bayesiano gia' dichiarato (BAYESIAN_M/C, RANKING_BAYES_BASE/EXP): "
-     "Q(i) = (bayes_i / 7,0) ** 1,5. Non e' un parametro nuovo inventato: e' la formula del ranking "
-     "combinato che viveva in motore.py (V10) e che il percorso V46 servito aveva perso. Serve perche' la "
-     "rarita' da sola non distingue 'poco votato perche' nuovo' da 'poco votato perche' brutto'. "
+     "Q(i) = clip((bayes_i - 5,5) / 1,5, 0,25, 1,0) ** 1,5 (asimmetrico, Ticket 06: nessun boost "
+     "sopra 7,0, penalizzazione netta sotto 6,2). Serve perche' la rarita' da sola non distingue "
+     "'poco votato perche' nuovo' da 'poco votato perche' brutto'. "
      "Griglia misurata (gamma, delta) -> recall@20 / quota top-5% / mediana VAVE del servito: "
      "(0;0) 3,12% / 57% / 7,70 · (0,75;0) 2,96% / 41% / 7,58 · (0,75;1) 3,23% / 51% / 7,90 · "
      "(1;1) 3,17% / 46% / 7,90. Il recall pesato per rarita' passa da 2,94% (base) a 3,09%.",
      "banco: 100 utenti Trakt, banco4.py"),
+    ("CALIBRAZIONE_PESO", 0.25, "DICHIARATO",
+     "Peso lambda della divergenza di Jensen-Shannon nella Calibrated Popularity (Steck 2018, "
+     "Ticket 06): seleziona greedy massimizzando (1 - lambda) * rel_norm - lambda * JS(p*_u || q). "
+     "A 0 e' no-op esatto; 0,25 e' il punto di partenza da verificare sul banco.",
+     "services/graph/runtime/engine.py"),
+    ("CALIBRAZIONE_GATE", 80, "DICHIARATO",
+     "Numero massimo di candidati in testa per punteggio su cui opera il re-ranking calibrato per "
+     "utente (Ticket 06): la calibrazione non puo' importare titoli fuori tema da oltre la top-80.",
+     "services/graph/runtime/engine.py"),
+    ("CALIBRAZIONE_SHIFT_TESTA", -0.10, "DICHIARATO",
+     "Spostamento target sulla quota 'testa' (top 5% del catalogo) rispetto alla distribuzione "
+     "empirica dell'utente p_u(f) verso mezzo+coda (Ticket 06): -0,10 spinge leggermente verso "
+     "la scoperta senza distruggere la rilevanza.",
+     "services/graph/runtime/engine.py"),
+    ("CALIBRAZIONE_DIRICHLET_K", 5, "DICHIARATO",
+     "Pseudo-conteggio kappa dello smoothing di Dirichlet verso il prior del medium nella stima "
+     "di p_u(f) dai semi dell'utente (Ticket 06): evita stime estreme su profili o cluster corti.",
+     "services/graph/runtime/engine.py"),
     ("DIVERSITA_SLOT_MAX", 20, "DICHIARATO",
      "Numero di slot di testa di una riga del grafo a cui si applicano i cap anti-monopolio (Ticket 04). "
      "Applicato in interessi.py DOPO la camminata: fino a ieri il consumatore era motore.py (ora in "
