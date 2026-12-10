@@ -383,10 +383,9 @@ def test_real_chain_warnok_acceptance():
     nomi = [sh.nome for sh in serviti]
     assert len(nomi) == len(set(nomi)), f"Duplicati in nomi scaffali: {nomi}"
 
-    # 5. Slot 1 è il più fresco (min_eta minimo)
+    # 5. Slot 1 e' posizionato correttamente (ordinamento Utility-MMR, Ticket 05)
     assert serviti[0].slot_position == 1
-    min_etas = [sh.min_eta for sh in serviti]
-    assert serviti[0].min_eta == min(min_etas)
+    assert [sh.slot_position for sh in serviti] == list(range(1, len(serviti) + 1))
 
 
 # ==============================================================================
@@ -1077,3 +1076,321 @@ def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
                                   milp_max_comp=16, min_pair_guard=0.02)
     assert len(split_30) == 2
     assert all(len(p) <= 25 for p in split_30)
+
+
+# ==============================================================================
+# 15. TEST TICKET 08 + 05: RBO ACCORPAMENTO, SELEZIONE SUBMODULARE, BUDGET DINAMICO, UTILITY-MMR
+# ==============================================================================
+
+def _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes: int = 500):
+    """Costruisce un Engine offline con topologia W_aff e Tr controllabile."""
+    from graph import camminata as _cam
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.runtime import Engine
+
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+
+    def _costruisci(w_edges: list[tuple[int, int, float]], t_edges: list[tuple[int, int, float]]):
+        wr, wc, wv = [], [], []
+        for u, v, val in w_edges:
+            wr.extend([u, v])
+            wc.extend([v, u])
+            wv.extend([val, val])
+        W_aff = sp.csr_matrix((wv, (wr, wc)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+        tr, tc, tv = [], [], []
+        for u, v, val in t_edges:
+            tr.extend([u, v])
+            tc.extend([v, u])
+            tv.extend([val, val])
+        M_tr = sp.csr_matrix((tv, (tr, tc)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+        eng = Engine()
+        eng.Tr = _cam.transizione(M_tr).tocsr()
+        eng.n = n_nodes
+        eng.keys = keys
+        eng.row_of = {k: i for i, k in enumerate(keys)}
+        eng.is_tv = np.zeros(n_nodes, dtype=bool)
+        eng.nep = np.ones(n_nodes, dtype=np.float64)
+        eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+        eng.mediums = np.full(n_nodes, "movie", dtype=object)
+        eng.rarita = np.ones(n_nodes, dtype=np.float64)
+        eng.qualita = np.ones(n_nodes, dtype=np.float64)
+        eng.anime = np.zeros(n_nodes, dtype=bool)
+        eng.kids_ok = np.ones(n_nodes, dtype=bool)
+        eng.tono = np.zeros(n_nodes, dtype=np.float32)
+        eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+        eng.assi_errore = None
+
+        monkeypatch.setattr(
+            K,
+            "metadati",
+            lambda: {
+                "TIT": np.array(titles),
+                "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+                "ANIME": np.zeros(n_nodes, dtype=bool),
+                "ADULTO": np.zeros(n_nodes, dtype=bool),
+                "COLL": None,
+                "DIR": None,
+            },
+        )
+        monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+        monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: None)
+        return eng, W_aff
+
+    return _costruisci
+
+
+def test_rbo_top_testa_pesa_piu_della_coda():
+    """RBO p=0.85 pesa molto di piu' le posizioni di testa rispetto alla coda."""
+    from graph.interessi import rbo_top
+
+    base = tuple(f"movie:{i}" for i in range(20))
+    uguale_testa = base[:5] + tuple(f"movie:{100 + i}" for i in range(15))
+    uguale_coda = tuple(f"movie:{200 + i}" for i in range(15)) + base[15:]
+
+    assert rbo_top(base, base, p=0.85) == pytest.approx(1.0)
+    assert rbo_top(base, tuple(f"movie:{300 + i}" for i in range(20)), p=0.85) == 0.0
+    assert rbo_top(base, uguale_testa, p=0.85) > rbo_top(base, uguale_coda, p=0.85)
+    assert rbo_top(base, uguale_testa, p=0.85) > 0.50
+    assert rbo_top(base, uguale_coda, p=0.85) < 0.05
+
+
+def test_due_righe_identiche_rbo_1_servita_una_sola_volta(monkeypatch):
+    """Due righe con raccomandazioni identiche (RBO=1.0) si servono una sola volta e l'ospite non cambia titoli."""
+    from graph.interessi import CandidateShelf, _top20_keys, rbo_top, select_shelves_greedy
+
+    # 1. Test diretto sul selettore submodulare
+    top_same = tuple(f"movie:{500 + i}" for i in range(20))
+    cands = [
+        CandidateShelf(idx=0, seed_ids=(0, 1, 2, 3), cohesion=0.8, medium="movie",
+                       label="Tema A", dom_coll=None, top_items=top_same, has_strong_signal=True),
+        CandidateShelf(idx=1, seed_ids=(4, 5), cohesion=0.7, medium="movie",
+                       label=None, dom_coll=None, top_items=top_same, has_strong_signal=False),
+    ]
+    sel = select_shelves_greedy(cands, np.ones(6, dtype=float), budget=8)
+    assert sel == [0]
+
+    # 2. Test end-to-end su scaffali(): due cluster disgiunti in W_aff ma identici nei candidati Tr
+    build = _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes=300)
+    w_edges = []
+    # Cluster 0: semi 0..3 -> vicini W_aff 50..54
+    for s in range(0, 4):
+        for v in range(50, 55):
+            w_edges.append((s, v, 1.0))
+    # Cluster 1: semi 4..5 -> vicini W_aff 60..64 (disgiunto da Cluster 0)
+    for s in range(4, 6):
+        for v in range(60, 65):
+            w_edges.append((s, v, 1.0))
+
+    # Entrambi i cluster diffondono esattamente verso gli stessi 25 candidati 100..124 con pesi decrescenti
+    t_edges = []
+    for s in range(0, 6):
+        for rank_idx, c in enumerate(range(100, 125)):
+            t_edges.append((s, c, float(30 - rank_idx)))
+
+    eng, W_aff = build(w_edges, t_edges)
+    semi = (
+        [{"key": f"movie:{100 + i}", "tipo": "loved", "plays": 2.0, "eta_giorni": 5.0} for i in range(4)]
+        + [{"key": f"movie:{100 + i}", "tipo": "watched", "plays": 1.0, "eta_giorni": 10.0} for i in range(4, 6)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    assert len(serviti) == 1
+    assert set(serviti[0].seeds_indices) == {0, 1, 2, 3, 4, 5}
+    # I titoli della riga ospite coincidono con la camminata solitaria del cluster 0 (RBO = 1.0)
+    recs_solo_host = eng.raccomanda(
+        [{"key": f"movie:{100 + i}", "tipo": "loved", "plays": 2.0, "eta_giorni": 5.0} for i in range(4)],
+        cap=60,
+        medium="movie",
+        esclusi={f"movie:{100 + i}" for i in range(6)},
+    )
+    assert rbo_top(_top20_keys(serviti[0].titoli), _top20_keys(recs_solo_host), p=0.85) == pytest.approx(1.0)
+
+
+def test_accorpamento_non_cambia_titoli_ospite_e_nessun_collasso_transitivo():
+    """Un solo round senza transitivita': catena A~B~C~D~E -> max 3 righe, e RBO prima/dopo ospite = 1.0."""
+    from graph.interessi import accorpa_righe_rbo, rbo_top
+
+    def _make_shelf(idx: int, top_keys: list[str], sz: int) -> Shelf:
+        return Shelf(
+            catalog_id=f"yaca_{1000 + idx}_movie",
+            nome=f"Riga {idx}",
+            nome_fonte="perche_hai_visto",
+            confidenza=0.0,
+            medium="movie",
+            semi_rappresentativi=[{"tmdbId": 1000 + idx, "medium": "movie", "titolo": f"S{idx}", "anno": 2020, "plays": 1.0}],
+            semi_membri=[{"tmdbId": 1000 + idx * 10 + j, "medium": "movie", "titolo": f"M{idx}_{j}", "anno": 2020} for j in range(sz)],
+            titoli=[{"key": k, "tmdbId": int(k.split(":")[1]), "medium": "movie", "punteggio": 1.0 / (r + 1)} for r, k in enumerate(top_keys)],
+            size=sz,
+            consistenza=0.40,
+            seeds_indices=[idx * 10 + j for j in range(sz)],
+            top20_keys=tuple(top_keys[:20]),
+        )
+
+    # Catena A ~ B ~ C ~ D ~ E: solo le coppie adiacenti hanno RBO >= 0.40, non-adiacenti = 0.0
+    shared_ab = [f"movie:{2000 + i}" for i in range(10)]
+    shared_bc = [f"movie:{3000 + i}" for i in range(10)]
+    shared_cd = [f"movie:{4000 + i}" for i in range(10)]
+    shared_de = [f"movie:{5000 + i}" for i in range(10)]
+
+    tA = shared_ab + [f"movie:{6000 + i}" for i in range(10)]
+    tB = shared_bc[:2] + shared_ab[:8] + shared_bc[2:] + [f"movie:{6100 + i}" for i in range(2)]
+    tC = shared_bc[:2] + shared_cd[:8] + shared_bc[2:] + [f"movie:{6200 + i}" for i in range(2)]
+    tD = shared_de[:2] + shared_cd[:8] + shared_de[2:] + [f"movie:{6300 + i}" for i in range(2)]
+    tE = shared_de + [f"movie:{7000 + i}" for i in range(10)]
+
+    # RBO(A,B), RBO(B,C), RBO(C,D), RBO(D,E) >= 0.40; coppie non adiacenti molto piu' basse
+    shelves = [_make_shelf(i, tk, sz=5 - i if i < 4 else 2) for i, tk in enumerate((tA, tB, tC, tD, tE))]
+    # Forza catena con rbo >= 0.40 tra adiacenti verificando:
+    assert rbo_top(shelves[0].top20_keys, shelves[1].top20_keys, 0.85) >= 0.40
+    assert rbo_top(shelves[1].top20_keys, shelves[2].top20_keys, 0.85) >= 0.40
+    assert rbo_top(shelves[2].top20_keys, shelves[3].top20_keys, 0.85) >= 0.40
+    assert rbo_top(shelves[3].top20_keys, shelves[4].top20_keys, 0.85) >= 0.40
+
+    titoli_prima = {sh.catalog_id: tuple(t["key"] for t in sh.titoli[:20]) for sh in shelves}
+    merged = accorpa_righe_rbo(shelves, rbo_soglia=0.40, rbo_p=0.85)
+
+    # Nessun collasso transitivo a 1: in un round al massimo 2 merge -> restano >= 3 righe (<= 3 per 5 in catena)
+    assert len(merged) == 3
+    # Nessuna riga ospite cambia i propri titoli (RBO prima/dopo = 1.0)
+    for sh in merged:
+        dopo = tuple(t["key"] for t in sh.titoli[:20])
+        assert rbo_top(titoli_prima[sh.catalog_id], dopo, p=0.85) == pytest.approx(1.0)
+
+
+def test_budget_dinamico_si_ferma_su_guadagno_decrescente(monkeypatch):
+    """Un profilo con righe a guadagno marginale decrescente fa fermare il budget da solo sotto n."""
+    from graph.interessi import CandidateShelf, select_shelves_greedy
+
+    # 1. Test unitario diretto su select_shelves_greedy: 4a riga con guadagno < SELEZIONE_TAU_STOP
+    cands = [
+        CandidateShelf(idx=0, seed_ids=tuple(range(0, 10)), cohesion=0.60, medium="movie",
+                       label="A", dom_coll=None, top_items=tuple(f"movie:{1000 + i}" for i in range(20)),
+                       has_strong_signal=True),
+        CandidateShelf(idx=1, seed_ids=tuple(range(10, 16)), cohesion=0.40, medium="movie",
+                       label="B", dom_coll=None, top_items=tuple(f"movie:{2000 + i}" for i in range(20))),
+        CandidateShelf(idx=2, seed_ids=tuple(range(16, 20)), cohesion=0.25, medium="movie",
+                       label="C", dom_coll=None, top_items=tuple(f"movie:{3000 + i}" for i in range(20))),
+        # 4a riga: 1 seme, bassa coesione e overlap parziale (RBO ~ 0.35 < 0.45) -> guadagno netto < 0.04
+        CandidateShelf(idx=3, seed_ids=(20,), cohesion=0.10, medium="movie",
+                       label="D", dom_coll=None,
+                       top_items=tuple(f"movie:{1000 + i}" for i in range(5)) + tuple(f"movie:{4000 + i}" for i in range(15))),
+    ]
+    weights = np.array([3.0] * 10 + [2.0] * 6 + [1.0] * 4 + [1.0], dtype=float)
+    sel = select_shelves_greedy(cands, weights, budget=8)
+    assert sel == [0, 1, 2]
+
+    # 2. Test end-to-end su scaffali() con n=8: 4 cluster ma il 4o scende sotto SELEZIONE_TAU_STOP
+    build = _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes=400)
+    # Cluster 0: semi 0..9 (loved, w=3 ciascuno -> 30) -> cand 100..124
+    # Cluster 1: semi 10..15 (liked, w=2 ciascuno -> 12) -> cand 130..154
+    # Cluster 2: semi 16..19 (watched, w=1 ciascuno -> 4) -> cand 160..184
+    # Cluster 3: semi 20..21 (library, w=1 ciascuno -> 2, coesione ~0.25) -> primi 5 cand uguali a Cluster 0
+    # (RBO ~ 0.35-0.38 < 0.40, quindi ne' hard ne' accorpato, ma penalita' ov rende gain < 0.04)
+    w_edges = []
+    for s in range(0, 10):
+        for v in range(50, 55):
+            w_edges.append((s, v, 1.0))
+    for s in range(10, 16):
+        for v in range(55, 60):
+            w_edges.append((s, v, 1.0))
+    for s in range(16, 20):
+        for v in range(60, 65):
+            w_edges.append((s, v, 1.0))
+    # Cluster 3 (20, 21): condividono 65 con peso 1 e hanno 66/67 propri -> coesione moderata (> 0.22 per solo library)
+    w_edges.extend([(20, 65, 1.0), (21, 65, 1.0), (20, 66, 1.0), (21, 67, 1.0)])
+
+    t_edges = []
+    for s in range(0, 10):
+        for rank_idx, c in enumerate(range(100, 125)):
+            t_edges.append((s, c, float(30 - rank_idx)))
+    for s in range(10, 16):
+        for rank_idx, c in enumerate(range(130, 155)):
+            t_edges.append((s, c, float(30 - rank_idx)))
+    for s in range(16, 20):
+        for rank_idx, c in enumerate(range(160, 185)):
+            t_edges.append((s, c, float(30 - rank_idx)))
+    # Cluster 3: top 3-4 uguali a Cluster 0? Con i primi 2 uguali a Cluster 0 (100, 101) ai posti 1-2
+    # RBO ~ 0.35 (< 0.40) se mettiamo 100 in pos 1 e 200..223 dopo!
+    # Verifichiamo: pos 1 condiviso => RBO = (1 + p + p^2 + ...)/norm = (1/1 + 1/2*p + 1/3*p^2 ...)/norm
+    # Piu' controllabile: 100 al posto 2, 101 al posto 3 -> RBO ~ 0.27-0.33, ma con 20..21 peso 2/48=0.042:
+    # 0.042 + 0.35*(0.5**0.7) - 0.60*0.33 = 0.042 + 0.215 - 0.198 = 0.059;
+    # Mettiamo 100 in pos 1, 101 in pos 4, resto disgiunto -> RBO ~ 0.36 -> gain = 0.042 + 0.215 - 0.216 = 0.041;
+    # Con 100 in pos 1, 101 in pos 3 -> RBO ~ 0.38 -> 0.60*0.38 = 0.228 -> gain < 0.04!
+    for s in (20, 21):
+        t_edges.append((s, 100, 30.0))
+        t_edges.append((s, 200, 29.0))
+        t_edges.append((s, 101, 28.0))
+        for rank_idx, c in enumerate(range(201, 223)):
+            t_edges.append((s, c, float(27 - rank_idx)))
+
+    eng, W_aff = build(w_edges, t_edges)
+    semi = (
+        [{"key": f"movie:{100 + i}", "tipo": "loved", "plays": 1.0, "eta_giorni": 5.0} for i in range(10)]
+        + [{"key": f"movie:{100 + i}", "tipo": "liked", "plays": 1.0, "eta_giorni": 10.0} for i in range(10, 16)]
+        + [{"key": f"movie:{100 + i}", "tipo": "watched", "plays": 1.0, "eta_giorni": 20.0} for i in range(16, 20)]
+        + [{"key": f"movie:{100 + i}", "tipo": "library", "library_only": True} for i in (20, 21)]
+    )
+
+    serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
+    # Il budget dinamico ferma a 3 righe invece di arrivare a 4 o n=8
+    assert len(serviti) == 3
+
+
+def test_utility_mmr_slot1_non_watchlist_e_alternanza():
+    """Utility-MMR premia segnali non-watchlist in Slot 1 e penalizza righe vicine agli ultimi 2 slot."""
+    from graph.interessi import _utilita_intrinseca_scaffale, ordina_scaffali_mmr
+
+    # 3 righe nominate:
+    # A: loved (w=3), alta coesione, meno recente -> U alta
+    # B: copia tematica quasi sovrapposta ad A (RBO ~ 0.35), leggermente piu' alta di C come U
+    # C: disgiunta da A, U di poco sotto B -> MMR deve preferire C nello slot 2 dopo A!
+    # D: pure watchlist aggiunta ieri (min_eta=0.5, W_sig=0) -> NON deve rubare lo slot 1 ad A!
+    shA = Shelf(
+        catalog_id="yaca_1_movie", nome="Tema Forte", nome_fonte="tassonomia", confidenza=0.9,
+        medium="movie", semi_rappresentativi=[], semi_membri=[], size=3, min_eta=30.0,
+        consistenza=0.60, seeds_indices=[0, 1, 2],
+        top20_keys=tuple(f"movie:{100 + i}" for i in range(20)),
+    )
+    shB = Shelf(
+        catalog_id="yaca_2_movie", nome="Tema Simile", nome_fonte="tassonomia", confidenza=0.9,
+        medium="movie", semi_rappresentativi=[], semi_membri=[], size=3, min_eta=25.0,
+        consistenza=0.50, seeds_indices=[3, 4, 5],
+        top20_keys=tuple(f"movie:{100 + i}" for i in range(4)) + tuple(f"movie:{200 + i}" for i in range(16)),
+    )
+    shC = Shelf(
+        catalog_id="yaca_3_movie", nome="Tema Diverso", nome_fonte="tassonomia", confidenza=0.9,
+        medium="movie", semi_rappresentativi=[], semi_membri=[], size=3, min_eta=20.0,
+        consistenza=0.45, seeds_indices=[6, 7, 8],
+        top20_keys=tuple(f"movie:{300 + i}" for i in range(20)),
+    )
+    shD = Shelf(
+        catalog_id="yaca_4_movie", nome="Watchlist Recente", nome_fonte="tassonomia", confidenza=0.9,
+        medium="movie", semi_rappresentativi=[], semi_membri=[], size=2, min_eta=0.5,
+        consistenza=0.30, seeds_indices=[9, 10],
+        top20_keys=tuple(f"movie:{400 + i}" for i in range(20)),
+    )
+
+    spec_validi = (
+        [{"tipo": "loved"}] * 3
+        + [{"tipo": "watched"}] * 3
+        + [{"tipo": "watched"}] * 3
+        + [{"tipo": "library", "library_only": True}] * 2
+    )
+    seed_weights = np.array([3.0] * 3 + [1.0] * 3 + [1.0] * 3 + [1.0] * 2, dtype=float)
+    shelves = [shD, shB, shC, shA]
+    max_w = 9.0
+    utils = {id(sh): _utilita_intrinseca_scaffale(sh, seed_weights, spec_validi, max_w) for sh in shelves}
+
+    # La watchlist recente (shD) non ruba lo slot 1 a Tema Forte (shA)
+    assert utils[id(shA)] > utils[id(shD)]
+    # Tema Simile (shB) ha utilita' intrinseca >= Tema Diverso (shC)
+    assert utils[id(shB)] >= utils[id(shC)]
+    ordered = ordina_scaffali_mmr(shelves, utils, gamma_mmr=0.30, rbo_p=0.85, window=2)
+    assert ordered[0] is shA
+    # Dopo shA, Tema Diverso (shC) batte Tema Simile (shB) grazie alla penalita' MMR RBO sugli ultimi 2 slot
+    assert ordered[1] is shC
+    assert ordered.index(shB) > ordered.index(shC)
