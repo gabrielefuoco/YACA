@@ -109,7 +109,6 @@ def _misura(eng, W, keys, row_of, VOT, COLL, casi, gamma, delta, saga, profilo, 
     P.RARITA_GAMMA = gamma
     P.RARITA_QUALITA_DELTA = delta
     P.DIVERSITA_SAGA_MAX = saga
-    P.DIVERSITA_REGISTRA_MAX = 2
     P.PROFILO_PESO = profilo
     P.PROFILO_GATE = 200
     P.RESIDUI_MAX_RIGHE = 6 if residui else 0
