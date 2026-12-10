@@ -332,3 +332,29 @@ salt, A/B alternati): 50/50 garantito per qualunque salt, imprevedibile senza. T
 `coh=0.00` (*Sitcom (film)* → *Al di là dei sogni*), errori di tassonomia a monte (anime sportivi →
 *Documentari sportivi*, *Il Signore degli Anelli* → *Cyberpunk*), e franchise senza `collection_id` unica
 (i 4 corti *Irripetibili Marvel* restano).
+
+## E23 · Una matrice sola per diffusione e clustering: **la normalizzazione lineare vince** (11/12/2026)
+Il proprietario ha chiesto: *"sei sicuro che normalizzando sia meglio? per i risultati singoli"*. Non lo ero, e
+aveva ragione lui: la mia proposta era ingenua. Il grafo è **piatto** (misurato su 76.497 righe: il 1° vicino
+pesa il **3,6%** della riga, i primi 16 il **33,5%**, i vicini 17-100 il **66,5%**). Il `pota16` non "affila":
+**tronca** un grafo che non ha picchi, e poi rinormalizza su 16 — il vicino forte passa da 3,6% a 6,25% per
+effetto della potatura, non di un parametro.
+
+Ho proposto uno sharpening `w^γ` con γ>1. **Sbagliato.** Misura su dev, 60 utenti, `--no-short`:
+
+| transizione | rec320 | ndcg2d | testa | popJSD | ilsc8 | badP |
+|---|---|---|---|---|---|---|
+| **pota16, γ=1 (in produzione)** | 23,09% | 0,1588 | 42,3% | 0,0168 | 0,098 | 4,0% |
+| **top-100, γ=1 (lineare)** | **24,30%** | **0,1769** | **46,7%** | **0,0162** | **0,115** | 4,0% |
+| top-100, γ=2 (la mia idea) | 23,68% | 0,1702 | 44,9% | 0,0154 | 0,107 | 3,9% |
+| top-32, γ=2 | 23,37% | 0,1686 | 43,9% | 0,0151 | 0,106 | 3,9% |
+
+**La lineare batte tutto**: `rec320` **+1,21 pp**, `ndcg_2d` **+11,4%**, `ilsc_8` 0,098 → **0,115** (era il
+livello che il Senior chiedeva: ≥0,115, e ora c'è senza nessun rerank semantico), `pop_jsd` migliore,
+`badP` invariato. Lo sharpening non serve: **serviva solo smettere di buttare il 66,5% della massa**.
+
+**Lezione**: `γ` era un parametro inventato per risolvere un problema che non esisteva. Il difetto era a
+monte — la potatura — e nessun esponente lo compensa. La cosa onesta era provare prima la variante
+banale (γ=1) e solo dopo aggiungere manopole.
+**Da verificare prima di adottarla**: picco RSS con la transizione a 7,6M archi (~90 MB) *più* la
+`vicini-top100` (307 MB) nello stesso container da 512 MB. Se sfonda, k=64 è il compromesso.
