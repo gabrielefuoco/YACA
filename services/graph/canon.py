@@ -967,7 +967,16 @@ def metadati(path_npz=None, path_txt=None):
     adulto_keywords = {int(x) for x in P.ADULTO_KEYWORDS.split(",")}
     # ANIME: gli id che il prodotto ha certificato come anime (stesso file di `src/anime/mapping.js`).
     # Se il file non c'e', il flag resta False e lo si dichiara: nessun proxy inventato.
-    anime_ids = set()
+    # Due insiemi separati per medium (movie vs tv): gli id numerici TMDB collidono tra film e serie.
+    anime_ids_movie: set[int] = set()
+    anime_ids_tv: set[int] = set()
+
+    def _parse_anime_id(val) -> int | None:
+        try:
+            return int(str(val).strip())
+        except Exception:
+            return None
+
     # L'ordine di ricerca: prima il prodotto (graph/data), poi la cache. `anime_mapping.json` lo
     # produciamo NOI dall'anibridge, quindi non puo' vivere solo in `.cache`: se `.cache` si pulisce,
     # il flag ANIME tornerebbe vuoto e i filtri anime del prodotto resterebbero inerti in silenzio.
@@ -982,19 +991,34 @@ def metadati(path_npz=None, path_txt=None):
         try:
             _voci = json.loads(_lista_anime.read_text(encoding="utf-8"))
             for _voce in (_voci if isinstance(_voci, list) else []):
-                _tmdb = _voce.get("themoviedb_id") if isinstance(_voce, dict) else None
+                if not isinstance(_voce, dict):
+                    continue
+                _tipo = str(_voce.get("type") or "").strip().upper()
+                _tmdb = _voce.get("themoviedb_id")
                 if isinstance(_tmdb, dict):
-                    for _v in _tmdb.values():
-                        try:
-                            anime_ids.add(int(_v))
-                        except Exception:
+                    for _k, _v in _tmdb.items():
+                        _tid = _parse_anime_id(_v)
+                        if _tid is None:
                             continue
+                        _k_norm = str(_k).strip().lower()
+                        if _k_norm == "movie":
+                            anime_ids_movie.add(_tid)
+                        elif _k_norm in ("tv", "show", "series"):
+                            anime_ids_tv.add(_tid)
+                        elif _tipo == "MOVIE":
+                            anime_ids_movie.add(_tid)
+                        elif _tipo in ("TV", "OVA", "ONA"):
+                            anime_ids_tv.add(_tid)
                 elif _tmdb is not None:
-                    try:
-                        anime_ids.add(int(_tmdb))
-                    except Exception:
-                        pass
-            print(f"  metadati-canone: ANIME da anime-list-mini.json ({len(anime_ids):,} id TMDB)",
+                    _tid = _parse_anime_id(_tmdb)
+                    if _tid is None:
+                        continue
+                    if _tipo == "MOVIE":
+                        anime_ids_movie.add(_tid)
+                    elif _tipo in ("TV", "OVA", "ONA"):
+                        anime_ids_tv.add(_tid)
+            print(f"  metadati-canone: ANIME da anime-list-mini.json "
+                  f"(movie={len(anime_ids_movie):,}, tv={len(anime_ids_tv):,} id TMDB)",
                   flush=True)
         except Exception as _e:
             print(f"  metadati-canone: anime-list-mini.json illeggibile ({_e}); ANIME resta vuoto",
@@ -1002,27 +1026,61 @@ def metadati(path_npz=None, path_txt=None):
     if _anime_path.exists():
         try:
             _dati = json.loads(_anime_path.read_text(encoding="utf-8"))
+            _untyped_keys: list[str] = []
+            _untyped_count = 0
             for _chiave in ("certifiedTmdbIds", "certified", "certify"):
+                _vals = _dati.get(_chiave) or []
+                _aggiunti = 0
+                for _v in _vals:
+                    _tid = _parse_anime_id(_v)
+                    if _tid is not None:
+                        anime_ids_tv.add(_tid)
+                        _aggiunti += 1
+                if _aggiunti:
+                    _untyped_keys.append(_chiave)
+                    _untyped_count += _aggiunti
+            for _chiave in ("animeTmdbIdsMovie", "anibridgeMovieTmdbIds"):
                 for _v in (_dati.get(_chiave) or []):
-                    try:
-                        anime_ids.add(int(str(_v).strip()))
-                    except Exception:
-                        continue
-            for _chiave in ("animeTmdbIdsMovie", "animeTmdbIdsShow"):
+                    _tid = _parse_anime_id(_v)
+                    if _tid is not None:
+                        anime_ids_movie.add(_tid)
+            for _chiave in ("animeTmdbIdsShow", "anibridgeShowTmdbIds"):
                 for _v in (_dati.get(_chiave) or []):
-                    try:
-                        anime_ids.add(int(str(_v).strip()))
-                    except Exception:
-                        continue
-            for _gruppo in (_dati.get("ids") or {}).values() if isinstance(_dati.get("ids"), dict) else []:
-                for _v in (_gruppo or []):
-                    try:
-                        anime_ids.add(int(str(_v).strip()))
-                    except Exception:
-                        continue
+                    _tid = _parse_anime_id(_v)
+                    if _tid is not None:
+                        anime_ids_tv.add(_tid)
+            if isinstance(_dati.get("ids"), dict):
+                for _k, _gruppo in _dati["ids"].items():
+                    _k_norm = str(_k).strip().lower()
+                    if _k_norm in ("movie", "movies"):
+                        for _v in (_gruppo or []):
+                            _tid = _parse_anime_id(_v)
+                            if _tid is not None:
+                                anime_ids_movie.add(_tid)
+                    elif _k_norm in ("tv", "show", "shows", "series"):
+                        for _v in (_gruppo or []):
+                            _tid = _parse_anime_id(_v)
+                            if _tid is not None:
+                                anime_ids_tv.add(_tid)
+                    else:
+                        _aggiunti = 0
+                        for _v in (_gruppo or []):
+                            _tid = _parse_anime_id(_v)
+                            if _tid is not None:
+                                anime_ids_tv.add(_tid)
+                                _aggiunti += 1
+                        if _aggiunti:
+                            _untyped_keys.append(f"ids.{_k}")
+                            _untyped_count += _aggiunti
+            print(f"  metadati-canone: ANIME da anime_mapping.json "
+                  f"(movie={len(anime_ids_movie):,}, tv={len(anime_ids_tv):,} id TMDB)",
+                  flush=True)
+            if _untyped_count:
+                print(f"  metadati-canone: liste anime senza medium ({', '.join(_untyped_keys)}: "
+                      f"{_untyped_count:,} id) applicate SOLO alle serie", flush=True)
         except Exception as _e:
             print(f"  metadati-canone: anime_mapping.json illeggibile ({_e}); ANIME resta vuoto", flush=True)
-    elif not anime_ids:
+    elif not anime_ids_movie and not anime_ids_tv:
         print("  metadati-canone: ne' anime_mapping.json ne' anime-list-mini.json; ANIME resta vuoto "
               "(nessun proxy inventato)", flush=True)
     d = {k: np.zeros(N, np.float64) for k in ("VOT", "VAVE", "POP", "ANNO", "NEP")}
@@ -1088,9 +1146,16 @@ def metadati(path_npz=None, path_txt=None):
         anni = df[dcol].astype("string").str.slice(0, 4)
         d["ANNO"][righe[ok]] = pd.to_numeric(anni, errors="coerce").to_numpy()[ok]
         titoli_str[righe[ok]] = df[col].astype(str).to_numpy()[ok]
-        for j in range(len(df)):
-            if ok[j] and int(df["id"].to_numpy()[j]) in anime_ids:
-                d["ANIME"][righe[j]] = True
+        ids_anime_tipo = anime_ids_movie if tipo == "movie" else anime_ids_tv
+        flagged_anime = 0
+        if ids_anime_tipo:
+            raw_ids = df["id"].to_numpy()
+            for j in range(len(df)):
+                if ok[j] and pd.notna(raw_ids[j]) and int(raw_ids[j]) in ids_anime_tipo:
+                    d["ANIME"][righe[j]] = True
+                    flagged_anime += 1
+        print(f"  metadati-canone: ANIME {tipo}: {flagged_anime:,} titoli flaggati "
+              f"(insieme={len(ids_anime_tipo):,} id)", flush=True)
         if ecol and ecol in df.columns:
             e = pd.to_numeric(df[ecol], errors="coerce").to_numpy()
             buoni = ok & np.isfinite(e) & (e > 0)
