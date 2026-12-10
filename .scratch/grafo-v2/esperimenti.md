@@ -263,3 +263,21 @@ verificato: la guardia `len(chosen) < 5` non scatta mai lì, e la riga di produz
 identica (22,20% / 0,1520 con watchlist simulata, come in E19).
 Il costo è la **coesione** (0,316 → 0,221): su un profilo corto con 4–6 righe la coesione è rumorosa *per
 costruzione*, e `badP` migliora comunque (1,2% → 0,7%). Da guardare, non da ignorare.
+
+## E21 · Blind A/B generato (10/12/2026) — non giudicato, ma ha trovato due bug veri
+`--blind-ab-only`, 5 profili fissi, chiave in coda. Output: `%TEMP%\blind-ab-2026-12-10.md`.
+Il giudizio qualitativo è del proprietario e **non è stato dato**. La lettura ha però trovato tre cose:
+
+1. **BUG — stesso titolo due volte nella stessa riga**: `Perché hai visto L'amante -> Lolita, Indocina,
+   **Lolita**, Il nome della rosa, …`. Presente in **entrambe** le varianti: `_diversifica_titoli` non
+   deduplica per `key` su questi percorsi.
+2. **BUG — il seme dentro la propria mini-riga**: `Perché hai visto Cashback -> **Cashback**, Rotto, …`.
+   Il PPR da un seme ritorna il seme; il blocco 04a esclude le righe *scelte* (`seen_catalog_ids`), non
+   il seme della mini-riga stessa.
+3. **LA METRICA È TARATA MALE, non il prodotto**: 6 righe hanno `coh = 0,00` e almeno una è ottima a
+   occhio (`Perché hai visto Inception -> Interstellar, The Prestige, Shutter Island, Sopravvissuto,
+   Ex Machina`). La coesione è il coseno TF-IDF medio **sulle keyword**: una mini-riga da un solo seme
+   non ha keyword condivise per costruzione, quindi vale 0 sempre. **Non usare `coesione` come proxy di
+   qualità sulle mini-righe**, e se entra in un criterio di promozione va ristretta a `|C| ≥ 2`.
+   Questo spiega anche il «costo 0,316 → 0,221» di E20: su un profilo corto, dove le mini-righe sono 6
+   su 7 righe, la coesione media misura soprattutto quante mini-righe ci sono.
