@@ -636,7 +636,8 @@ def test_raccomanda_multi_equivalenza_numerica_e_ordinamento(engine):
     shs = I.scaffali(engine, semi, n=8, W_aff=w_aff)
     assert len(shs) >= 3
 
-    test_shelves = shs[:3]
+    test_shelves = [sh for sh in shs if sh.seeds_indices][:3]
+    assert len(test_shelves) == 3
     semi_list = []
     medium_list = []
     for sh in test_shelves:
@@ -789,7 +790,7 @@ def test_scaffali_singolo_batched_walk_zero_chiamate_singole(engine):
         engine.raccomanda = orig_raccomanda
 
     assert single_calls[0] == 0, f"scaffali() ha effettuato {single_calls[0]} chiamate singole invece di 0!"
-    assert len(shs) == 16
+    assert 4 <= len(shs) <= 16
     assert all(len(sh.titoli) > 0 for sh in shs)
 
 

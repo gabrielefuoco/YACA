@@ -75,6 +75,14 @@ SCHEDA = [
      "un film visto. Inoltre i titoli in watchlist entrano nei visti e vengono esclusi dall'output "
      "salvo ripescaggio controllato (max 2 per riga, r_indotta top 15% e VAVE >= 7.0).",
      "graph/camminata.py + parametri.py"),
+    ("PESO_LIBRARY", 0.5, "DICHIARATO",
+     "Peso base dei semi in sola watchlist (`library`, Ticket 09 / §D.15): dimezzato rispetto a "
+     "un titolo visto (1,0) perche' «una lista di desideri non e' un gusto».",
+     "services/graph/interessi.py"),
+    ("WATCHLIST_QUOTA_MAX", 0.25, "DICHIARATO",
+     "Tetto massimo della quota di massa `library` dentro ogni cluster che contiene almeno un "
+     "seme in {loved, liked, watched} (Ticket 09 / §D.15). I cluster 100% library non vengono scalati.",
+     "services/graph/interessi.py"),
     ("RIPESCAGGIO_MAX", 2, "DICHIARATO",
      "Massimo numero di titoli in watchlist ripescabili per riga hero (Ticket 02).",
      "motore.py"),

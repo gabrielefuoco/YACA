@@ -1155,6 +1155,82 @@ def _seme_solo_library(spec: Any) -> bool:
     return "library" in signals
 
 
+def applica_cap_watchlist(
+    pesi: Sequence[float],
+    is_library: Sequence[bool],
+    eta_lib: float | None = None,
+) -> list[float]:
+    """Normalizzazione gerarchica a budget di tipo per la watchlist dentro un cluster (Ticket 09).
+
+    Se il cluster contiene almeno un seme non-library ({loved, liked, watched}) e almeno un seme
+    `library`, scala i pesi dei semi `library` affinche' la loro massa non superi `eta_lib`
+    (`WATCHLIST_QUOTA_MAX = 0.25`):
+        w'_i = w_i * min(1, eta/(1 - eta) * sum(strong) / sum(lib))
+    Un cluster composto al 100% da semi `library` resta legittimo e i pesi restano invariati.
+    """
+    w_out = [float(w) for w in pesi]
+    if not w_out:
+        return w_out
+    has_strong = any(not lib for lib in is_library)
+    if not has_strong:
+        return w_out
+    sum_strong = sum(w for w, lib in zip(w_out, is_library) if not lib)
+    sum_lib = sum(w for w, lib in zip(w_out, is_library) if lib)
+    if sum_lib <= 0.0 or sum_strong <= 0.0:
+        return w_out
+    eta = float(_param("WATCHLIST_QUOTA_MAX", 0.25)) if eta_lib is None else float(eta_lib)
+    if eta <= 0.0:
+        scale = 0.0
+    elif eta >= 1.0:
+        scale = 1.0
+    else:
+        scale = min(1.0, (eta / (1.0 - eta)) * (sum_strong / sum_lib))
+    return [w * scale if lib else w for w, lib in zip(w_out, is_library)]
+
+
+def _calcola_pesi_base_semi(
+    engine: Engine,
+    righe_arr: np.ndarray,
+    chiavi: Sequence[str],
+    plays_arr: np.ndarray,
+    spec_validi: Sequence[Any],
+) -> tuple[np.ndarray, list[bool]]:
+    """Calcola peso base e flag solo-library per ciascun seme valido (Ticket 09)."""
+    nep_arr = engine.nep[righe_arr] if len(engine.nep) > 0 else np.ones(len(righe_arr))
+    is_tv_arr = np.array([k.startswith("tv:") for k in chiavi])
+    film_max = float(_param("PESO_FILM_MAX", 3.0))
+    serie_base = float(_param("PESO_SERIE_BASE", 1.0))
+    serie_fascia = float(_param("PESO_SERIE_FASCIA", 2.0))
+    peso_lib = float(_param("PESO_LIBRARY", 0.5))
+
+    base_w = np.where(
+        is_tv_arr & (nep_arr > 1.0),
+        serie_base + serie_fascia * np.minimum(plays_arr / nep_arr, 1.0),
+        np.minimum(plays_arr, film_max),
+    )
+    seed_weights = np.empty(len(righe_arr), dtype=float)
+    is_library_flags: list[bool] = []
+    for i, spec in enumerate(spec_validi):
+        solo_lib = _seme_solo_library(spec)
+        is_library_flags.append(solo_lib)
+        if isinstance(spec, dict) and spec.get("peso") is not None:
+            seed_weights[i] = float(spec["peso"])
+        elif solo_lib:
+            seed_weights[i] = peso_lib
+        else:
+            tipo_i = None
+            if isinstance(spec, dict):
+                tipo_i = spec.get("tipo")
+                if tipo_i is None:
+                    tipo_i = spec.get("tipi")
+                if tipo_i is None:
+                    tipo_i = spec.get("signals")
+            seed_weights[i] = (
+                _cam.calcola_peso_segnale(float(base_w[i]), tipo_i) if tipo_i else float(base_w[i])
+            )
+    return seed_weights, is_library_flags
+
+
 def _cluster_ammesso(
     S: np.ndarray,
     members: list[int],
@@ -1895,14 +1971,25 @@ def scaffali(
     # ONE BATCHED WALK: prepara semi per tutti i candidati ammissibili (primari + controparti)
     # prima della selezione greedy, così top10_cands e titoli finali derivano dalla stessa camminata.
     #
-    # IL TIPO VIAGGIA (niente `peso` esplicito): passando `peso` si scavalcava `pesi_semi`, quindi
-    # `PESO_TIPO` (loved 3 / liked 2 / library 1) non aveva effetto e i film pesavano tutti 1,00.
+    # Calcoliamo qui i pesi base (con PESO_LIBRARY = 0.5 per i semi in sola watchlist) e applichiamo
+    # il cap di quota `WATCHLIST_QUOTA_MAX = 0.25` DENTRO ogni cluster (Ticket 09 / §D.15) dove si
+    # costruisce il vettore di restart della riga. I cluster 100% library restano invariati.
+    seed_weights, is_library_flags = _calcola_pesi_base_semi(
+        engine, righe_arr, chiavi, plays_arr, spec_validi
+    )
+
     def _semi_riga(indici) -> list[dict]:
+        idx_list = list(indici)
+        w_raw = [float(seed_weights[i]) for i in idx_list]
+        lib_flags = [bool(is_library_flags[i]) for i in idx_list]
+        w_capped = applica_cap_watchlist(w_raw, lib_flags)
         out = []
-        for i in indici:
+        for i, lib, w_eff in zip(idx_list, lib_flags, w_capped):
             spec = spec_validi[i] if i < len(spec_validi) else None
             voce = dict(spec) if isinstance(spec, dict) else {}
             voce["key"] = chiavi[i]
+            if lib and voce.get("peso") is None:
+                voce["peso"] = float(w_eff)
             out.append(voce)
         return out
 
@@ -1935,29 +2022,8 @@ def scaffali(
             else:
                 sh.consistenza = 0.0
 
-        # Calcolo pesi semi per eventuale modalità weighted_support
-        #
-        # IL TIPO DI SEGNALE CONTA (era il difetto). Fino a ieri questo peso era `min(plays,3)` / `1+2*frac`,
-        # cioè SOLO ri-visioni ed episodi: un film in watchlist e un film amato pesavano identici (1,00),
-        # mentre `parametri.PESO_TIPO` dichiara loved 3 / liked 2 / library 1. La causa non era qui ma nella
-        # chiamata alla camminata, che passava un `peso` esplicito e scavalcava la formula; ora il tipo viaggia
-        # e il peso si calcola con la STESSA funzione del motore, così greedy e camminata non divergono.
+        # Pesi semi per eventuale modalità weighted_support (già calcolati sopra con PESO_LIBRARY)
         if weighted_support:
-            nep_arr = engine.nep[righe_arr] if len(engine.nep) > 0 else np.ones(len(righe_arr))
-            is_tv_arr = np.array([k.startswith("tv:") for k in chiavi])
-            base_w = np.where(
-                is_tv_arr & (nep_arr > 1.0),
-                1.0 + 2.0 * np.minimum(plays_arr / nep_arr, 1.0),
-                np.minimum(plays_arr, 3.0),
-            )
-            seed_weights = np.empty(len(righe_arr), dtype=float)
-            for i, spec in enumerate(spec_validi):
-                tipo_i = spec.get("tipo") if isinstance(spec, dict) else None
-                if tipo_i is None and isinstance(spec, dict):
-                    tipo_i = spec.get("tipi")
-                seed_weights[i] = (
-                    _cam.calcola_peso_segnale(float(base_w[i]), tipo_i) if tipo_i else float(base_w[i])
-                )
             for sh in eligible:
                 sh.weighted_support = float(sum(seed_weights[idx] for idx in sh.seeds_indices))
         else:
