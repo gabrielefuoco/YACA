@@ -379,3 +379,30 @@ Stesso confronto su **100 utenti (dev)**, protocollo completo (strati e watchlis
 provenienza; si punta `YACA_TRANSIZIONE_PATH` al nuovo file **dopo** aver verificato che il servizio si avvii
 e serve; **poi** si dismette `pota16`. Non si rinomina né si sovrascrive l'artefatto servito prima della
 verifica — è la trappola già pagata il 09/12 (artefatto rinominato `.old`, degrado silenzioso).
+
+## E24 · Il caso Avatar non si riproduce: il bug è a monte del clustering (11/12/2026)
+Prova in isolamento con gli artefatti veri, semi = i due Avatar e nient'altro:
+
+```
+--- soli 2 Avatar (76600+83533), entrambi loved
+   Cyberpunk & Futuro distopico   miniriga=False   titoli=20      ← UNA riga sola
+--- 2 Avatar + 5 altri
+   Cyberpunk & Futuro distopico   miniriga=False                    ← ancora una, con gli altri in righe separate
+   Perché hai visto Oppenheimer, Interstellar  miniriga=False
+   Perché hai visto American History X         miniriga=True
+   Perché hai visto La tomba delle lucciole    miniriga=True
+```
+
+**I due Avatar stanno insieme.** Nel profilo reale, invece, la cache di produzione ha due cataloghi
+distinti (`yaca_76600_movie` 60 titoli e `yaca_83533_movie` 20). Quindi il difetto **non è nel clustering**:
+con quei semi, `cluster_correlation` li unisce.
+
+Dove guardare adesso: **la pipeline app → grafo**. Ipotesi in ordine di probabilità:
+1. i due titoli non arrivano nella **stessa richiesta** (una riga per seme, o seme aggiunto dopo la cache);
+2. la riga che li conteneva è stata **scartata** dalla selezione e il seme è caduto nel paracadute;
+3. l'app materializza un catalogo **per seme** e ne chiede la riga separatamente.
+
+**Nota di metodo (trappola pagata anche questa)**: nel primo script ho stampato i `seeds_indices` come se
+fossero righe del canone, mentre sono **posizioni nella lista dei semi** (lo dimostra il blocco mini-righe,
+che confronta `i in semi_in_chosen` su `range(len(chiavi))`). Le etichette dei semi in quell'output sono
+quindi sbagliate; la struttura — una riga sola — è quella giusta.
