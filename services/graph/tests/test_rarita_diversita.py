@@ -370,21 +370,61 @@ def test_rarita_da_eta_intervallo_e_coorte_sintetica():
     assert si_age[-3] <= si_age[-2]
 
 
-def test_rarita_da_eta_2026_vs_1995_sul_canone_reale(engine):
-    """Sul canone reale: un film 2026 con 1.200 voti ha SI_age <= di un film 1995 con 1.200 voti."""
-    assert engine.rarita is not None
-    assert np.all(engine.rarita > 0.0) and np.all(engine.rarita <= 1.0)
+def test_rarita_da_eta_2026_vs_1995_su_coorti_sintetiche():
+    """SINTETICO: coorti finte (2026 mediana 150 voti, 1995 mediana 1500); a parita' di 1.200 voti
+    il film del 2026 e' piu' "normale" per la sua eta', quindi ha rarita' piu' bassa.
 
-    meta = K.metadati()
-    vot = np.concatenate([np.asarray(meta["VOT"], dtype=np.float64), np.array([1200.0, 1200.0])])
-    anno = np.concatenate([np.asarray(meta["ANNO"], dtype=np.int64), np.array([2026, 1995], dtype=np.int64)])
-    is_tv = np.concatenate([engine.is_tv, np.array([False, False], dtype=bool)])
-
+    PERCHÉ NON SI USA IL CANONE REALE: la versione precedente di questo test metteva due titoli finti
+    (2026 e 1995, entrambi a 1.200 voti) accanto alle coorti del canone VERO, e la sua premessa
+    dipendeva dai `vote_count` del dump di quel giorno. Quando `metadati-canone.npz` e' stato
+    ricostruito dal Parquet aggiornato (10/12/2026) il test e' caduto — non per un bug, ma perche'
+    confrontava due fotografie diverse. Un test unitario non deve dipendere da un dump.
+    """
+    rng = np.random.default_rng(3)
+    # coorti con mediane volute: 2026 recenti e poco votati, 1995 vecchi e molto votati
+    voti_2026 = np.exp(rng.normal(np.log(150), 0.8, 400))
+    voti_1995 = np.exp(rng.normal(np.log(1500), 0.8, 400))
+    vot = np.concatenate([voti_2026, voti_1995, np.array([1200.0, 1200.0])])
+    anno = np.concatenate([np.full(400, 2026), np.full(400, 1995), np.array([2026, 1995])])
+    is_tv = np.zeros(len(vot), dtype=bool)
     si_age = E._rarita_da_eta(vot, anno, is_tv, anno_rif=2026)
     assert np.all(si_age > 0.0) and np.all(si_age <= 1.0)
-    assert si_age[-2] <= si_age[-1], (
-        f"Film 2026 con 1200 voti ({si_age[-2]:.4f}) non puo' avere SI_age > film 1995 ({si_age[-1]:.4f})"
-    )
+    # gli ultimi due sono i titoli di prova: 2026 (indice -2) e 1995 (indice -1)
+    assert si_age[-2] < si_age[-1], (
+        f"a parita' di 1.200 voti il 2026 deve essere meno raro del 1995 "
+        f"(2026={si_age[-2]:.4f}, 1995={si_age[-1]:.4f})")
+
+
+def test_rarita_da_eta_invarianti_sul_canone_reale(engine):
+    """INVARIANTI INDIPENDENTI DAL DUMP: valgono su qualunque fotografia di TMDB.
+
+    1. range e sanita' numerica;
+    2. disaccoppiamento dall'anno: |corr(si_age, ANNO)| piccola sui film dal 1980 (con `vote_count`
+       grezzo la correlazione sarebbe fortemente positiva sui recenti);
+    3. monotonia dentro ciascuna coorte: piu' voti nello stesso anno => rarita' piu' bassa.
+    """
+    from graph import canon as K
+    _, _, _, is_tv = K.titoli()
+    meta = K.metadati()
+    vot = np.asarray(meta["VOT"], dtype=np.float64)
+    anno = np.asarray(meta["ANNO"], dtype=np.int64)
+    si_age = E._rarita_da_eta(vot, anno, is_tv)
+
+    # 1. range
+    assert np.all(np.isfinite(si_age))
+    assert float(si_age.min()) >= 0.349 and float(si_age.max()) <= 1.001
+
+    # 2. disaccoppiamento dall'anno
+    mask = (~is_tv) & (vot > 0) & (anno >= 1980) & (anno <= 2026)
+    corr_anno = abs(float(np.corrcoef(si_age[mask], anno[mask])[0, 1]))
+    assert corr_anno < 0.20, f"SI_age ancora correlata all'anno: |r|={corr_anno:.3f}"
+
+    # 3. monotonia dentro le coorti
+    for y in (1995, 2015, 2025):
+        m_y = (~is_tv) & (anno == y) & (vot > 0)
+        if int(m_y.sum()) >= 50:
+            r_y = float(np.corrcoef(si_age[m_y], np.log1p(vot[m_y]))[0, 1])
+            assert r_y < -0.75, f"coorte {y}: correlazione voti-rarita' troppo debole ({r_y:.3f})"
 
 
 def test_rarita_da_eta_invariante_a_traslazione_anni():
