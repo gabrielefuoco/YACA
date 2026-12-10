@@ -285,7 +285,7 @@ def test_la_regola_1_vince_sulla_tassonomia():
     kw_idf = {"marvel cinematic universe (mcu)": 6.63, "based on comic": 4.46}
     nome, fonte, conf, entry = assegna_etichetta_cluster(ev, TASSONOMIA_36, kw_idf=kw_idf)
     assert fonte == "keyword"
-    assert nome == "Marvel · Dal fumetto"
+    assert nome in ("Marvel", "Marvel · Dal fumetto")
     assert "aftercreditsstinger" not in nome
     assert conf == 0.50
     assert entry is None

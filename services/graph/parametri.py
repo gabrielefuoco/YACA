@@ -83,6 +83,18 @@ SCHEDA = [
      "Tetto massimo della quota di massa `library` dentro ogni cluster che contiene almeno un "
      "seme in {loved, liked, watched} (Ticket 09 / §D.15). I cluster 100% library non vengono scalati.",
      "services/graph/interessi.py"),
+    ("WATCHLIST_RIGHE_MAX", 3, "DICHIARATO",
+     "Tetto assoluto massimo di righe 100% `library` (solo_watchlist) servite per profilo: "
+     "una libreria da 150 titoli non deve sommergere la home.",
+     "services/graph/interessi.py"),
+    ("WATCHLIST_QUOTA_RIGHE_MAX", 0.40, "DICHIARATO",
+     "Tetto relativo massimo (<= 40%) di righe 100% `library` sul totale delle righe servite "
+     "(quando esistono righe da cronologia).",
+     "services/graph/interessi.py"),
+    ("WATCHLIST_RANGO_MOLTIPLICATORE", 0.75, "DICHIARATO",
+     "Moltiplicatore applicato a U(r) nell'ordinamento Utility-MMR per le righe 100% `library`, "
+     "cosi' finiscono naturalmente dopo gli interessi provati da cronologia.",
+     "services/graph/interessi.py"),
     ("RIPESCAGGIO_MAX", 2, "DICHIARATO",
      "Massimo numero di titoli in watchlist ripescabili per riga hero (Ticket 02).",
      "motore.py"),
@@ -305,22 +317,12 @@ SCHEDA = [
      "il cap scarta titoli e la riga esce corta, che e' peggio del monopolio. La riga servita resta di "
      "`cap` titoli: il margine serve solo a riempire gli slot che il cap ha liberato.",
      "services/graph/interessi.py"),
-    ("RESIDUI_FLOOR", 2, "DICHIARATO",
-     "Soglia minima di semi per la PASSATA RESIDUA: i semi che non entrano in nessun cluster servito "
-     "vengono ri-clusterizzati con questa soglia piu' bassa. Il floor adattivo (min 4) li scartava; con 2 "
-     "un interesse di due titoli puo' ancora diventare una riga. Non sostituisce `PROFILO_PESO`: quello "
-     "li fa pesare sempre nel punteggio, questa li fa anche vedere.",
-     "services/graph/interessi.py"),
-    ("RESIDUI_JACCARD_ACCORPA", 0.40, "DICHIARATO",
-     "Se la riga residua ha il 40% o piu' dei suoi primi 20 titoli in comune con una riga gia' scelta, "
-     "NON si serve: i suoi semi vengono accorpati a quella riga (sarebbe un doppione). La vicinanza si "
-     "misura sui TITOLI RESTITUITI, non sull'affinita' dei semi: due semi lontani possono restituire le "
-     "stesse cose, ed e' quello che conta per non duplicare.",
-     "services/graph/interessi.py"),
-    ("RESIDUI_MAX_RIGHE", 6, "DICHIARATO",
-     "Tetto di righe che la passata residua puo' aggiungere: senza tetto un profilo frammentato "
-     "riempirebbe la home di righe da due titoli.",
-     "services/graph/interessi.py"),
+    # RIMOSSO (v3-05, 10/12/2026): RESIDUI_FLOOR, RESIDUI_JACCARD_ACCORPA, RESIDUI_MAX_RIGHE.
+    # RESIDUI_JACCARD_ACCORPA era gia' morto (sostituito da ACCORPA_RBO_*).
+    # Ablazione banco v2 (UTENTI=20, 40 casi, gamma=0.30, cal_peso=0.25): delta ndcg_2d
+    # (RESIDUI=0 vs default=6) = -0.0010 sul profilo pieno e -0.0029 sul profilo corto
+    # (entrambi dentro la soglia di rumore |delta| < 0.005); i segnali forti isolati
+    # sono gia' coperti dalle mini-righe (`MINIRIGHE_*`).
     ("MINIRIGHE_MAX", 3, "DICHIARATO",
      "Tetto di mini-righe dedicate per semi `loved` o `liked` isolati (Ticket 04a): vanno in coda "
      "all'ordinamento e dentro il budget `n`, senza contare i semi in `semi_coperti` come interessi. "

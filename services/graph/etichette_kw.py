@@ -12,8 +12,13 @@ che esporre token tecnici o inglesi come `aftercreditsstinger` o `woman director
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 from typing import Iterable, Mapping, Sequence
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.stats import binom
 
 from graph.parametri import (
     NAMING_KW_COPERTURA_MIN,
@@ -23,11 +28,32 @@ from graph.parametri import (
 )
 
 # ==============================================================================
-# MAPPA CURATA KEYWORD -> ETICHETTA ITALIANA (59 voci, tutte presenti in vocab.json)
+# KEYWORD STRUTTURALI (mai nella mappa tematica: descrivono formato/origine)
+# ==============================================================================
+
+STRUCTURAL_KEYWORDS: frozenset[str] = frozenset({
+    "sequel",
+    "prequel",
+    "remake",
+    "reboot",
+    "spin off",
+    "miniseries",
+    "based on novel or book",
+    "based on play or musical",
+    "aftercreditsstinger",
+    "duringcreditsstinger",
+    "woman director",
+    "short film",
+    "black and white",
+    "imax",
+    "3d",
+})
+
+# ==============================================================================
+# MAPPA CURATA KEYWORD -> ETICHETTA ITALIANA (56 voci, tutte presenti in vocab.json)
 # ==============================================================================
 # Esclusi intenzionalmente:
-#   - tag tecnici/strutturali (`aftercreditsstinger`, `duringcreditsstinger`, `miniseries`,
-#     `spin off`, `remake`, `woman director`, `short film`, `black and white`);
+#   - tutte le `STRUCTURAL_KEYWORDS` (`sequel`, `based on novel or book`, `based on play or musical`, ...);
 #   - flag di formato già gestiti a monte (`anime`, `adult animation`, `based on manga`);
 #   - parole troppo generiche o rumorose (`murder`, `love`, `family`, `friendship`, `villain`).
 
@@ -51,12 +77,9 @@ ETICHETTE_KW: dict[str, str] = {
     "based on comic": "Dal fumetto",
 
     # --- Adattamenti & Origini ---
-    "based on novel or book": "Tratto da un libro",
     "based on true story": "Storie vere",
     "based on video game": "Dai videogiochi",
-    "based on play or musical": "Teatro e musical",
     "biography": "Biografie",
-    "sequel": "Seguiti",
 
     # --- Crime, Thriller & Mistero ---
     "thriller": "Thriller",
@@ -141,7 +164,7 @@ def nomina_da_keyword(
     counts: Counter[str] = Counter()
     for kws in campione:
         for kw in set(kws):
-            if kw in mappa_eff:
+            if kw in mappa_eff and kw not in STRUCTURAL_KEYWORDS:
                 counts[kw] += 1
 
     candidates: list[tuple[float, float, int, str, str]] = []
@@ -168,6 +191,148 @@ def nomina_da_keyword(
         if score2 >= sec_ratio * best_score:
             second_label = label2
             break
+
+    nome = f"{best_label} · {second_label}" if second_label else best_label
+    return nome, round(best_cov, 3)
+
+
+def precalcola_bg_keyword_per_fascia(
+    X_kw: sp.csr_matrix | None,
+    kw_names: Sequence[str],
+    mappa: Mapping[str, str] | None,
+    is_tv: np.ndarray,
+    fasce: np.ndarray,
+) -> dict[tuple[str, str, int], float]:
+    """Precalcola P(titolo di medium m e fascia f ha keyword w) con smoothing di Laplace."""
+    if X_kw is None or not kw_names:
+        return {}
+    n_rows = int(X_kw.shape[0])
+    if len(is_tv) != n_rows or len(fasce) != n_rows:
+        return {}
+    mappa_eff = ETICHETTE_KW if mappa is None else mappa
+    kw_to_col = {
+        name: i
+        for i, name in enumerate(kw_names)
+        if name in mappa_eff and name not in STRUCTURAL_KEYWORDS
+    }
+    if not kw_to_col:
+        return {}
+    bg: dict[tuple[str, str, int], float] = {}
+    for med, tv_flag in (("movie", False), ("series", True)):
+        for f in (0, 1, 2):
+            mask = (is_tv == tv_flag) & (fasce == f)
+            n_grp = int(mask.sum())
+            if n_grp == 0:
+                continue
+            sub = X_kw[mask]
+            col_nnz = np.asarray((sub > 0).sum(axis=0)).ravel()
+            for kw, col in kw_to_col.items():
+                bg[(kw, med, f)] = float((col_nnz[col] + 1.0) / (n_grp + 2.0))
+    return bg
+
+
+def nomina_da_keyword_stabile(
+    titoli_kws: Sequence[Iterable[str]],
+    titoli_fasce: Sequence[int] | None,
+    seed_kws: Sequence[Iterable[str]] | None,
+    medium: str,
+    bg_per_fascia: Mapping[tuple[str, str, int], float] | None,
+    mappa: Mapping[str, str] | None = None,
+    min_copertura: float | None = None,
+    min_titoli: int | None = None,
+    top_titoli: int | None = None,
+    min_lift: float = 2.5,
+    max_pval: float = 0.01,
+    rapporto_seconda: float | None = None,
+    nomi_gia_usati: set[str] | None = None,
+    kw_idf: Mapping[str, float] | None = None,
+) -> tuple[str | None, float]:
+    """Regola 1 stabile: lift stratificato per fascia di popolarità + ancoraggio ai semi."""
+    mappa_eff = ETICHETTE_KW if mappa is None else mappa
+    cov_min = NAMING_KW_COPERTURA_MIN if min_copertura is None else float(min_copertura)
+    tit_min = NAMING_KW_TITOLI_MIN if min_titoli is None else int(min_titoli)
+    n_top = NAMING_KW_TOP_TITOLI if top_titoli is None else int(top_titoli)
+    sec_ratio = NAMING_KW_SECONDA_RAPPORTO if rapporto_seconda is None else float(rapporto_seconda)
+    bg_map = bg_per_fascia or {}
+    idf_map = kw_idf or {}
+
+    campione = [set(kws) for kws in list(titoli_kws)[:n_top]]
+    n_tit = len(campione)
+    if n_tit < tit_min:
+        return None, 0.0
+
+    fasce_c = list(titoli_fasce)[:n_tit] if titoli_fasce is not None else []
+    if len(fasce_c) < n_tit:
+        fasce_c.extend([1] * (n_tit - len(fasce_c)))
+
+    seed_union = {kw for s_kws in (seed_kws or ()) for kw in s_kws}
+    counts: Counter[str] = Counter()
+    for kws in campione:
+        for kw in kws:
+            if kw in mappa_eff and kw not in STRUCTURAL_KEYWORDS:
+                counts[kw] += 1
+
+    scored: list[tuple[float, float, float, str, str]] = []
+    for kw, cnt in counts.items():
+        if cnt < tit_min:
+            continue
+        cov = cnt / float(n_tit)
+        if cov < cov_min:
+            continue
+
+        # Conteggio atteso data la fascia di popolarità dei titoli in testa
+        mu = 0.0
+        for f in fasce_c:
+            key_bg = (kw, medium, int(f))
+            if key_bg in bg_map:
+                mu += bg_map[key_bg]
+            elif kw in idf_map:
+                mu += min(0.5, max(1e-4, math.exp(-float(idf_map[kw]))))
+            else:
+                mu += 0.15
+
+        p_eff = min(max(mu / n_tit, 1e-4), 0.999)
+        lift = cnt / max(mu, 0.05)
+        pval = float(binom.sf(cnt - 1, n_tit, p_eff))
+
+        # Filtro anti-banale (blocca keyword generiche sui blockbuster)
+        if lift < min_lift or pval > max_pval:
+            continue
+
+        # Ancoraggio ai semi: se la keyword non compare in nessun seme, pretende evidenza forte
+        in_seeds = kw in seed_union
+        if not in_seeds and (cov < 0.50 or lift < 4.0):
+            continue
+
+        # Score: sorpresa statistica * log(lift) * bonus ancoraggio
+        score = (-math.log10(max(pval, 1e-12))) * math.log1p(lift) * (1.25 if in_seeds else 1.0)
+        scored.append((score, cov, pval, kw, mappa_eff[kw]))
+
+    if not scored:
+        return None, 0.0
+
+    scored.sort(key=lambda x: (-x[0], -x[1], x[3]))
+    usati = nomi_gia_usati or set()
+
+    # Scegli la prima etichetta non già assegnata a un'altra riga
+    best_idx = -1
+    for idx_c, cand in enumerate(scored):
+        if cand[4] not in usati:
+            best_idx = idx_c
+            break
+    if best_idx < 0:
+        return None, 0.0
+
+    best_score, best_cov, _, _, best_label = scored[best_idx]
+    second_label: str | None = None
+    for score2, _, _, _, label2 in scored[best_idx + 1:]:
+        if label2 == best_label or label2 in usati:
+            continue
+        if score2 >= sec_ratio * best_score:
+            composto = f"{best_label} · {label2}"
+            if composto not in usati:
+                second_label = label2
+                break
 
     nome = f"{best_label} · {second_label}" if second_label else best_label
     return nome, round(best_cov, 3)

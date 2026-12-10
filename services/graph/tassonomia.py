@@ -22,7 +22,11 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 from scipy.stats import binom
 
-from graph.etichette_kw import nomina_da_keyword
+from graph.etichette_kw import (
+    ETICHETTE_KW,
+    nomina_da_keyword_stabile,
+    precalcola_bg_keyword_per_fascia,
+)
 from graph.parametri import (
     TASSONOMIA_ALPHA_FWER,
     TASSONOMIA_CONF_MIN,
@@ -589,6 +593,7 @@ _STATS_CANON_CACHE: tuple[
     tuple[str, str, tuple[str, ...]],
     dict[str, float],
     dict[tuple[str, str], float],
+    dict[tuple[str, str, int], float],
 ] | None = None
 
 
@@ -640,8 +645,8 @@ def precalcola_prior_tassonomia(
 
 def _ottieni_stats_canon(
     entries: Sequence[TaxonomyEntry],
-) -> tuple[dict[str, float], dict[tuple[str, str], float]]:
-    """Carica e mette in cache IDF keyword e prior tassonomia sul canone, se gli artefatti esistono."""
+) -> tuple[dict[str, float], dict[tuple[str, str], float], dict[tuple[str, str, int], float]]:
+    """Carica e mette in cache IDF keyword, prior tassonomia e background stratificato per fascia sul canone."""
     global _STATS_CANON_CACHE
     try:
         from graph import canon as _K
@@ -651,20 +656,33 @@ def _ottieni_stats_canon(
         entries_key = tuple(e.nome for e in entries)
         cache_key = (str(vocab_p), str(tfidf_p), entries_key)
         if _STATS_CANON_CACHE is not None and _STATS_CANON_CACHE[0] == cache_key:
-            return _STATS_CANON_CACHE[1], _STATS_CANON_CACHE[2]
+            return _STATS_CANON_CACHE[1], _STATS_CANON_CACHE[2], _STATS_CANON_CACHE[3]
 
         kw_tuple = _I._carica_tfidf_keywords()
         if kw_tuple is None:
-            return {}, {}
+            return {}, {}, {}
         kw_names, X_kw = kw_tuple
         _, _, n_canon, is_tv = _K.titoli()
+        if X_kw.shape[0] != len(is_tv):
+            return {}, {}, {}
         kw_to_col = {name: i for i, name in enumerate(kw_names)}
         kw_idf = precalcola_idf_keywords(X_kw, kw_names, n_canon=n_canon)
         priors = precalcola_prior_tassonomia(X_kw, kw_to_col, entries, is_tv)
-        _STATS_CANON_CACHE = (cache_key, kw_idf, priors)
-        return kw_idf, priors
+        bg_per_fascia: dict[tuple[str, str, int], float] = {}
+        try:
+            meta = _K.metadati()
+            vot = meta.get("VOT") if meta else None
+            if vot is not None and len(vot) == len(is_tv):
+                fasce = _K.fasce(vot)
+                bg_per_fascia = precalcola_bg_keyword_per_fascia(
+                    X_kw, kw_names, ETICHETTE_KW, is_tv, fasce
+                )
+        except Exception:
+            bg_per_fascia = {}
+        _STATS_CANON_CACHE = (cache_key, kw_idf, priors, bg_per_fascia)
+        return kw_idf, priors, bg_per_fascia
     except Exception:
-        return {}, {}
+        return {}, {}, {}
 
 
 def nomina_cluster_calibrato(
@@ -675,6 +693,7 @@ def nomina_cluster_calibrato(
     alpha_fwer: float | None = None,
     min_margin: float | None = None,
     min_conf: float | None = None,
+    nomi_gia_usati: set[str] | None = None,
 ) -> tuple[TaxonomyEntry | None, float, float]:
     """Regola 2 (§E.16 / §E.17): test binomiale con Bonferroni, IDF, margine e confidenza >= 0.80.
 
@@ -745,6 +764,9 @@ def nomina_cluster_calibrato(
             score = (-math.log10(max(pval, 1e-12))) * 4.0
             scored.append((score, pval, entry))
 
+    if nomi_gia_usati:
+        scored = [s for s in scored if s[2].nome not in nomi_gia_usati]
+
     if not scored:
         return None, 0.0, 1.0
 
@@ -767,14 +789,17 @@ def assegna_etichetta_cluster(
     tassonomia: Iterable[TaxonomyEntry] | None = None,
     kw_idf: Mapping[str, float] | None = None,
     priors: Mapping[tuple[str, str], float] | None = None,
+    bg_per_fascia: Mapping[tuple[str, str, int], float] | None = None,
+    nomi_gia_usati: set[str] | None = None,
 ) -> tuple[str, str, float, TaxonomyEntry | None]:
-    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07).
+    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07 + v3).
 
-    1. Regola 1 (`keyword`): keyword condivise (>= 30%, min 3 titoli) sui primi 20 titoli serviti,
-       ordinate per copertura * IDF e mappate tramite `etichette_kw.ETICHETTE_KW`.
+    1. Regola 1 (`keyword`): keyword condivise (>= 30%, min 3 titoli) sui primi 8 titoli serviti,
+       calibrate con lift stratificato per fascia di popolarità e ancoraggio ai semi.
     2. Regola 2 (`tassonomia`): se la Regola 1 si astiene, `TASSONOMIA_36` con test binomiale
        calibrato, correzione di Bonferroni, margine >= 1.20 e confidenza >= 0.80.
-    3. Regola 3 (`perche_hai_visto`): astensione onesta con fallback trasparente sui semi.
+    3. Regola 3 (`perche_hai_visto`): astensione onesta con fallback trasparente sui semi
+       («Dalla tua lista: ...» quando tutti i semi propri sono `library`).
 
     Returns:
         (nome_etichetta, nome_fonte, confidenza, matched_entry_or_None)
@@ -782,8 +807,17 @@ def assegna_etichetta_cluster(
     """
     entries_list = list(TASSONOMIA_36 if tassonomia is None else tassonomia)
     repr_seeds = cluster_evidence.get("repr_seeds", [])
+    solo_watchlist = bool(cluster_evidence.get("solo_watchlist", False))
 
     def format_phv() -> str:
+        if solo_watchlist:
+            if len(repr_seeds) == 1:
+                return f"Dalla tua lista: {repr_seeds[0]}"
+            elif len(repr_seeds) == 2:
+                return f"Dalla tua lista: {repr_seeds[0]} e {repr_seeds[1]}"
+            elif len(repr_seeds) >= 3:
+                return f"Dalla tua lista: {repr_seeds[0]}, {repr_seeds[1]} e {repr_seeds[2]}"
+            return "Dalla tua lista"
         if len(repr_seeds) == 1:
             return f"Perché hai visto {repr_seeds[0]}"
         elif len(repr_seeds) == 2:
@@ -794,17 +828,28 @@ def assegna_etichetta_cluster(
 
     idf_map = kw_idf
     priors_map = priors
-    if idf_map is None or priors_map is None:
-        canon_idf, canon_priors = _ottieni_stats_canon(entries_list)
+    bg_map = bg_per_fascia
+    if idf_map is None or priors_map is None or bg_map is None:
+        canon_idf, canon_priors, canon_bg = _ottieni_stats_canon(entries_list)
         if idf_map is None:
             idf_map = canon_idf
         if priors_map is None:
             priors_map = canon_priors
+        if bg_map is None:
+            bg_map = canon_bg
 
-    # REGOLA 1 (prioritaria) — keyword condivise sui primi 20 titoli serviti
+    # REGOLA 1 (prioritaria) — keyword condivise sui primi 8 titoli serviti
     titoli_kws = cluster_evidence.get("titoli_kws")
     if titoli_kws:
-        nome_kw, conf_kw = nomina_da_keyword(titoli_kws, idf_map)
+        nome_kw, conf_kw = nomina_da_keyword_stabile(
+            titoli_kws=titoli_kws,
+            titoli_fasce=cluster_evidence.get("titoli_fasce"),
+            seed_kws=cluster_evidence.get("member_kws") or (),
+            medium=str(cluster_evidence.get("medium", "movie")),
+            bg_per_fascia=bg_map,
+            nomi_gia_usati=nomi_gia_usati,
+            kw_idf=idf_map,
+        )
         if nome_kw is not None:
             return nome_kw, "keyword", conf_kw, None
 
@@ -815,6 +860,7 @@ def assegna_etichetta_cluster(
             entries_list,
             priors=priors_map,
             kw_idf=idf_map,
+            nomi_gia_usati=nomi_gia_usati,
         )
         if best_entry is not None:
             return best_entry.nome, "tassonomia", conf_tax, best_entry

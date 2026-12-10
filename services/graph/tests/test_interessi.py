@@ -690,6 +690,9 @@ def _mondo_sintetico_minirighe(monkeypatch):
     from graph import camminata as _cam
     from graph import canon as K
     from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
     from graph.runtime import Engine
 
     n_nodes = 400
@@ -877,22 +880,29 @@ def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):
 # ==============================================================================
 
 def test_etichette_kw_mappa_curata_e_composizione():
-    """Verifica la mappa curata (40-60 voci), il divieto di keyword non mappate e la composizione 1-2 kw."""
-    from graph.etichette_kw import ETICHETTE_KW, nomina_da_keyword
+    """Verifica la mappa curata (40-60 voci), l'esclusione di STRUCTURAL_KEYWORDS e la composizione 1-2 kw."""
+    from graph.etichette_kw import ETICHETTE_KW, STRUCTURAL_KEYWORDS, nomina_da_keyword
 
     assert 40 <= len(ETICHETTE_KW) <= 60
+    attese_strutturali = {
+        "sequel", "prequel", "remake", "reboot", "spin off", "miniseries",
+        "based on novel or book", "based on play or musical",
+        "aftercreditsstinger", "duringcreditsstinger", "woman director",
+        "short film", "black and white",
+    }
+    assert attese_strutturali.issubset(STRUCTURAL_KEYWORDS)
+    assert STRUCTURAL_KEYWORDS.isdisjoint(ETICHETTE_KW.keys())
+
     for k in (
         "sitcom",
         "3d animation",
         "marvel cinematic universe (mcu)",
         "superhero",
         "based on comic",
-        "based on novel or book",
         "middle ages (476-1453)",
         "atomic bomb",
         "thriller",
         "workplace comedy",
-        "sequel",
     ):
         assert k in ETICHETTE_KW
 
@@ -1000,13 +1010,16 @@ def test_scaffali_nomina_da_titoli_regola_1(monkeypatch):
 # ==============================================================================
 
 def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
-    """4 semi: due con stessa COLL a 0.18 di affinita' e due estranei a 0.30 -> dopo il pre-merge i due della saga stanno insieme."""
+    """Pre-merge saghe (v3): sposta l'orfano nel cluster dell'altro capitolo e unisce singleton, mai due cluster multi-seme."""
     from graph import canon as K
     from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
     from graph.interessi import _staple_diet_split, premerge_saghe_senza_coesione
 
-    # Caso Avatar 2 (0) / Avatar 3 (1) a 0.18, legati a due estranei (2, 3) a 0.30:
-    # il correlation clustering separa [0, 2] e [1, 3]; il pre-merge su COLL li unisce.
+    # 1. Caso due cluster entrambi con >1 seme: [0, 2] e [1, 3], con 0 e 1 nella stessa COLL=999.
+    # NON devono essere saldati insieme (per non aggirare _cluster_ammesso e creare coppie a 0.000).
     S = np.array([
         [1.00, 0.18, 0.30, 0.00],
         [0.18, 1.00, 0.00, 0.30],
@@ -1020,12 +1033,18 @@ def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
     coll_ids = np.array([999, 999, 0, 0], dtype=np.int64)
     merged_valid, merged_iso, saga_idx = premerge_saghe_senza_coesione(valid, isolated, coll_ids)
     assert merged_iso == []
-    assert len(merged_valid) == 1
-    assert merged_valid[0] == [0, 1, 2, 3]
-    assert 0 in saga_idx
+    assert sorted(merged_valid) == [[0, 2], [1, 3]]
+    assert saga_idx == set()
 
-    # Anche con coppia della saga isolata sotto theta (0.10 < 0.14) e due estranei a 0.30:
-    # i due della saga si uniscono senza chiedere permesso alla coesione.
+    # 2. Caso capitolo orfano (singleton 1) + cluster multi-seme ([0, 2]) con stessa COLL=999:
+    # l'orfano viene spostato nel cluster [0, 2] -> [0, 1, 2].
+    mv_orph, mi_orph, saga_orph = premerge_saghe_senza_coesione([[0, 2]], [1], np.array([999, 999, 0], dtype=np.int64))
+    assert mi_orph == []
+    assert mv_orph == [[0, 1, 2]]
+    assert saga_orph == {0}
+
+    # 3. Anche con coppia della saga isolata sotto theta (0.10 < 0.14) e due estranei a 0.30:
+    # i due singleton della saga si uniscono senza chiedere permesso alla coesione.
     S_low = np.array([
         [1.00, 0.10, 0.00, 0.00],
         [0.10, 1.00, 0.00, 0.00],
@@ -1040,13 +1059,12 @@ def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
     assert sorted(mv_low) == [[0, 1], [2, 3]]
     assert len(saga_low) == 1
 
-    # Verifica anche in clusters() che il gruppo unito per saga non venga respinto da _cluster_ammesso
-    # nonostante la coesione media dell'unione [0,1,2,3] sia (0.18+0.30+0.30)/6 = 0.13 < 0.14.
-    eng, W_aff_base = _mondo_sintetico_minirighe(monkeypatch)
-    # Costruiamo una W_aff che riproduce affinita' vicine al caso sopra per i nodi 0..3
-    # (0,1 condividono 20; 0,2 condividono 21,22; 1,3 condividono 23,24)
-    w_r = [0, 20, 1, 20, 0, 21, 2, 21, 0, 22, 2, 22, 1, 23, 3, 23, 1, 24, 3, 24]
-    w_c = [20, 0, 20, 1, 21, 0, 21, 2, 22, 0, 22, 2, 23, 1, 23, 3, 24, 1, 24, 3]
+    # 4. Verifica anche in clusters() che un singolo capitolo orfano (1) con affinita' bassa verso
+    # il cluster [0, 2] venga spostato nel cluster senza essere respinto da _cluster_ammesso.
+    eng, _ = _mondo_sintetico_minirighe(monkeypatch)
+    # 0 e 2 condividono 21, 22 (affinita' alta -> cluster [0, 2]); 1 e' isolato (solo 20 condiviso con 0)
+    w_r = [0, 20, 1, 20, 0, 21, 2, 21, 0, 22, 2, 22]
+    w_c = [20, 0, 20, 1, 21, 0, 21, 2, 22, 0, 22, 2]
     W_saga = sp.csr_matrix((np.ones(len(w_r), dtype=np.float32), (w_r, w_c)), shape=(eng.n, eng.n))
     coll_all = np.zeros(eng.n, dtype=np.int64)
     coll_all[0] = 999
@@ -1063,16 +1081,16 @@ def test_premerge_saghe_senza_coesione_unisce_capitoli_separati(monkeypatch):
             "DIR": None,
         },
     )
-    sh_list = I.clusters(eng, np.array([0, 1, 2, 3], dtype=np.int64), medium="movie", W_aff=W_saga)
+    sh_list = I.clusters(eng, np.array([0, 1, 2], dtype=np.int64), medium="movie", W_aff=W_saga)
     assert len(sh_list) == 1
-    assert set(sh_list[0].seeds_indices) == {0, 1, 2, 3}
+    assert set(sh_list[0].seeds_indices) == {0, 1, 2}
 
-    # Verifica che una collezione da 30 semi unita dal pre-merge venga splittata da CLUSTERING_STAPLE_MAX_SEMI (25)
+    # 5. Verifica che una collezione da 30 orfani unita dal pre-merge venga splittata da CLUSTERING_STAPLE_MAX_SEMI (25)
     S_30 = np.full((30, 30), 0.16, dtype=np.float64)
     S_30[:15, :15] = 0.45
     S_30[15:, 15:] = 0.45
     np.fill_diagonal(S_30, 1.0)
-    mv_30, _, _ = premerge_saghe_senza_coesione([list(range(15)), list(range(15, 30))], [], np.full(30, 77, dtype=np.int64))
+    mv_30, _, _ = premerge_saghe_senza_coesione([], list(range(30)), np.full(30, 77, dtype=np.int64))
     assert len(mv_30) == 1 and len(mv_30[0]) == 30
     split_30 = _staple_diet_split(S_30, mv_30[0], theta=0.14, max_semi=25, delta_theta=0.05,
                                   milp_max_comp=16, min_pair_guard=0.02)
@@ -1089,6 +1107,9 @@ def _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes: int = 500):
     from graph import camminata as _cam
     from graph import canon as K
     from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
     from graph.runtime import Engine
 
     keys = [f"movie:{100 + i}" for i in range(n_nodes)]
@@ -1435,6 +1456,9 @@ def test_scaffali_applica_cap_watchlist_nel_restart_per_riga(monkeypatch):
     """Verifica end-to-end offline che `_semi_riga` applichi il cap per riga e lasci intatti i cluster 100% library."""
     from graph import canon as K
     from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
     from graph import parametri as P
     from graph.runtime import Engine
 
@@ -1791,5 +1815,250 @@ def test_split_cluster_misto_film_anime_e_live_action(monkeypatch):
     for s_live in righe_live:
         assert s_live["titoli"]
         assert all(t["anime"] is False for t in s_live["titoli"])
+
+
+# ==============================================================================
+# 20. TEST GRAFO-V3: NAMING STABILE (STRUTTURALI, LIFT, ANCORAGGIO, DEDUPE) & WATCHLIST
+# ==============================================================================
+
+def test_naming_stabile_lift_ancoraggio_e_strutturali():
+    """Verifica esclusione STRUCTURAL_KEYWORDS, lift stratificato e ancoraggio ai semi."""
+    from graph.etichette_kw import (
+        STRUCTURAL_KEYWORDS,
+        nomina_da_keyword_stabile,
+        precalcola_bg_keyword_per_fascia,
+    )
+
+    # 1. Anche con mappa custom che contiene una keyword strutturale, viene scartata
+    nome_str, cov_str = nomina_da_keyword_stabile(
+        titoli_kws=[{"sequel", "based on novel or book"}] * 8,
+        titoli_fasce=[0] * 8,
+        seed_kws=[{"sequel"}],
+        medium="movie",
+        bg_per_fascia={("sequel", "movie", 0): 0.01},
+        mappa={"sequel": "Seguiti", "based on novel or book": "Tratto da un libro"},
+    )
+    assert nome_str is None and cov_str == 0.0
+    assert "sequel" in STRUCTURAL_KEYWORDS
+
+    # 2. Lift stratificato blocca una keyword banale nella fascia testa (bg=0.35 -> lift=1.43 < 2.5)
+    bg = {("thriller", "movie", 0): 0.35, ("heist", "movie", 0): 0.02}
+    nome_banale, _ = nomina_da_keyword_stabile(
+        titoli_kws=[{"thriller"}] * 4 + [set()] * 4,
+        titoli_fasce=[0] * 8,
+        seed_kws=[{"thriller"}],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome_banale is None
+
+    # 3. Ancoraggio ai semi: cov=3/8 (37.5% < 50%) accettata SOLO se presente in almeno 1 seme
+    titoli_3_su_8 = [{"heist"}] * 3 + [set()] * 5
+    nome_no_seed, _ = nomina_da_keyword_stabile(
+        titoli_kws=titoli_3_su_8,
+        titoli_fasce=[0] * 8,
+        seed_kws=[{"drama"}],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome_no_seed is None
+
+    nome_with_seed, cov_ws = nomina_da_keyword_stabile(
+        titoli_kws=titoli_3_su_8,
+        titoli_fasce=[0] * 8,
+        seed_kws=[{"heist"}],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome_with_seed == "Colpi e rapine"
+    assert cov_ws == 0.375
+
+    # 4. Senza seme passa comunque se cov >= 50% e lift >= 4.0
+    nome_strong_noseed, _ = nomina_da_keyword_stabile(
+        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
+        titoli_fasce=[0] * 8,
+        seed_kws=[set()],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome_strong_noseed == "Colpi e rapine"
+
+    # 5. precalcola_bg_keyword_per_fascia calcola correttamente le frequenze stratificate
+    X_syn = sp.csr_matrix(
+        [
+            [1.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [0.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    bg_calc = precalcola_bg_keyword_per_fascia(
+        X_syn,
+        ["heist", "sequel"],
+        {"heist": "Colpi e rapine"},
+        np.array([False, False, False, False]),
+        np.array([0, 0, 1, 1]),
+    )
+    assert ("heist", "movie", 0) in bg_calc
+    assert bg_calc[("heist", "movie", 0)] == pytest.approx(3.0 / 4.0)
+    assert all(k[0] != "sequel" for k in bg_calc)
+
+
+def test_deduplica_post_naming_zero_duplicati(monkeypatch):
+    """Due righe selezionate non escono mai con lo stesso nome; quella a confidenza minore scala."""
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
+
+    build = _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes=120)
+    w_edges = (
+        [(s, c, 1.0) for s in (0, 1, 2) for c in range(10, 15)]
+        + [(s, c, 1.0) for s in (3, 4) for c in range(15, 20)]
+    )
+    t_edges = (
+        [(s, c, 1.0) for s in (0, 1, 2) for c in range(20, 40)]
+        + [(s, c, 1.0) for s in (3, 4) for c in range(40, 60)]
+    )
+    eng, W_aff = build(w_edges, t_edges)
+    eng.fasce = np.zeros(eng.n, dtype=np.int8)
+
+    kw_names = ["heist", "mafia"]
+    kr, kc, kv = [], [], []
+    for s in (0, 1, 2):
+        kr.append(s); kc.append(0); kv.append(1.0)
+    for s in (3, 4):
+        kr.extend([s, s]); kc.extend([0, 1]); kv.extend([1.0, 1.0])
+    for c in range(20, 40):
+        kr.append(c); kc.append(0); kv.append(1.0)
+    for c in range(40, 60):
+        kr.extend([c, c]); kc.extend([0, 1]); kv.extend([1.0, 1.0])
+    X_kw = sp.csr_matrix((kv, (kr, kc)), shape=(eng.n, len(kw_names)), dtype=np.float32)
+
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+    monkeypatch.setattr(K, "titoli", lambda: (eng.keys, eng.row_of, eng.n, eng.is_tv))
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array([f"Film {i}" for i in range(eng.n)]),
+            "ANNO": np.full(eng.n, 2020, dtype=np.int64),
+            "VOT": np.full(eng.n, 1000.0, dtype=np.float64),
+            "ANIME": np.zeros(eng.n, dtype=bool),
+            "ADULTO": np.zeros(eng.n, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+
+    semi = [{"key": f"movie:{100 + i}", "plays": 2.0, "eta_giorni": 5.0} for i in range(5)]
+    serviti = I.scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=20)
+    assert len(serviti) == 2
+    nomi = [sh.nome_display for sh in serviti]
+    assert len(set(nomi)) == len(nomi), f"Nomi duplicati trovati: {nomi}"
+    assert set(nomi) == {"Colpi e rapine", "Mafia"}
+    reset_cache_tassonomia()
+
+
+def test_watchlist_tetto_rango_e_copy_dalla_tua_lista(monkeypatch):
+    """Verifica tetto assoluto/relativo (<=3 e <=40%), moltiplicatore 0.75, copy onesto e JSON."""
+    from graph import canon as K
+    from graph import interessi as I
+    from graph import parametri as P
+    from graph import servizio
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
+
+    build = _engine_sintetico_rbo_e_budget(monkeypatch, n_nodes=320)
+    w_edges = []
+    t_edges = []
+    for cl in range(8):
+        s0, s1 = 2 * cl, 2 * cl + 1
+        base_w = 20 + cl * 3
+        for w_nb in range(base_w, base_w + 3):
+            w_edges.append((s0, w_nb, 1.0))
+            w_edges.append((s1, w_nb, 1.0))
+        base_c = 60 + cl * 25
+        for c in range(base_c, base_c + 22):
+            t_edges.append((s0, c, 1.0))
+            t_edges.append((s1, c, 1.0))
+    eng, W_aff = build(w_edges, t_edges)
+    eng.fasce = np.ones(eng.n, dtype=np.int8)
+
+    kw_names = ["3d animation"]
+    kr, kc, kv = [], [], []
+    kr.extend([6, 7]); kc.extend([0, 0]); kv.extend([1.0, 1.0])
+    for c in range(135, 157):
+        kr.append(c); kc.append(0); kv.append(1.0)
+    X_kw = sp.csr_matrix((kv, (kr, kc)), shape=(eng.n, 1), dtype=np.float32)
+
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+    monkeypatch.setattr(K, "titoli", lambda: (eng.keys, eng.row_of, eng.n, eng.is_tv))
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array([f"Titolo {100 + i}" for i in range(eng.n)]),
+            "ANNO": np.full(eng.n, 2020, dtype=np.int64),
+            "VOT": np.full(eng.n, 500.0, dtype=np.float64),
+            "ANIME": np.zeros(eng.n, dtype=bool),
+            "ADULTO": np.zeros(eng.n, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(servizio, "get_assi_canone", lambda: (eng.tono, eng.complessita))
+
+    semi = (
+        [{"tmdbId": 100 + i, "medium": "movie", "tipo": "watched", "plays": 2.0, "eta_giorni": 5.0} for i in range(6)]
+        + [{"tmdbId": 100 + i, "medium": "movie", "tipo": "library", "library_only": True} for i in range(6, 16)]
+    )
+    status, res = servizio.esegui_scaffali(
+        {"semi": semi, "medium": "movie", "n": 8, "cap": 20},
+        engine=eng,
+        W_aff=W_aff,
+    )
+    assert status == 200
+    scaffali_out = res["scaffali"]
+    wl_rows = [sh for sh in scaffali_out if sh["solo_watchlist"] is True]
+    non_wl_rows = [sh for sh in scaffali_out if sh["solo_watchlist"] is False]
+
+    assert len(wl_rows) <= int(P.WATCHLIST_RIGHE_MAX)
+    assert len(wl_rows) / len(scaffali_out) <= 0.40 + 1e-9
+    assert len(non_wl_rows) == 3
+
+    for sh in wl_rows:
+        assert not sh["nome"].startswith("Perché hai visto"), f"Copy falso su solo_watchlist: {sh['nome']}"
+        if sh["nome_fonte"] == "perche_hai_visto":
+            assert sh["nome"].startswith("Dalla tua lista: ")
+        else:
+            assert sh["nome"] == "Animazione 3D"
+
+    idx_non_wl_unnamed = [i for i, s in enumerate(scaffali_out) if not s["solo_watchlist"]]
+    idx_wl_unnamed = [i for i, s in enumerate(scaffali_out) if s["solo_watchlist"] and s["nome_fonte"] == "perche_hai_visto"]
+    if idx_non_wl_unnamed and idx_wl_unnamed:
+        assert max(idx_non_wl_unnamed) < min(idx_wl_unnamed)
+
+    sh_lib = I.Shelf(
+        catalog_id="yaca_106_movie", nome="Animazione 3D", nome_fonte="keyword",
+        confidenza=0.9, medium="movie", semi_rappresentativi=[], semi_membri=[],
+        consistenza=0.8, size=2, min_eta=float("inf"), seeds_indices=[6, 7], solo_watchlist=True,
+    )
+    sh_hist = I.Shelf(
+        catalog_id="yaca_100_movie", nome="Animazione 3D", nome_fonte="keyword",
+        confidenza=0.9, medium="movie", semi_rappresentativi=[], semi_membri=[],
+        consistenza=0.8, size=2, min_eta=float("inf"), seeds_indices=[0, 1], solo_watchlist=False,
+    )
+    sw = np.ones(16, dtype=float)
+    u_lib = I._utilita_intrinseca_scaffale(sh_lib, sw, semi, max_w_sig=2.0)
+    u_hist = I._utilita_intrinseca_scaffale(sh_hist, sw, semi, max_w_sig=2.0)
+    assert u_lib < u_hist
+    u_lib0 = I._utilita_intrinseca_scaffale(sh_lib, sw, semi, max_w_sig=0.0)
+    u_hist0 = I._utilita_intrinseca_scaffale(sh_hist, sw, semi, max_w_sig=0.0)
+    assert u_lib0 == pytest.approx(u_hist0 * float(P.WATCHLIST_RANGO_MOLTIPLICATORE), abs=1e-9)
+    reset_cache_tassonomia()
 
 
