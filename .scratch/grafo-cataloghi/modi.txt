@@ -1,0 +1,18 @@
+MODO	generale	leve={"medium":null,"anime":"neutral","kids":false}	semi=29	err=null
+  SHELF	yaca_31724_series	Anime shōnen	tassonomia	60	tv:1063,tv:61752,tv:25760,tv:61459,tv:1095,tv:31911,tv:34121,tv:890,tv:13916,tv:9343
+  SHELF	yaca_94664_series	Magia & Stregoneria	tassonomia	60	tv:82684,tv:119495,tv:280042,tv:62171,tv:65942,tv:237150,tv:206748,tv:91547,tv:284771,tv:83095
+  STATS	{"semi_totali":29,"semi_coperti":20,"righe":2}
+MODO	film	leve={"medium":"movie","anime":"exclude","kids":false}	semi=18	err=null
+  SHELF	yaca_872585_movie	Perché hai visto Oppenheimer, Avatar: La via dell'acqua e Avatar: Fuoco e cenere	perche_hai_visto	60	movie:19995,movie:299534,movie:577922,movie:271110,movie:911430,movie:157336,movie:986056,movie:1061474,movie:912649,movie:374720
+  SHELF	yaca_671_movie	Perché hai visto Harry Potter e la pietra filosofale, American History X e Léon	perche_hai_visto	60	movie:121,movie:122,movie:672,movie:100,movie:673,movie:674,movie:629,movie:807,movie:675,movie:49051
+  STATS	{"semi_totali":18,"semi_coperti":9,"righe":2}
+MODO	serie	leve={"medium":"series","anime":"exclude","kids":false}	semi=29	err=null
+  STATS	{"semi_totali":29,"semi_coperti":20,"righe":0}
+MODO	anime	leve={"medium":null,"anime":"only","kids":false}	semi=29	err=null
+  SHELF	yaca_31724_series	Anime shōnen	tassonomia	60	tv:1063,tv:61752,tv:25760,tv:61459,tv:1095,tv:31911,tv:34121,tv:890,tv:13916,tv:9343
+  SHELF	yaca_94664_series	Magia & Stregoneria	tassonomia	60	tv:82684,tv:119495,tv:280042,tv:62171,tv:65942,tv:237150,tv:206748,tv:91547,tv:284771,tv:83095
+  STATS	{"semi_totali":29,"semi_coperti":20,"righe":2}
+MODO	bambini	leve={"medium":null,"anime":"neutral","kids":true}	semi=29	err=null
+  SHELF	yaca_31724_series	Anime shōnen	tassonomia	60	tv:1063,tv:1095,tv:31911,tv:890,tv:13916,tv:9343,tv:21729,tv:43017,tv:42821,tv:26453
+  SHELF	yaca_94664_series	Magia & Stregoneria	tassonomia	60	tv:119495,tv:280042,tv:62171,tv:237150,tv:206748,tv:91547,tv:284771,tv:83095,tv:30980,tv:280038
+  STATS	{"semi_totali":29,"semi_coperti":20,"righe":2}
