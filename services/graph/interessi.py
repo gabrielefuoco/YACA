@@ -927,6 +927,33 @@ def calcola_sim_affinity(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
     return np.clip(S, 0.0, 1.0)
 
 
+def calcola_sim_grafo(righe: np.ndarray, W: sp.csr_matrix, pct: float = 99.0) -> np.ndarray:
+    """Similarità fra semi presa **direttamente dagli archi del grafo**, non dalle borse di vicini.
+
+    PERCHÉ ESISTE. `calcola_sim_affinity` confronta le borse dei 100 vicini: misura "avete lo stesso
+    pubblico?", non "siete legati?". Su un grafo piatto (il 1° vicino pesa il 3,6% della riga) due film
+    della stessa saga escono a 0,18 — appena sopra θ=0,14 — e il Correlation Clustering, che ottimizza
+    globalmente, sacrifica quel margine di +0,04 per guadagnare altrove. Due Avatar finiscono in due
+    righe. Qui invece si usano i pesi veri: la coppia sta a 3,77 su un massimo di riga di 3,77.
+
+    Gli archi sono direzionati dalla potatura top-100, quindi si simmetrizza con il massimo, poi si
+    riporta su [0,1] dividendo per il 99° percentile delle coppie (una scala assoluta non esiste: i pesi
+    del grafo sono illimitati). Il taglio è quindi relativo ai legami più forti del profilo.
+    """
+    n = len(righe)
+    if n < 2:
+        return np.eye(max(n, 1), dtype=np.float32)
+    sub = W[righe][:, righe]
+    S = sub.maximum(sub.T).toarray().astype(np.float32)
+    np.fill_diagonal(S, 0.0)
+    pos = S[S > 0]
+    scala = float(np.percentile(pos, pct)) if pos.size else 1.0
+    scala = max(scala, 1e-9)
+    S = np.clip(S / scala, 0.0, 1.0)
+    np.fill_diagonal(S, 1.0)
+    return S
+
+
 def cluster_cohesion(S: np.ndarray, members: list[int]) -> tuple[float, float]:
     """Ritorna (coesione_media, coppia_peggiore) per un cluster di size >= 2."""
     m = len(members)
@@ -1570,7 +1597,12 @@ def clusters(
     # 1. Matrice di affinità
     if W_aff is None:
         W_aff = carica_matrice_affinita()
-    S = calcola_sim_affinity(righe_arr, W_aff)
+    metrica = str(_param("CLUSTERING_METRICA", "borsa"))
+    if metrica == "grafo":
+        S = calcola_sim_grafo(righe_arr, W_aff)
+    else:
+        S = calcola_sim_affinity(righe_arr, W_aff)
+    _debug_cluster("metrica", tipo=metrica, scala="p99" if metrica == "grafo" else "-")
 
     # 2. Correlation Clustering
     valid, isolated = cluster_correlation(

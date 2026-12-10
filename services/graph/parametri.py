@@ -634,6 +634,13 @@ SCHEDA = [
      "Guardia di ammissione per cluster composti al 100% da semi `library` (nessun titolo "
      "visto/amato/piaciuto): richiede coesione media >= 0.22 (Ticket 03, §A.4).",
      "services/graph/interessi.py"),
+    ("CLUSTERING_METRICA", "borsa", "DICHIARATO",
+     "'borsa' = coseno fra le borse dei top-100 vicini (comportamento storico). 'grafo' = pesi veri "
+     "degli archi, simmetrizzati con max e riportati su [0,1] col 99o percentile. Serve a provare il "
+     "clustering sui legami reali: con 'borsa' due film della stessa saga escono a 0,18 (margine +0,04 "
+     "su theta) e il Correlation Clustering li sacrifica; con 'grafo' stanno a 3,77 su 3,77.",
+     "misurato sul caso Avatar, esperimenti.md E26/E27"),
+
     ("CLUSTERING_STAPLE_MAX_SEMI", 25, "DICHIARATO",
      "Valvola staple-diet split (abbassata da > 40 a > 25 semi): oltre questa soglia il cluster "
      "viene ri-partizionato tramite Correlation Clustering con theta alzato (Ticket 03, §A.5).",

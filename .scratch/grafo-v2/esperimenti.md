@@ -467,3 +467,26 @@ sarebbe stato silenzioso — il seme sarebbe semplicemente sparito. Il guadagno 
 **Dato collaterale, sul modulo libreria**: `watchhistories` contiene 22 documenti in tutto il database, tutti
 `source: trakt`, tutti `watched`; **nessun `loved` e nessun `liked` in tutta la collezione**. I segnali forti
 da Stremio non arrivano.
+
+## E27 · Clustering sul grafo: i due Avatar tornano insieme (11/12/2026)
+Aggiunto `calcola_sim_grafo`: `S = symmetrize(W[semi][:, semi])`, simmetrizzato con il **massimo** (la
+potatura top-100 rende gli archi direzionati), riportato su [0,1] dividendo per il **99° percentile** delle
+coppie (i pesi del grafo sono illimitati: una scala assoluta non esiste). Selezionabile con
+`CLUSTERING_METRICA` = `borsa` (storico) | `grafo`.
+
+Stessi 39 semi reali del profilo, stesso θ = 0,14:
+
+| metrica | righe film | i due Avatar |
+|---|---|---|
+| **borsa** (coseno borse, 100 dim) | 5 | `yaca_76600_movie` 60 tit. **+** `yaca_83533_movie` **20 tit. mini-riga** |
+| **grafo** (pesi veri, p99) | 4 | **`yaca_83533_movie` 60 tit. semi=2** — una riga sola |
+
+**I due Avatar stanno insieme, in una riga da 60 titoli e 2 semi.** Sparisce la mini-riga da 20 e sparisce la
+riga duplicata. Il motivo è quello misurato in E26: sulla borsa la coppia vale 0,1821 con un margine di
+**+0,042** su θ, e il Correlation Clustering — che ottimizza globalmente — la sacrifica. Sui pesi veri la
+coppia vale **3,77 su un massimo di riga di 3,77** e non c'è niente da sacrificare.
+
+**Da misurare prima di adottarla** (non fatto, deliberatamente): il banco completo su 100 utenti con
+`CLUSTERING_METRICA=grafo` contro la baseline `e5ec3f29a477fc41` — `ndcg_2d`, `rec320`, coesione, `badP`,
+righe. Il clustering sul grafo è più **fedele**, ma cambia la forma di tutte le partizioni: potrebbe servire
+una θ diversa (la scala ora è relativa al p99 del profilo), e questo va deciso sui numeri, non a occhio.
