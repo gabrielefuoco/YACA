@@ -1371,6 +1371,22 @@ def _cluster_ammesso(
     return coh >= soglia
 
 
+def _debug_cluster(evento: str, **dati: Any) -> None:
+    """Log diagnostico del clustering, attivo solo con `YACA_DEBUG_CLUSTER=1`.
+
+    PERCHÉ ESISTE. Il caso "due righe per lo stesso franchise" (Avatar 76600 + 83533, S = 0,1821) non è
+    stato riproducibile con tre ricostruzioni sintetiche del profilo: i semi veri non sono conservati sul
+    server (l'app li prende da Trakt a ogni richiesta). Senza vedere gli ingressi reali si può solo
+    dedurre, e tre deduzioni di fila hanno sbagliato. Questo strumento scrive l'una e l'altra cosa:
+    quanti semi sono arrivati, come si sono raggruppati, cosa ha fatto lo split staple-diet, e quali
+    righe sono uscite con quale `catalog_id` e quali semi.
+    """
+    if os.environ.get("YACA_DEBUG_CLUSTER", "") not in ("1", "true", "yes"):
+        return
+    parti = " ".join(f"{k}={v}" for k, v in dati.items())
+    print(f"[cluster-debug] {evento} {parti}", flush=True)
+
+
 def _staple_diet_split(
     S: np.ndarray,
     members: list[int],
@@ -1564,6 +1580,16 @@ def clusters(
         min_pair_guard=min_pair_guard,
     )
 
+    _debug_cluster(
+        "clustering",
+        semi=n_seeds,
+        theta=round(float(theta_val), 4),
+        guardia=round(float(min_pair_guard), 4),
+        cluster=[len(g) for g in valid],
+        isolati=len(isolated),
+        max_dim=max((len(g) for g in valid), default=0),
+    )
+
     # 2b. Ticket 12: Pre-merge sulle saghe (union-find su COLL > 0, senza permesso alla coesione)
     coll_righe = coll[righe_arr] if coll is not None else None
     if bool(_param("CLUSTERING_PREMERGE_SAGHE", True)) and coll_righe is not None:
@@ -1596,6 +1622,14 @@ def clusters(
             for piece in pieces:
                 piece_saga = is_saga and _contiene_stessa_saga(piece, coll_righe)
                 raw_clusters.append((piece, piece_saga))
+
+    _debug_cluster(
+        "staple-diet",
+        prima=[len(g) for g in valid],
+        dopo=[len(p) for p, _ in raw_clusters],
+        soglia_split=round(float(theta_val) + float(staple_delta), 4),
+        scattato=any(len(g) > staple_max for g in valid),
+    )
 
     # Nessun floor adattivo: minimo 2 semi per interesse (1 su profili minuscoli < 8 semi)
     min_cluster_size = 1 if is_tiny_profile else 2
@@ -2790,5 +2824,20 @@ def scaffali(
 
     for slot_idx, sh in enumerate(all_served, 1):
         sh.slot_position = slot_idx
+
+    _debug_cluster(
+        "servite",
+        medio=medium,
+        n=len(all_served),
+        righe=[
+            (
+                getattr(sh, "catalog_id", ""),
+                len(sh.titoli),
+                bool(getattr(sh, "is_miniriga", False)),
+                list(sh.seeds_indices),
+            )
+            for sh in all_served
+        ],
+    )
 
     return all_served
