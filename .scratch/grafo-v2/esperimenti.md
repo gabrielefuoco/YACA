@@ -626,3 +626,33 @@ un miglioramento.
 
 **La causa a monte resta**: 27 semi su 41 isolati nel profilo reale. L'ibrido ne recupera 2. Il resto è
 frammentazione vera, e su quella il passo singolo non ha niente da agganciare.
+
+## E33 · Gli orfani del profilo reale: il grafo non c'entra, e ci sono id sbagliati (11/12/2026)
+Analisi dei semi isolati con nomi, anni, voti, vicini e tipo. TRE risultati.
+
+**1. Il numero vero di orfani è molto più basso di quello che avevo detto.** Contando solo i semi che sono
+**nel canone**: **9 film** e **30 serie** (non 20 e 63 — quel conto includeva semi fuori canone e doppioni).
+
+**2. Il grafo NON è il problema.** Ogni orfano ha **100 vicini**, con pesi anche altissimi: *Harry Potter e la
+pietra filosofale* `w=6,32`, *Avatar* 3,77, *La tomba delle lucciole* 2,65, *Léon* 2,20. Non sono titoli
+freddi o sconosciuti.
+
+**3. La causa vera**: `S` è calcolata **solo fra i semi del profilo**. Un titolo può avere 100 vicini forti e
+restare isolato se **nessuno di quei vicini è a sua volta un seme**. È esattamente il caso del proprietario:
+i suoi semi non sono vicini *tra loro*, e il clustering a un passo non ha nulla su cui unirli.
+
+**4. ID sbagliati, trovati incrociando i nomi del DB con i titoli del canone:**
+| chiave | nome nel DB | titolo nel canone |
+|---|---|---|
+| `tv:10` | Monster | **All in Good Faith (1985)** |
+| `tv:295778` | Scrubs | **Scrubs (2026)** — e `tv:4556` è *Scrubs - Medici ai primi ferri (2001)*: stessa serie su due id |
+
+**5. Doppioni nei semi**: `movie:12477` e `tv:94997` compaiono due volte (storia + libreria). `seeds.js` ha
+`keepMostRecentSeed` e dovrebbe deduplicare — il mio script non lo faceva — ma va verificato che accada
+davvero nel percorso servito.
+
+**Conseguenza**: il rimedio non è una soglia più bassa sull'ibrido (che media su cluster di 2-4 membri e resta
+cieco), ma **permettere il legame attraverso un intermediario non-seme**: due semi che condividono un vicino
+forte devono poter stare insieme. È la diffusione, ma applicata come **regola di vicinato a un intermediario**
+(un solo salto tramite un terzo titolo), non come similarità mediata su tutto il vicinato — che è ciò che ha
+prodotto il `badP` 51,8% di E29.
