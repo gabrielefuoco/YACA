@@ -212,7 +212,7 @@ async function pushToTrakt(userId, data) {
 
     const trakt = await traktDi(safeUserId);
     const traktToken = trakt?.accessToken;
-    if (!traktToken) return;
+    if (!traktToken || trakt?.status?.status === 'requires_reauth') return;
 
     const { syncTraktRatings } = require('../clients/trakt');
 

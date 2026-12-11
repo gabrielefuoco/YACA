@@ -15,9 +15,9 @@ const { fetchRecentHistory, fetchRecentRatings } = require('./traktFetchers');
  * @param {object|null} userConfig configurazione risolta che porta il bookkeeping del sync
  * @returns {boolean} true se il sync Stremio è dovuto adesso
  */
-function isStremioSyncDueForUser(userConfig) {
+function isStremioSyncDueForUser(userConfig, now = new Date()) {
     const config = userConfig?.config || userConfig || {};
-    return isStremioSyncDue(config.lastStremioSync, new Date(), config.nextSyncInterval);
+    return isStremioSyncDue(config.lastStremioSync, now, config.nextSyncInterval);
 }
 
 /**
@@ -29,10 +29,14 @@ function isStremioSyncDueForUser(userConfig) {
  * @param {string} tmdbApiKey Chiave TMDB per risoluzione metadati
  * @param {string} [context='global'] ID profilo
  * @param {object|null} [userConfig=null] Configurazione utente
+ * @param {object} [options={}] Opzioni opzionali (es. { now } per determinismo)
  * @returns {Promise<boolean>} true se sincronizzato con modifiche
  */
-async function syncIncrementalRecommendations(userId, mediaType, traktToken, tmdbApiKey, context = 'global', userConfig = null) {
-    if (!userId || !traktToken || !tmdbApiKey) return false;
+async function syncIncrementalRecommendations(userId, mediaType, traktToken, tmdbApiKey, context = 'global', userConfig = null, options = {}) {
+    if (!userId) return false;
+
+    const now = options?.now ? new Date(options.now) : new Date();
+    let stremioSynced = false;
 
     try {
         const stremioKey = userConfig?.apiKeys?.stremio || userConfig?.stremioKey;
@@ -44,13 +48,26 @@ async function syncIncrementalRecommendations(userId, mediaType, traktToken, tmd
                 stremioKeyToUse = account?.apiKeys?.stremio;
             } catch (_e) {}
         }
-        if (stremioKeyToUse && isStremioSyncDueForUser(userConfig)) {
+        if (stremioKeyToUse && isStremioSyncDueForUser(userConfig, now)) {
             try {
                 const { syncAllStremioData } = require('../stremio');
-                await syncAllStremioData(userId, stremioKeyToUse, context);
+                const stremioResult = await syncAllStremioData(userId, stremioKeyToUse, context);
+                if (stremioResult?.success) {
+                    stremioSynced = true;
+                }
             } catch (sErr) {
                 console.warn(`[LibrarySync] Stremio periodic likes sync failed:`, sErr.message);
             }
+        }
+
+        if (!traktToken || !tmdbApiKey) {
+            if (stremioSynced) {
+                const { touchTasteProfile } = require('../profile');
+                if (typeof touchTasteProfile === 'function') {
+                    await touchTasteProfile(userId, context, { now });
+                }
+            }
+            return stremioSynced;
         }
 
         const traktType = mediaType === 'movie' ? 'movies' : 'shows';
@@ -63,21 +80,21 @@ async function syncIncrementalRecommendations(userId, mediaType, traktToken, tmd
         if (combined.length === 0) {
             const { touchTasteProfile } = require('../profile');
             if (typeof touchTasteProfile === 'function') {
-                await touchTasteProfile(userId, context);
+                await touchTasteProfile(userId, context, { now });
             }
-            return false;
+            return stremioSynced;
         }
 
         const ProfileBuilder = require('../profile/ProfileBuilder');
         const syncResult = await ProfileBuilder.syncUserHistory(userId, context, combined, tmdbApiKey);
         const { touchTasteProfile } = require('../profile');
         if (typeof touchTasteProfile === 'function') {
-            await touchTasteProfile(userId, context);
+            await touchTasteProfile(userId, context, { now });
         }
-        return syncResult !== false;
+        return (syncResult !== false) || stremioSynced;
     } catch (err) {
         console.error(`[LibrarySync] syncIncrementalRecommendations failed for ${userId}/${context}:`, err.message);
-        return false;
+        return stremioSynced;
     }
 }
 

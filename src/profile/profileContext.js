@@ -45,10 +45,11 @@ async function getTasteProfile(owner, context) {
     }
 }
 
-async function touchTasteProfile(owner, context) {
+async function touchTasteProfile(owner, context, options = {}) {
     try {
         if (typeof TasteProfile.updateOne === 'function') {
-            return await TasteProfile.updateOne({ owner, context }, { $set: { lastUpdated: new Date() } });
+            const now = options?.now ? new Date(options.now) : new Date();
+            return await TasteProfile.updateOne({ owner, context }, { $set: { lastUpdated: now } });
         }
     } catch (_e) {
         return null;

@@ -30,7 +30,7 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
     }
 
     const { contestoDi } = require('../profile/context');
-    const { getTasteProfile, isProfileSyncDue, registraImpressioni } = require('../profile');
+    const { getTasteProfile, isProfileSyncDue, isStremioSyncDue, registraImpressioni } = require('../profile');
     const { syncIncrementalRecommendations } = require('../library');
     const { composeCandidateIds, fetchPopularFallbackIds } = require('../pool/composer');
     const { idrataEImpaginaCandidati } = require('./idratazione');
@@ -68,14 +68,19 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
         ttl: RECOMMENDATIONS_CACHE_TTL_MS || 7 * 24 * 60 * 60 * 1000 // 7 giorni
     };
 
-    if (profile) {
-        if (isProfileSyncDue(profile.lastUpdated, new Date())) {
-            syncIncrementalRecommendations(userId, mediaType, traktToken, tmdbApiKey, context, userConfig).then(async (synced) => {
-                if (synced) {
-                    await cache.cancella(recDesc);
-                }
-            }).catch(err => console.error("Errore check stale profile:", err.message));
-        }
+    const now = new Date();
+    const stremioCfg = userConfig?.config || userConfig || {};
+    const hasStremioKey = Boolean(userConfig?.apiKeys?.stremio || userConfig?.stremioKey);
+    const stremioDue = hasStremioKey
+        && typeof isStremioSyncDue === 'function'
+        && isStremioSyncDue(stremioCfg.lastStremioSync, now, stremioCfg.nextSyncInterval);
+
+    if ((isProfileSyncDue(profile?.lastUpdated, now) || stremioDue) && typeof syncIncrementalRecommendations === 'function') {
+        syncIncrementalRecommendations(userId, mediaType, traktToken, tmdbApiKey, context, userConfig, { now }).then(async (synced) => {
+            if (synced) {
+                await cache.cancella(recDesc);
+            }
+        }).catch(err => console.error("Errore check stale profile:", err.message));
     }
 
     let recommendationIds;
