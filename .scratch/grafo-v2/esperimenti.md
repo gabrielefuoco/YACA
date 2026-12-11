@@ -656,3 +656,35 @@ cieco), ma **permettere il legame attraverso un intermediario non-seme**: due se
 forte devono poter stare insieme. È la diffusione, ma applicata come **regola di vicinato a un intermediario**
 (un solo salto tramite un terzo titolo), non come similarità mediata su tutto il vicinato — che è ciò che ha
 prodotto il `badP` 51,8% di E29.
+
+## E35 · Leiden + spreading: **zero semi da soli**, e i gruppi sono quelli umani (11/12/2026)
+Proposta del proprietario: matrice top-100 → spreading a un hop con decadimento → **Leiden** con risoluzione
+tarata sul numero di semi. Provata su container usa-e-getta (`pip install leidenalg igraph`, non ancora
+nell'immagine).
+
+`S = W_sym[semi][:,semi] + α · (W_sym[semi] · W_sym[:,semi])`, normalizzata sul massimo, grafo pesato completo,
+`leidenalg.RBConfigurationVertexPartition`, `seed=42`, γ cercato per bisezione sul target `comunità ≈ n/6`.
+
+**Serie (28 semi) — α=0,3, γ=1,5 → 5 comunità, 0 semi da soli:**
+```
+[11] Elfen Lied, Avatar Aang, Code Geass, Berserk, Yu degli spettri, …
+[ 6] House of the Dragon, Wonder Man, Alex Cross, Robin Hood, 22.11.63
+[ 5] Hell Mode, Mushoku Tensei, Log Horizon, Skeleton Knight, Exiled Heavy Knight   ← isekai
+[ 3] Scrubs 2001, How I Met Your Mother, Scrubs 2026                              ← sitcom
+[ 3] NieR, Witch Hat Atelier, The Twelve Kingdoms
+```
+
+**Film (10 semi) — α=0,5 → 3 comunità, 0 da soli:** *Avatar 3 + Chien 51 + Masters of the Universe* (blockbuster
+sci-fi recenti), *American History X + Léon* (cult '90), e un gruppo misto di blockbuster.
+
+**Confronto con i gruppi fatti a occhio dal proprietario**: isekai, sitcom, cult '90 e blockbuster recenti
+**coincidono**. L'unica divergenza è che Leiden fonde i suoi due gruppi anime ('90 dark e fantasy) in uno da 11.
+
+**Lo spreading è indispensabile**: con **α = 0** Leiden produce 12 comunità con **7 semi da soli**. Con α = 0,3-0,5,
+**zero**. È il primo approccio della sessione che non ha bisogno di un paracadute: Leiden assegna ogni nodo a una
+comunità per costruzione.
+
+**Da fare prima di adottarlo**: (1) `leidenalg`+`igraph` nel Dockerfile con versioni pinnate e seed fisso
+(`pip` c'è, le wheel per py3.11 linux esistono); (2) sweep α×γ sul banco a 100 utenti con il metro nuovo
+(`badP` a permutazione esatta + `catBadP` come verifica esterna); (3) sostituire il Correlation Clustering,
+non affiancarlo.
