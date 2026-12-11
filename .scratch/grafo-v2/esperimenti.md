@@ -603,3 +603,26 @@ sistema.
 **Da correggere**: la scelta di stanotte (default = `grafo`) è stata presa su un `badP` artefatto. Va riportata
 a `borsa`, e questo è il secondo parametro di questa sessione promosso da una metrica difettosa — il primo fu
 γ, che era inutile.
+
+## E32 · Ibrido: recupera orfani senza fondere le righe (11/12/2026)
+`CLUSTERING_IBRIDO`: dopo il clustering a un passo, i semi rimasti isolati si agganciano al cluster più
+affine **solo se** la similarità a **due passi** (diffusione) supera `CLUSTERING_IBRIDO_SOGLIA = 0,50`.
+I due passi non toccano mai le righe già decise: agiscono solo sugli orfani.
+
+Sul profilo reale (media film, `CLUSTERING_METRICA=grafo`):
+
+| | righe | semi per cluster | mini-righe | semi dentro un cluster |
+|---|---|---|---|---|
+| senza ibrido | 4 | [2] | 3 | 2 |
+| **con ibrido** | 4 | **[4]** | 3 | **4** |
+
+**Recupera 2 semi su 41 raddoppiando il cluster** (da 2 a 4), senza creare righe nuove e senza fondere nulla
+che il passo singolo avesse già deciso. Guadagno piccolo ma del tipo giusto: gli orfani hanno una casa.
+
+**Non è ancora una prova**: (a) la soglia 0,50 è `INVENTATO` e non è stata esplorata — abbassandola si
+recuperano più orfani ma si rischia il ritorno del problema della diffusione pura (unire Oppenheimer e
+Totoro); (b) non è stato misurato sul banco a 100 utenti. Entrambe le cose vanno fatte prima di considerarlo
+un miglioramento.
+
+**La causa a monte resta**: 27 semi su 41 isolati nel profilo reale. L'ibrido ne recupera 2. Il resto è
+frammentazione vera, e su quella il passo singolo non ha niente da agganciare.

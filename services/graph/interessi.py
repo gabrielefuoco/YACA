@@ -1662,6 +1662,36 @@ def clusters(
     else:
         saga_merged_idx = set()
 
+    # ------------------------------------------------------------------------------------------
+    # IBRIDO (11/12/2026): un passo per le righe, due passi come rete di soccorso.
+    # Il clustering a un passo e' preciso ma sparso: sul profilo reale del proprietario isolava 27
+    # semi su 41 (il 92% delle coppie non ha arco diretto nella top-100). La diffusione a due passi
+    # da sola li recupera tutti ma unisce anche Oppenheimer e Totoro (badP 51,8% sul banco).
+    # Qui i due passi agiscono SOLO sui semi rimasti isolati, e solo se il legame e' forte: cosi' si
+    # recuperano gli orfani senza toccare le righe che il passo singolo ha gia' deciso.
+    # ------------------------------------------------------------------------------------------
+    if isolated and bool(_param("CLUSTERING_IBRIDO", True)):
+        soglia_ibr = float(_param("CLUSTERING_IBRIDO_SOGLIA", 0.50))
+        try:
+            S2 = calcola_sim_diffusione(righe_arr, W_aff)
+        except Exception:
+            S2 = None
+        if S2 is not None:
+            restano: list[int] = []
+            for iso in isolated:
+                migliore, mig_val = None, 0.0
+                for grp in valid:
+                    val = float(np.mean(S2[iso, grp])) if grp else 0.0
+                    if val > mig_val:
+                        migliore, mig_val = grp, val
+                if migliore is not None and mig_val >= soglia_ibr:
+                    migliore.append(int(iso))
+                else:
+                    restano.append(int(iso))
+            _debug_cluster("ibrido", soglia=soglia_ibr,
+                           recuperati=len(isolated) - len(restano), restano=len(restano))
+            isolated = restano
+
     is_tiny_profile = n_seeds < TINY_PROFILE_FLOOR
 
     if not valid:

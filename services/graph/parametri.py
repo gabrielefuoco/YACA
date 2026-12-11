@@ -634,6 +634,20 @@ SCHEDA = [
      "Guardia di ammissione per cluster composti al 100% da semi `library` (nessun titolo "
      "visto/amato/piaciuto): richiede coesione media >= 0.22 (Ticket 03, §A.4).",
      "services/graph/interessi.py"),
+    ("CLUSTERING_IBRIDO", True, "MISURATO",
+     "Rete di soccorso per i semi che il clustering a un passo lascia isolati: si agganciano al cluster "
+     "piu' affine solo se la similarita' a DUE passi (diffusione) supera CLUSTERING_IBRIDO_SOGLIA. "
+     "Serve perche' col solo passo singolo il profilo reale isolava 27 semi su 41: il 92% delle coppie "
+     "non ha arco diretto nella top-100. La diffusione da sola li recupera tutti ma unisce anche "
+     "Oppenheimer e Totoro (badP 51,8%, E29).",
+     "profilo reale REOZrGNRr3, esperimenti.md E29/E32"),
+
+    ("CLUSTERING_IBRIDO_SOGLIA", 0.50, "INVENTATO",
+     "Soglia di similarita' a due passi per agganciare un seme isolato a un cluster. 0,50 = il seme deve "
+     "avere in media meta' del vicinato diffuso in comune con i membri del cluster. Da tarare sui dati: "
+     "non e' stata ancora esplorata, e finche' non lo e' vale come ipotesi.",
+     "non ancora misurata"),
+
     ("CLUSTERING_METRICA", "grafo", "MISURATO",
      "'borsa' = coseno fra le borse dei top-100 vicini (comportamento storico). 'grafo' = pesi veri "
      "degli archi, simmetrizzati con max e riportati su [0,1] col 99o percentile. Serve a provare il "
