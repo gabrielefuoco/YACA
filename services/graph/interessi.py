@@ -954,6 +954,37 @@ def calcola_sim_grafo(righe: np.ndarray, W: sp.csr_matrix, pct: float = 99.0) ->
     return S
 
 
+def calcola_sim_diffusione(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
+    """Similarità fra semi a **due passi** nel grafo: coseno fra i vicinati espansi.
+
+    PERCHÉ ESISTE. L'arco diretto della top-100 è troppo sparso per i profili eclettici: sui 41 semi
+    reali di un utente, **64 coppie su 820** hanno un arco (7,8%). Due titoli senza arco diretto
+    possono pero' essere legati da un percorso comune (totoro -> ghibli -> la citta' incantata). Qui
+    si propaga un passo e si confrontano i vicinati espansi:
+
+        H = W_norm[seeds] @ W_norm          (n x N, due passi)
+        S = coseno fra le righe di H        (n x n)
+
+    Cosi' la similarità non chiede "siete vicini diretti?" ma "avete gli stessi vicini?", che è la
+    domanda giusta per un grafo costruito su chi-guarda-cosa. Funziona meglio sui profili piccoli
+    proprio perché non dipende dal numero di archi diretti.
+    """
+    n = len(righe)
+    if n < 2:
+        return np.eye(max(n, 1), dtype=np.float32)
+    somme = np.asarray(W.sum(axis=1)).ravel()
+    somme[somme <= 0] = 1.0
+    Wn = sp.diags(1.0 / somme) @ W
+    Wn = Wn.tocsr().astype(np.float32)
+    H = (Wn[righe] @ Wn).tocsr()
+    norme = np.sqrt(np.asarray(H.multiply(H).sum(axis=1)).ravel())
+    norme[norme <= 0] = 1.0
+    Hn = sp.diags(1.0 / norme) @ H
+    S = (Hn @ Hn.T).toarray().astype(np.float32)
+    np.fill_diagonal(S, 1.0)
+    return np.clip(S, 0.0, 1.0)
+
+
 def cluster_cohesion(S: np.ndarray, members: list[int]) -> tuple[float, float]:
     """Ritorna (coesione_media, coppia_peggiore) per un cluster di size >= 2."""
     m = len(members)
@@ -1598,7 +1629,9 @@ def clusters(
     if W_aff is None:
         W_aff = carica_matrice_affinita()
     metrica = str(_param("CLUSTERING_METRICA", "borsa"))
-    if metrica == "grafo":
+    if metrica == "diffusione":
+        S = calcola_sim_diffusione(righe_arr, W_aff)
+    elif metrica == "grafo":
         S = calcola_sim_grafo(righe_arr, W_aff)
     else:
         S = calcola_sim_affinity(righe_arr, W_aff)

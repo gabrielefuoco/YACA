@@ -517,3 +517,36 @@ lati di questo scambio, e non l'ho esplorato.
 
 **Nota**: lo slave `storia-segnali` ha prodotto il report (§E26) e poi è uscito con codice 1 — la sua
 verifica finale non è passata. Il contenuto del report è stato usato; la sua worktree va scartata.
+
+## E29 · Diffusione a 2 passi: risolve la frammentazione ma rompe la coerenza (11/12/2026)
+Il problema vero, misurato sui 41 semi reali del profilo: **64 coppie su 820 hanno un arco diretto (7,8%)**.
+Non era la normalizzazione (p99→p90→p75→mediana→rank: isolati 27→19→18→17→18, `max` sempre 3): è che il
+grafo diretto non collega i titoli di un profilo eclettico.
+
+Aggiunta `calcola_sim_diffusione`: `H = W_norm[semi] @ W_norm`, `S = coseno fra le righe di H`.
+
+**Sul profilo reale funziona:**
+| metrica | coppie ≥ θ | cluster | isolati | max |
+|---|---|---|---|---|
+| grafo (1 passo) | 13 | [3,3,2,2,2,2] | **27** | 3 |
+| **diffusione (2 passi)** | **133** | [9,8,5,4,3,3,2,2] | **5** | **9** |
+
+**Sul banco a 100 utenti no:**
+| metrica | rec320 | ndcg2d | coes | **badP** | ilsc8 | righe |
+|---|---|---|---|---|---|---|
+| borsa | 23,59% | 0,1639 | 0,330 | 4,1% | 0,098 | 13,7 |
+| **grafo (1 passo)** | 23,34% | 0,1603 | **0,426** | **0,1%** | 0,094 | 14,0 |
+| diffusione (2 passi) | **24,30%** | **0,1758** | 0,217 | **51,8%** | 0,110 | 12,3 |
+
+La diffusione ha **il miglior ranking di tutte** (`rec320` 24,30%, `ndcg_2d` 0,1758) e il miglior `ilsc_8`
+(0,110) — perché unisce più semi per riga — ma **`badP` 51,8%**: **metà delle righe contiene una coppia
+pessima**. Due passi uniscono tutto ciò che condivide un vicino, e su un grafo che collega blockbuster tra
+loro questo significa unire *Oppenheimer* e *Totoro*.
+
+**Verdetto**: la diffusione non è la metrica giusta da sola. La riga è un interesse, e a due passi tutto
+diventa affine a tutto. Resta però l'osservazione che l'ha motivata — **27 semi isolati su 41** — che è un
+difetto reale e va risolto senza rompere le righe.
+
+**Prossimo tentativo (non fatto)**: ibrido. Clustering a **1 passo** (preciso, `badP` 0,1%) e poi, per i soli
+semi rimasti isolati, un aggancio al cluster più vicino **solo se** la similarità a 2 passi supera una soglia
+alta. Così si recuperano gli orfani senza fondere il resto.
