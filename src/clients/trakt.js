@@ -257,7 +257,8 @@ function classifyRefreshError(err) {
  * @param {string} [token] - Token OAuth opzionale
  * @returns {Promise<{connected: boolean, status: string, lastChecked: Date, lastSuccess?: Date, lastError?: string, data?: any}>}
  */
-async function checkTraktHeartbeat(userId, token = null) {
+async function checkTraktHeartbeat(userId, token = null, options = {}) {
+    const now = options?.now ? new Date(options.now) : new Date();
     let trakt = null;
     try {
         trakt = await traktDi(userId);
@@ -265,8 +266,8 @@ async function checkTraktHeartbeat(userId, token = null) {
 
     const traktToken = token || trakt?.accessToken;
     if (!traktToken) {
-        await segnaTraktNonConfigurato(userId);
-        return { connected: false, status: 'not_configured', lastChecked: new Date() };
+        await segnaTraktNonConfigurato(userId, { now });
+        return { connected: false, status: 'not_configured', lastChecked: now };
     }
 
     try {
@@ -279,8 +280,7 @@ async function checkTraktHeartbeat(userId, token = null) {
             timeout: 8000
         });
 
-        const now = new Date();
-        await segnaTraktOk(userId);
+        await segnaTraktOk(userId, null, { now });
 
         return {
             connected: true,
@@ -290,18 +290,45 @@ async function checkTraktHeartbeat(userId, token = null) {
             data: res.data
         };
     } catch (err) {
-        const now = new Date();
         const statusCode = err.response?.status;
-        const isAuthError = (statusCode === 401 || statusCode === 403);
+        const refreshToken = options?.refreshToken || trakt?.refreshToken;
+        if ((statusCode === 401 || statusCode === 403) && refreshToken && !options?._retried && trakt?.status?.status !== 'requires_reauth') {
+            const newTokens = await smartTraktRefresh(userId, refreshToken);
+            if (newTokens?.access_token) {
+                const retried = await checkTraktHeartbeat(userId, newTokens.access_token, { ...options, _retried: true });
+                return { ...retried, accessToken: newTokens.access_token };
+            }
+            let updatedStatus = 'requires_reauth';
+            let lastError = err.response?.data?.error || err.message || 'Errore sincronizzazione Trakt';
+            try {
+                const after = await traktDi(userId);
+                if (after?.status?.status && after.status.status !== 'unknown') {
+                    updatedStatus = after.status.status;
+                }
+                if (after?.status?.lastError) {
+                    lastError = after.status.lastError;
+                }
+            } catch (_e) {}
+            return {
+                connected: true,
+                status: updatedStatus,
+                lastChecked: now,
+                lastError,
+                lastErrorAt: now
+            };
+        }
+
+        const isInvalidGrant = err.response?.data?.error === 'invalid_grant' || /invalid_grant/i.test(String(err.message || ''));
+        const isAuthError = (statusCode === 401 || statusCode === 403 || isInvalidGrant);
         const newStatus = isAuthError ? 'requires_reauth' : 'degraded';
         const errorMsg = err.response?.data?.error || err.message || 'Errore sincronizzazione Trakt';
 
         console.warn(`[Trakt Heartbeat] Degrado rilevato per utente ${userId}: status=${statusCode}, err=${errorMsg}`);
 
         if (isAuthError) {
-            await segnaTraktDaRiautorizzare(userId, errorMsg);
+            await segnaTraktDaRiautorizzare(userId, errorMsg, { now });
         } else {
-            await segnaTraktDegradato(userId, errorMsg);
+            await segnaTraktDegradato(userId, errorMsg, { now });
         }
 
         return {
