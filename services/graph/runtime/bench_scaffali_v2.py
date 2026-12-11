@@ -438,7 +438,13 @@ def valuta_utente_scaffali(
     # fatta al 92% di zeri (nessun arco), quindi il 20o percentile vale 0 e NESSUNA riga risulta piu'
     # "bad" (0.0% su tutte le metriche). Il percentile resta calcolato e disponibile in c[2], ma va
     # usato sui soli archi POSITIVI per avere un senso.
-    bads = [1.0 if c[1] < 0.03 else 0.0 for c in shelves_cohesions[: len(righe)]]
+    # badP sul percentile fra gli archi positivi (E30): una riga e' "bad" se la sua coppia peggiore sta
+    # sotto il 20o percentile delle coppie positive del profilo. Robusta alle righe grandi e confrontabile
+    # fra metriche, che il minimo contro la soglia fissa 0,03 non era.
+    bads = [
+        1.0 if (c[2] < 0.20 if len(c) > 2 else c[1] < 0.03) else 0.0
+        for c in shelves_cohesions[: len(righe)]
+    ]
     ilsc8 = ilsc_at_k(righe, X_kw_norm, k=8)
 
     return {
@@ -591,8 +597,11 @@ def _shelf_cohesion(
         iu = np.triu_indices(len(local_idx), k=1)
         vals = sub[iu]
         # percentile della coppia peggiore fra TUTTE le coppie di questo profilo
+        # Percentile sui soli archi POSITIVI: su tutte le coppie il 20o percentile vale 0 (il 92% delle
+        # coppie di un profilo non ha arco) e nessuna riga risulterebbe mai "bad" (misurato, E30).
         tutte = S_prof[np.triu_indices(S_prof.shape[0], k=1)]
-        pct = float((tutte <= float(vals.min())).mean()) if tutte.size else 0.0
+        pos = tutte[tutte > 0]
+        pct = float((pos <= float(vals.min())).mean()) if pos.size >= 10 else 1.0
         return float(vals.mean()), float(vals.min()), pct
     return float(getattr(sh, "consistenza", 0.0)), 1.0, 1.0
 

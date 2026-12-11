@@ -574,3 +574,32 @@ ripristinata; il percentile resta calcolato (`c[2]`) ma **va calcolato sui soli 
 senso.
 **Stato**: la misura di `badP` è dichiarata inaffidabile per confrontare metriche che producono righe di
 dimensioni diverse. Da rifare prima di qualunque decisione su `CLUSTERING_METRICA`.
+
+## E31 · Con una misura decente di `badP`, vince la metrica VECCHIA (11/12/2026)
+`badP` ricalcolato sul **percentile della coppia peggiore fra i soli archi positivi** del profilo (sotto il
+20° = riga bad), invece del minimo contro la soglia fissa 0,03. 60 utenti dev, stessa transizione
+(`pota100-lineare`), cambia solo `CLUSTERING_METRICA`:
+
+| metrica | rec320 | ndcg2d | testa | coes | **badP** | ilsc8 | ridon |
+|---|---|---|---|---|---|---|---|
+| **`borsa`** (storica) | **24,49%** | **0,1778** | 46,9% | 0,326 | **0,6%** | **0,115** | **5,3%** |
+| `grafo` (accesa stanotte) | 23,37% | 0,1574 | 48,3% | **0,421** | 0,0% | 0,109 | 8,1% |
+
+**Il colpo di scena è nel `badP`**: la `borsa`, che con la vecchia misura stava a **4,1%**, con una misura
+robusta sta a **0,6%**. Il "guadagno" 4,1% → 0,1% che mi aveva convinto ad accendere `grafo` era in gran parte
+**un artefatto della soglia fissa**: 0,03 su un minimo penalizza le righe grandi e dura su scale diverse.
+
+Con una misura decente:
+- **`badP` è quasi identico** (0,6% vs 0,0%): la coerenza non era il problema della borsa;
+- **il ranking è nettamente a favore della borsa**: `rec320` **+1,12 pp**, `ndcg_2d` **+13%**, `ilsc8` 0,115 vs
+  0,109;
+- `grafo` vince solo su **coesione** (0,421 vs 0,326) e perde su **ridondanza** (8,1% vs 5,3%).
+
+**Verdetto onesto**: la metrica `grafo` non è un miglioramento generale. Compra coesione e il caso Avatar,
+paga ranking. **La `borsa` è la scelta migliore** su questi numeri, e il caso Avatar va risolto con una regola
+**mirata** (vincolo duro su `COLL` / coppie al rango reciproco 1-3), non sostituendo la metrica di tutto il
+sistema.
+
+**Da correggere**: la scelta di stanotte (default = `grafo`) è stata presa su un `badP` artefatto. Va riportata
+a `borsa`, e questo è il secondo parametro di questa sessione promosso da una metrica difettosa — il primo fu
+γ, che era inutile.
