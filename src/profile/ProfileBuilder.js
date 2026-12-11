@@ -23,6 +23,118 @@ function dataVisioneAffidabile(doc) {
     return visione;
 }
 
+const STREMIO_SIGNAL_PRECEDENCE = Object.freeze({
+    loved: 4,
+    liked: 3,
+    watched: 2,
+    library: 1,
+    negative: 0
+});
+
+/**
+ * Ricava il tipo di segnale da un elemento della libreria Stremio rispettando
+ * `state.rating`, `state.timesWatched` e `state.flaggedWatched`.
+ * Precedenza: loved > liked > watched > library.
+ *
+ * @param {object} item elemento della libreria Stremio
+ * @returns {'loved'|'liked'|'watched'|'library'|'negative'}
+ */
+function segnaleDaItemLibreriaStremio(item) {
+    const state = item && typeof item.state === 'object' && item.state !== null ? item.state : {};
+    const rawRating = state.rating ?? item?.rating;
+
+    let ratingSignal = null;
+    if (typeof rawRating === 'string') {
+        const normalized = rawRating.trim().toLowerCase();
+        if (normalized === 'loved' || normalized === 'liked' || normalized === 'watched' || normalized === 'negative') {
+            ratingSignal = normalized;
+        } else if (normalized === 'disliked') {
+            ratingSignal = 'negative';
+        } else if (normalized !== '' && Number.isFinite(Number(normalized))) {
+            const n = Number(normalized);
+            if (n >= 9) ratingSignal = 'loved';
+            else if (n >= 7) ratingSignal = 'liked';
+            else if (n >= 5) ratingSignal = 'watched';
+            else if (n > 0) ratingSignal = 'negative';
+        }
+    } else if (typeof rawRating === 'number' && Number.isFinite(rawRating)) {
+        if (rawRating >= 9) ratingSignal = 'loved';
+        else if (rawRating >= 7) ratingSignal = 'liked';
+        else if (rawRating >= 5) ratingSignal = 'watched';
+        else if (rawRating > 0) ratingSignal = 'negative';
+    }
+
+    const timesWatched = Number(state.timesWatched ?? item?.timesWatched);
+    const flaggedWatched = Number(state.flaggedWatched ?? item?.flaggedWatched);
+    const isWatched = (Number.isFinite(timesWatched) && timesWatched > 0) || flaggedWatched === 1;
+
+    if (ratingSignal === 'loved' || ratingSignal === 'liked') {
+        return ratingSignal;
+    }
+    if (isWatched || ratingSignal === 'watched') {
+        return 'watched';
+    }
+    if (ratingSignal === 'negative') {
+        return 'negative';
+    }
+    return 'library';
+}
+
+/**
+ * Unisce un segnale Stremio nell'array `signals` rispettando la precedenza
+ * `loved > liked > watched > library`: un segnale più debole della stessa sorgente
+ * non sovrascrive mai uno più forte, mentre uno più forte promuove quello più debole.
+ *
+ * @param {Array<object>} existingSignals
+ * @param {{ signalType: string, source: string, at: Date|null }} item
+ * @returns {Array<object>}
+ */
+function mergeSignalWithPrecedence(existingSignals, item) {
+    const signals = Array.isArray(existingSignals) ? existingSignals.map(s => ({ ...s })) : [];
+    const incomingRank = STREMIO_SIGNAL_PRECEDENCE[item.signalType] ?? 0;
+
+    let maxSameSourceRank = -1;
+    let strongestSameSourceIdx = -1;
+    let existingDate = null;
+    for (let i = 0; i < signals.length; i++) {
+        const s = signals[i];
+        if (s && s.source === item.source) {
+            const rank = STREMIO_SIGNAL_PRECEDENCE[s.type] ?? 0;
+            if (rank > maxSameSourceRank) {
+                maxSameSourceRank = rank;
+                strongestSameSourceIdx = i;
+            }
+            if (s.at && (!existingDate || new Date(s.at).getTime() > new Date(existingDate).getTime())) {
+                existingDate = s.at;
+            }
+        }
+    }
+
+    if (maxSameSourceRank > incomingRank) {
+        if (item.at && strongestSameSourceIdx >= 0 && !signals[strongestSameSourceIdx].at) {
+            signals[strongestSameSourceIdx].at = item.at;
+        }
+        return signals;
+    }
+
+    const exactIdx = signals.findIndex(s => s && s.type === item.signalType && s.source === item.source);
+    if (exactIdx >= 0) {
+        if (item.at) signals[exactIdx].at = item.at;
+        return signals;
+    }
+
+    const merged = signals.filter(
+        s => !(s && s.source === item.source && (STREMIO_SIGNAL_PRECEDENCE[s.type] ?? 0) < incomingRank)
+    );
+    const effectiveAt = item.at || existingDate || null;
+    merged.push({
+        type: item.signalType,
+        source: item.source,
+        ...(effectiveAt ? { at: effectiveAt } : {})
+    });
+    return merged;
+}
+
 class ProfileBuilder {
     /**
      * Resolves the addon UUID for a given owner (userId).
@@ -270,7 +382,11 @@ class ProfileBuilder {
             allItems = [
                 ...(stremioData.loved || []).map(item => ({ item, signalType: 'loved', source: 'stremio' })),
                 ...(stremioData.liked || []).map(item => ({ item, signalType: 'liked', source: 'stremio' })),
-                ...(stremioData.library || []).map(item => ({ item, signalType: 'library', source: 'stremio' }))
+                ...(stremioData.library || []).map(item => ({
+                    item,
+                    signalType: segnaleDaItemLibreriaStremio(item),
+                    source: 'stremio'
+                }))
             ];
         }
 
@@ -359,22 +475,10 @@ class ProfileBuilder {
                 const existingDocs = await trovaCronologiaPerIds({ owner, context: ctx, tmdbIds });
                 const existingMap = new Map(existingDocs.map(d => [d.tmdbId, d]));
 
-                const bulkOps = [];
+                const bulkOpsMap = new Map();
                 for (const item of resolvedItems) {
                     const existing = existingMap.get(item.tmdbId);
-                    const signals = existing?.signals ? [...existing.signals] : [];
-
-                    const signalIdx = signals.findIndex(s => s.type === item.signalType && s.source === item.source);
-                    if (signalIdx >= 0) {
-                        // Un segnale senza data non sovrascrive una data vera già registrata.
-                        if (item.at) signals[signalIdx].at = item.at;
-                    } else {
-                        signals.push({
-                            type: item.signalType,
-                            source: item.source,
-                            ...(item.at ? { at: item.at } : {})
-                        });
-                    }
+                    const signals = mergeSignalWithPrecedence(existing?.signals, item);
 
                     // Le visioni si CONTANO dai segnali di visione, non si incrementano a ogni
                     // sincronizzazione: con `$inc: 1` il numero cresceva di uno per sync fino a
@@ -390,32 +494,69 @@ class ProfileBuilder {
                         ? Math.max(visioniDaiSegnali, item.visioniDichiarate)
                         : visioniDaiSegnali;
 
+                    const strongestExistingRank = (existing?.signals || []).reduce(
+                        (max, s) => Math.max(max, STREMIO_SIGNAL_PRECEDENCE[s?.type] ?? 0),
+                        -1
+                    );
+                    const incomingRank = STREMIO_SIGNAL_PRECEDENCE[item.signalType] ?? 0;
+                    const effectiveSource = (existing?.source && strongestExistingRank > incomingRank)
+                        ? existing.source
+                        : item.source;
+
                     // `episodesWatched` NON sta qui: è assegnato con `$max` sotto, e MongoDB
                     // rifiuta lo stesso campo in due operatori.
                     const setOperazione = {
                         type: item.type,
-                        source: item.source,
+                        source: effectiveSource,
                         signals
                     };
+                    let pendingLastWatchedAt = existing?._pendingLastWatchedAt || null;
                     // `lastWatchedAt` si tocca solo quando c'è una data vera: prima ogni sync lo
                     // portava a «adesso» anche per un titolo solo messo in libreria.
-                    if (item.at) setOperazione.lastWatchedAt = item.at;
+                    if (item.at) {
+                        setOperazione.lastWatchedAt = item.at;
+                        pendingLastWatchedAt = item.at;
                     // Un documento nuovo richiede una data (lo schema la impone). Questa è
                     // l'istante dell'inserimento, e la lettura la riconosce come tale: se
                     // coincide con `createdAt` non diventa l'età di una visione.
-                    else if (!existing) setOperazione.lastWatchedAt = new Date();
+                    } else if (!existing) {
+                        setOperazione.lastWatchedAt = new Date();
+                        pendingLastWatchedAt = setOperazione.lastWatchedAt;
+                    } else if (existing._pendingLastWatchedAt) {
+                        setOperazione.lastWatchedAt = existing._pendingLastWatchedAt;
+                    }
 
-                    bulkOps.push({
+                    const maxEpisodesWatched = Math.max(
+                        existing?.episodesWatched || 0,
+                        1,
+                        visioniReali,
+                        item.visioniDichiarate || 0
+                    );
+
+                    existingMap.set(item.tmdbId, {
+                        ...(existing || {}),
+                        tmdbId: item.tmdbId,
+                        type: item.type,
+                        source: effectiveSource,
+                        signals,
+                        episodesWatched: maxEpisodesWatched,
+                        ...(setOperazione.lastWatchedAt ? { lastWatchedAt: setOperazione.lastWatchedAt } : {}),
+                        ...(pendingLastWatchedAt ? { _pendingLastWatchedAt: pendingLastWatchedAt } : {})
+                    });
+
+                    bulkOpsMap.set(item.tmdbId, {
                         updateOne: {
                             filter: { owner, context: ctx, tmdbId: item.tmdbId },
                             update: {
                                 $set: setOperazione,
-                                $max: { episodesWatched: Math.max(1, visioniReali, item.visioniDichiarate || 0) }
+                                $max: { episodesWatched: maxEpisodesWatched }
                             },
                             upsert: true
                         }
                     });
                 }
+
+                const bulkOps = Array.from(bulkOpsMap.values());
 
                 if (bulkOps.length > 0) {
                     await scriviBatchCronologia(bulkOps);

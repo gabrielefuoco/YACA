@@ -170,8 +170,8 @@ async function segnaTraktInRinnovo(userId) {
  * @param {Object} [tokens] - { accessToken, refreshToken, expiresAt }
  * @returns {Promise<any>}
  */
-async function segnaTraktOk(userId, tokens = null) {
-    const now = new Date();
+async function segnaTraktOk(userId, tokens = null, options = {}) {
+    const now = options?.now ? new Date(options.now) : new Date();
     const setObj = {
         'trakt.status.status': 'ok',
         'trakt.status.refreshInProgress': false,
@@ -218,8 +218,8 @@ async function segnaTraktOk(userId, tokens = null) {
  * @param {string} reason
  * @returns {Promise<any>}
  */
-async function segnaTraktDaRiautorizzare(userId, reason) {
-    const now = new Date();
+async function segnaTraktDaRiautorizzare(userId, reason, options = {}) {
+    const now = options?.now ? new Date(options.now) : new Date();
     const update = {
         $set: {
             'trakt.status.status': 'requires_reauth',
@@ -243,8 +243,8 @@ async function segnaTraktDaRiautorizzare(userId, reason) {
  * @param {string} reason
  * @returns {Promise<any>}
  */
-async function segnaTraktDegradato(userId, reason) {
-    const now = new Date();
+async function segnaTraktDegradato(userId, reason, options = {}) {
+    const now = options?.now ? new Date(options.now) : new Date();
     const update = {
         $set: {
             'trakt.status.status': 'degraded',
@@ -285,8 +285,8 @@ async function salvaTraktCredenziali(userId, { accessToken = null, refreshToken 
  * @param {string} userId
  * @returns {Promise<any>}
  */
-async function segnaTraktNonConfigurato(userId) {
-    const now = new Date();
+async function segnaTraktNonConfigurato(userId, options = {}) {
+    const now = options?.now ? new Date(options.now) : new Date();
     const update = {
         $set: {
             'trakt.status.status': 'not_configured',
