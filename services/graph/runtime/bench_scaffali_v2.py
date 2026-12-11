@@ -430,6 +430,14 @@ def valuta_utente_scaffali(
     cohs_cluster = [
         c for c, riga_i in zip(cohs, shelves_items[: len(righe)]) if len(riga_i) >= 2
     ]
+    # Una riga e' "bad" se la sua coppia peggiore sta sotto il 20o percentile delle coppie del profilo:
+    # misura robusta, confrontabile fra metriche e fra righe di dimensioni diverse (il minimo assoluto
+    # < 0,03 penalizzava le righe grandi: una sola coppia debole condannava la riga).
+    # REGOLA STORICA (ripristinata): soglia assoluta sulla coppia peggiore. Il tentativo di usare il
+    # percentile (c[2]) e' stato bocciato dalla misura: la distribuzione delle coppie di un profilo e'
+    # fatta al 92% di zeri (nessun arco), quindi il 20o percentile vale 0 e NESSUNA riga risulta piu'
+    # "bad" (0.0% su tutte le metriche). Il percentile resta calcolato e disponibile in c[2], ma va
+    # usato sui soli archi POSITIVI per avere un senso.
     bads = [1.0 if c[1] < 0.03 else 0.0 for c in shelves_cohesions[: len(righe)]]
     ilsc8 = ilsc_at_k(righe, X_kw_norm, k=8)
 
@@ -550,8 +558,14 @@ def _shelf_cohesion(
     S_prof: np.ndarray,
     row_to_local: dict[int, int],
     row_of: dict[str, int],
-) -> tuple[float, float]:
-    """Calcola (coesione_media, coppia_peggiore) reale di uno scaffale da W_aff."""
+) -> tuple[float, float, float]:
+    """Calcola (coesione_media, coppia_peggiore, percentile della peggiore) da W_aff.
+
+    Il terzo valore serve a una misura robusta di `badP`: la soglia assoluta 0,03 e' fragile, perche'
+    il minimo condanna una riga per una sola coppia e le righe grandi ne hanno molte di piu'. Il
+    percentile dice «quanto e' brutta la coppia peggiore rispetto alle coppie di QUESTO profilo», ed e'
+    confrontabile fra metriche e fra righe di dimensioni diverse.
+    """
     local_idx: list[int] = []
     seen: set[int] = set()
     for sm in getattr(sh, "semi_membri", None) or ():
@@ -576,8 +590,11 @@ def _shelf_cohesion(
         sub = S_prof[np.ix_(local_idx, local_idx)]
         iu = np.triu_indices(len(local_idx), k=1)
         vals = sub[iu]
-        return float(vals.mean()), float(vals.min())
-    return float(getattr(sh, "consistenza", 0.0)), 1.0
+        # percentile della coppia peggiore fra TUTTE le coppie di questo profilo
+        tutte = S_prof[np.triu_indices(S_prof.shape[0], k=1)]
+        pct = float((tutte <= float(vals.min())).mean()) if tutte.size else 0.0
+        return float(vals.mean()), float(vals.min()), pct
+    return float(getattr(sh, "consistenza", 0.0)), 1.0, 1.0
 
 
 def _imposta_parametri(gamma: float, delta: float, saga: int, profilo: float, residui: bool) -> dict:
@@ -817,7 +834,7 @@ def _controllo_rand_clust(
                     vals = sub[iu]
                     cohs_u.append((float(vals.mean()), float(vals.min())))
                 else:
-                    cohs_u.append((0.0, 1.0))
+                    cohs_u.append((0.0, 1.0, 1.0))
 
             all_items.append(items_u)
             all_cohs.append(cohs_u)

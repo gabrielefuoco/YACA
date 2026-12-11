@@ -550,3 +550,27 @@ difetto reale e va risolto senza rompere le righe.
 **Prossimo tentativo (non fatto)**: ibrido. Clustering a **1 passo** (preciso, `badP` 0,1%) e poi, per i soli
 semi rimasti isolati, un aggancio al cluster più vicino **solo se** la similarità a 2 passi supera una soglia
 alta. Così si recuperano gli orfani senza fondere il resto.
+
+## E30 · `badP` è fragile: il minimo condanna la riga, e il percentile va sugli archi positivi (11/12/2026)
+Domanda del proprietario: *«badP come viene misurato? magari la metrica usata è il problema»*. Verificato:
+`badP` = % di righe la cui **coppia peggiore** (coseno-borsa fra i semi) sta sotto **0,03** — un **minimo**
+contro una **soglia fissa**.
+
+Due difetti reali:
+1. **Il minimo è la statistica più fragile**: una sola coppia debole condanna la riga intera. Con righe da 9
+   semi (diffusione) ci sono 36 coppie; con righe da 2, una sola. `diffusione` 51,8% e `grafo` 0,1% **non
+   sono confrontabili** su questo numero, perché misurano righe di dimensioni diverse.
+2. **Soglia fissa su scale diverse**: 0,03 significa cose diverse su una borsa (0-1, addensata) e su pesi
+   normalizzati al p99.
+
+**Non è però circolare**: la coesione è sempre calcolata con `calcola_sim_affinity` (la borsa),
+indipendentemente da `CLUSTERING_METRICA`. È un yardstick esterno — ma è *il* yardstick che abbiamo bocciato
+sul caso Avatar (0,18 su due film della stessa saga).
+
+**Tentativo e bocciatura**: sostituito il minimo con "la coppia peggiore sotto il 20° percentile delle coppie
+del profilo". Misurato: `borsa` → **badP 0,0%**. Motivo: la distribuzione delle coppie di un profilo è fatta
+al **92% di zeri** (nessun arco), quindi il 20° percentile vale 0 e nessuna riga è più "bad". Regola
+ripristinata; il percentile resta calcolato (`c[2]`) ma **va calcolato sui soli archi positivi** per avere un
+senso.
+**Stato**: la misura di `badP` è dichiarata inaffidabile per confrontare metriche che producono righe di
+dimensioni diverse. Da rifare prima di qualunque decisione su `CLUSTERING_METRICA`.
