@@ -634,7 +634,27 @@ SCHEDA = [
      "Guardia di ammissione per cluster composti al 100% da semi `library` (nessun titolo "
      "visto/amato/piaciuto): richiede coesione media >= 0.22 (Ticket 03, §A.4).",
      "services/graph/interessi.py"),
-    ("CLUSTERING_IBRIDO", True, "MISURATO",
+    ("CLUSTERING_COLL_VINCOLO", True, "DICHIARATO",
+     "Vincolo LOCALE sulle collection: se due semi appartengono alla stessa collection (COLL>0) la loro "
+     "similarita' viene forzata a 1.0. Serve a impedire che due film della stessa saga finiscano in righe "
+     "diverse (caso Avatar 76600/83533, E26/E27). E' un vincolo sull'ARCO, non un moltiplicatore globale: "
+     "provato il moltiplicatore x3/x6, unisce gli Avatar ma gonfia il gruppo attorno a loro assorbendo "
+     "titoli estranei (Oppenheimer, Avengers, Harry Potter nello stesso cluster da 8).",
+     "profilo reale REOZrGNRr3, esperimenti.md E36"),
+
+    ("CLUSTERING_SOCCORSO_CATALOGO", True, "DICHIARATO",
+     "Rete di soccorso per i semi isolati che nemmeno il legame a due passi recupera: si agganciano a un "
+     "cluster per affinita' di GENERE (keyword TMDB, la stessa matrice del naming) invece che per "
+     "co-visualizzazione. Il grafo dice 'chi li guarda insieme'; il catalogo dice 'che cosa sono', e per un "
+     "profilo eclettico e' l'informazione che manca.",
+     "profilo reale REOZrGNRr3, esperimenti.md E33/E34"),
+
+    ("CLUSTERING_SOCCORSO_SOGLIA", 0.20, "INVENTATO",
+     "Coseno TF-IDF medio sulle keyword fra il seme orfano e i membri del cluster. Da tarare: 0,20 e' un "
+     "punto di partenza scelto perche' due titoli con una keyword forte in comune stanno intorno a 0,2-0,4.",
+     "non ancora misurata"),
+
+    ("CLUSTERING_IBRIDO", False, "MISURATO",
      "Rete di soccorso per i semi che il clustering a un passo lascia isolati: si agganciano al cluster "
      "piu' affine solo se la similarita' a DUE passi (diffusione) supera CLUSTERING_IBRIDO_SOGLIA. "
      "Serve perche' col solo passo singolo il profilo reale isolava 27 semi su 41: il 92% delle coppie "

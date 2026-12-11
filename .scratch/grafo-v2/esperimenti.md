@@ -688,3 +688,21 @@ comunità per costruzione.
 (`pip` c'è, le wheel per py3.11 linux esistono); (2) sweep α×γ sul banco a 100 utenti con il metro nuovo
 (`badP` a permutazione esatta + `catBadP` come verifica esterna); (3) sostituire il Correlation Clustering,
 non affiancarlo.
+
+## E36 · Ibriodo spento + vincolo COLL locale: gli Avatar tornano insieme (12/12/2026)
+Due modifiche, entrambe suggerite dai report degli slave:
+
+1. **`CLUSTERING_IBRIDO = False`** — `orfani-ponte` ha documentato che con `CLUSTERING_METRICA=grafo`
+   l'ibrido a due passi **rompe i cluster in `_cluster_ammesso`**. Era acceso per default da stanotte.
+2. **`CLUSTERING_COLL_VINCOLO`**: se due semi hanno la stessa `COLL > 0`, `S_ij = 1.0`. **Vincolo
+   sull'arco, non moltiplicatore globale.** Provato il moltiplicatore ×3 e ×6: unisce gli Avatar ma gonfia il
+   gruppo attorno (Oppenheimer, Avengers, Harry Potter in un cluster da 8) — il moltiplicatore alza anche gli
+   archi indiretti fra collection diverse, ed è per questo che allarga.
+
+**Verifica sul profilo reale** (47 semi, 10 film e 28 serie nel canone): con ibrido spento + vincolo COLL, i
+due Avatar stanno in **una riga sola** (`Cyberpunk & Futuro distopico`, semi=2) che contiene entrambi.
+
+**ATTENZIONE, errore ripetuto**: nel mio ultimo output gli orfani risultavano 8/10 e 28/28 perché ho
+confrontato **posizioni** in `Shelf.seeds_indices` con **righe canoniche** — lo stesso errore che
+`orfani-diagnosi` aveva già identificato e corretto (E34). I numeri validi restano quelli della diagnosi:
+**9/18 film, 10/29 serie** con `grafo`. Quinta volta in due giorni che sbaglio lo spazio degli indici.

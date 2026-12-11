@@ -985,6 +985,34 @@ def calcola_sim_diffusione(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
     return np.clip(S, 0.0, 1.0)
 
 
+def calcola_sim_catalogo(righe: np.ndarray) -> np.ndarray | None:
+    """Similarità fra semi dal **catalogo** (keyword TMDB), indipendente dal grafo.
+
+    PERCHÉ ESISTE. Il proprietario ha guardato i semi isolati dal clustering e li ha raggruppati a occhio
+    in trenta secondi — isekai, anime dark anni '90, sitcom, crime, fantasy live-action — usando **genere,
+    epoca e formato**, cioe' informazione che il grafo non contiene. `S` guarda solo le co-visualizzazioni
+    fra i semi: un profilo eclettico si sfalda perche' chi guarda Totoro non guarda Oppenheimer, non perche'
+    i titoli non abbiano un genere.
+
+    Questa similarita' usa la matrice TF-IDF delle keyword (la stessa del naming) e serve SOLO come rete di
+    soccorso per i semi che il clustering lascia isolati: non tocca le righe gia' decise.
+    """
+    car = _carica_tfidf_keywords()
+    if car is None:
+        return None
+    _, X_kw = car
+    n = len(righe)
+    if n < 2:
+        return None
+    sub = X_kw[np.asarray(righe, dtype=np.int64)]
+    norme = np.sqrt(np.asarray(sub.multiply(sub).sum(axis=1)).ravel())
+    norme[norme <= 0] = 1.0
+    sub = sp.diags(1.0 / norme) @ sub
+    S = (sub @ sub.T).toarray().astype(np.float32)
+    np.fill_diagonal(S, 0.0)
+    return np.clip(S, 0.0, 1.0)
+
+
 def cluster_cohesion(S: np.ndarray, members: list[int]) -> tuple[float, float]:
     """Ritorna (coesione_media, coppia_peggiore) per un cluster di size >= 2."""
     m = len(members)
@@ -1637,6 +1665,19 @@ def clusters(
         S = calcola_sim_affinity(righe_arr, W_aff)
     _debug_cluster("metrica", tipo=metrica, scala="p99" if metrica == "grafo" else "-")
 
+    # VINCOLO LOCALE SULLE COLLECTION: due film della stessa saga devono stare insieme, sempre.
+    # E' un vincolo sull'arco (S_ij = 1.0), non un moltiplicatore globale: il moltiplicatore x3/x6
+    # univa gli Avatar ma gonfiava il gruppo attorno assorbendo Oppenheimer, Avengers e Harry Potter.
+    if bool(_param("CLUSTERING_COLL_VINCOLO", True)):
+        _coll_s = coll[righe_arr] if coll is not None else None
+        if _coll_s is not None:
+            _cs = np.asarray(_coll_s)
+            _same = (_cs[:, None] == _cs[None, :]) & (_cs[:, None] > 0)
+            if _same.any():
+                S = np.array(S, dtype=np.float32, copy=True)
+                S[_same] = 1.0
+                _debug_cluster("coll-vincolo", coppie=int((np.triu(_same, 1)).sum()))
+
     # 2. Correlation Clustering
     valid, isolated = cluster_correlation(
         S,
@@ -1691,6 +1732,29 @@ def clusters(
             _debug_cluster("ibrido", soglia=soglia_ibr,
                            recuperati=len(isolated) - len(restano), restano=len(restano))
             isolated = restano
+
+    # SOCCORSO DI CATALOGO: il seme resta isolato perche' nessun suo vicino forte e' a sua volta un seme?
+    # Allora lo si aggancia per GENERE (keyword TMDB), non per co-visualizzazione. Misurato a occhio dal
+    # proprietario: i 28 semi isolati del suo profilo formano 5 gruppi evidenti (isekai, anime dark '90,
+    # sitcom, crime, fantasy) usando solo genere/epoca/formato.
+    if isolated and bool(_param("CLUSTERING_SOCCORSO_CATALOGO", True)):
+        soglia_cat = float(_param("CLUSTERING_SOCCORSO_SOGLIA", 0.20))
+        Sc = calcola_sim_catalogo(righe_arr)
+        if Sc is not None and valid:
+            restano_c: list[int] = []
+            for iso in isolated:
+                migliore, mig_val = None, 0.0
+                for grp in valid:
+                    val = float(np.mean(Sc[iso, grp])) if grp else 0.0
+                    if val > mig_val:
+                        migliore, mig_val = grp, val
+                if migliore is not None and mig_val >= soglia_cat:
+                    migliore.append(int(iso))
+                else:
+                    restano_c.append(int(iso))
+            _debug_cluster("soccorso-catalogo", soglia=soglia_cat,
+                           recuperati=len(isolated) - len(restano_c), restano=len(restano_c))
+            isolated = restano_c
 
     is_tiny_profile = n_seeds < TINY_PROFILE_FLOOR
 
