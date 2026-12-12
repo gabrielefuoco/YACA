@@ -689,7 +689,7 @@ SCHEDA = [
      "Coseno keyword medio fra seme freddo e membri del cluster ospite. Da tarare.",
      "non misurata"),
 
-    ("CLUSTERING_METRICA", "grafo", "MISURATO",
+    ("CLUSTERING_METRICA", "antihub", "MISURATO",
      "'borsa' = coseno fra le borse dei top-100 vicini (comportamento storico). 'grafo' = pesi veri "
      "degli archi, simmetrizzati con max e riportati su [0,1] col 99o percentile. Serve a provare il "
      "clustering sui legami reali: con 'borsa' due film della stessa saga escono a 0,18 (margine +0,04 "
