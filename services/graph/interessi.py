@@ -2201,6 +2201,33 @@ def clusters(
     global _ULTIMA_S
     _ULTIMA_S = S   # la consistenza usata da selezione/MMR deve essere QUELLA della metrica attiva
 
+    # PROVA DI CATALOGO COME MOLTIPLICATORE (non come veto).
+    # Se due semi NON condividono nessuna keyword, l'unica prova del legame e' l'arco del grafo: allora
+    # la similarita' viene pesata con la forza dell'arco, `min(1, w / CLUSTERING_PROVA_GRAFO_MIN)`. Un
+    # legame forte (Avatar 3,77, Scrubs 3,35) resta intatto; un legame debole senza nessuna parola in
+    # comune (Oppenheimer+Avengers: w 0,45, 0 keyword) scende sotto theta. I ponti (w=0) non si toccano:
+    # li' il legame passa per un intermediario ed e' gia' pesato da Adamic-Adar.
+    if bool(_param("CLUSTERING_PROVA_CATALOGO", True)):
+        _car_p = _carica_tfidf_keywords()
+        if _car_p is not None:
+            _nm, _Xp = _car_p
+            _Xp = _Xp[righe_arr]
+            _Wp = W_aff[righe_arr][:, righe_arr].tocsr()
+            S = np.array(S, copy=True)
+            _scala = float(_param("CLUSTERING_PROVA_GRAFO_MIN", 1.0))
+            for _i in range(len(righe_arr)):
+                _a = _Xp[_i]
+                for _j in range(_i + 1, len(righe_arr)):
+                    _b = _Xp[_j]
+                    if float(_a.multiply(_b).sum()) > 0.0:
+                        continue                      # c'e' almeno una keyword in comune: nessuna prova mancante
+                    _w = float(_Wp[_i, _j])
+                    if _w <= 0.0:
+                        continue                      # ponte o nessun arco: non e' il caso di questa regola
+                    _f = min(1.0, _w / _scala) if _scala > 0 else 1.0
+                    S[_i, _j] *= _f
+                    S[_j, _i] *= _f
+
     # DUE REGOLE MINIME (niente parametri nuovi), prima dei vincoli di collection.
     # (a) TESTA-TESTA: due titoli entrambi di testa di popolarita' non fanno un interesse. Che mezzo
     #     canone guardi sia Oppenheimer sia Avengers dice che sono popolari, non che siano lo stesso
@@ -3133,6 +3160,62 @@ def scaffali(
             all_batch_semi = batch_semi_primaries
             all_batch_medium = batch_medium_primaries
             all_batch_anime = batch_anime_primaries
+
+        # CONTRIBUTO FUZZY DEGLI ORFANI (parametro, spento di default).
+        # Un seme che non e' entrato in nessun cluster non contribuiva a nulla. Qui entra nell'avvio PPR
+        # dei cluster esistenti con un peso proporzionale alla similarita' DI CATALOGO (il grafo, per un
+        # orfano, e' ~0 per definizione) e a un tetto per tipo di segnale. Solo i primi 2 cluster per seme;
+        # sotto la soglia il seme non vota. I `library` sono esclusi: una voglia non e' un gusto.
+        # orfani = semi che non stanno in NESSUN candidato ammissibile (posizioni nella lista dei semi)
+        _coperti: set[int] = set()
+        for _g in eligible_cands:
+            _coperti.update(int(_i) for _i in (getattr(_g, "seeds_indices", []) or []))
+        _orfani_local = [i for i in range(len(chiavi)) if i not in _coperti]
+        if bool(_param("CLUSTERING_ORFANI_FUZZY", False)) and _orfani_local and all_batch_semi:
+            try:
+                _car_f = _carica_tfidf_keywords()
+                _sog = float(_param("CLUSTERING_ORFANI_SOGLIA", 0.15))
+                _cap = {"loved": 0.35, "liked": 0.35, "watched": 0.15}
+                _peso = {"loved": 1.0, "liked": 0.8, "watched": 0.5}
+                if _car_f is not None:
+                    _Xf = _car_f[1][righe_arr]
+                    _nn = np.sqrt(np.asarray(_Xf.multiply(_Xf).sum(axis=1)).ravel()); _nn[_nn <= 0] = 1.0
+                    _Xf = (sp.diags(1.0 / _nn) @ _Xf).tocsr()
+                    for _iso in _orfani_local:
+                        _tf = _tipo_forte(spec_validi[_iso])
+                        if _tf not in _cap:
+                            continue
+                        _modo = str(_param("CLUSTERING_ORFANI_MODO", "profilo"))
+                        _mu = []
+                        for _g in eligible_cands:
+                            _idx = [int(j) for j in _g.seeds_indices if 0 <= int(j) < _Xf.shape[0]]
+                            if not _idx:
+                                continue
+                            if _modo == "profilo":
+                                # profilo del cluster: si SOMMANO le keyword dei membri (unione pesata), non
+                                # si mediano i coseni a coppie. Una keyword rara del tema condivisa da uno solo
+                                # dei membri conta: e' la variante giusta quando i membri sono pochi.
+                                _prof = _Xf[_idx].sum(axis=0)
+                                _n = float(np.sqrt(float(_prof.multiply(_prof).sum())))
+                                _v = float(_Xf[_iso].multiply(_prof).sum()) / _n if _n > 0 else 0.0
+                            elif _modo == "max":
+                                _v = max(float(_Xf[_iso].multiply(_Xf[_j]).sum()) for _j in _idx)
+                            else:
+                                _v = float(np.mean([float(_Xf[_iso].multiply(_Xf[_j]).sum()) for _j in _idx]))
+                            _mu.append((_v, _g))
+                        _mu.sort(key=lambda x: -x[0])
+                        for _v, _g in _mu[:2]:
+                            if _v < _sog:
+                                continue
+                            _pos = eligible_cands.index(_g)
+                            if _pos < 0 or _pos >= len(all_batch_semi):
+                                continue
+                            _sk = chiavi[_iso]
+                            _w = _peso[_tf] * min(_v, 1.0) * _cap[_tf]
+                            all_batch_semi[_pos].append({"key": _sk, "peso": _w, "tipo": _tf})
+                        _debug_cluster("orfani-fuzzy", seme=_iso, voti=[round(x, 3) for x, _ in _mu[:2]])
+            except Exception as _e:
+                _debug_cluster("orfani-fuzzy-errore", messaggio=str(_e)[:80])
 
         # UNA sola esecuzione PPR batched per tutti i candidati ammissibili
         all_recs = engine.raccomanda_multi(

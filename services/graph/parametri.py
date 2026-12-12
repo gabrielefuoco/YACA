@@ -673,6 +673,32 @@ SCHEDA = [
      "non e' stata ancora esplorata, e finche' non lo e' vale come ipotesi.",
      "non ancora misurata"),
 
+    ("CLUSTERING_ORFANI_FUZZY", False, "MISURATO",
+     "Un seme fuori da ogni cluster non contribuisce a niente. Con questo attivo entra nell'avvio PPR dei "
+     "primi 2 cluster piu' simili, con peso = peso_segnale * similarita' di CATALOGO * cap. Il catalogo e' "
+     "obbligatorio: per un orfano la similarita' di grafo e' ~0 per definizione. I `library` sono esclusi.",
+     "brainstorm 12/12/2026. MISURATO E SPENTO: con i tre modi (media, max, profilo di cluster) le righe non "
+     "cambiano di una virgola. Le similarita\' di catalogo fra orfano e cluster stanno a 0,005-0,19 (mediana "
+     "~0,03): sotto soglia 7 volte su 8, e l\'unico che passa entra con peso 0,014 contro 1 dei membri. Gli "
+     "orfani non sono quasi-agganciati: sono lontani anche nel catalogo.",
+     "profilo reale 70 semi, 12/12/2026"),
+
+    ("CLUSTERING_ORFANI_SOGLIA", 0.15, "INVENTATO",
+     "Similarita' di catalogo sotto la quale un orfano non vota: sotto, non c'entra.",
+     "non misurata"),
+
+    ("CLUSTERING_PROVA_CATALOGO", True, "DICHIARATO",
+     "Se due semi non condividono NESSUNA keyword, l'unica prova del legame e' l'arco del grafo: la "
+     "similarita' viene allora pesata con min(1, w / CLUSTERING_PROVA_GRAFO_MIN). Non e' un veto: un "
+     "legame forte resta intatto, uno debole senza nessuna parola in comune scende sotto theta.",
+     "coppie del profilo reale, 12/12/2026"),
+
+    ("CLUSTERING_PROVA_GRAFO_MIN", 1.0, "INVENTATO",
+     "Peso di grafo sotto il quale un legame senza keyword condivise viene ridotto in proporzione. "
+     "Tarato a occhio sulle coppie note: Avatar 3,77 e Scrubs 3,35 restano intatti; Oppenheimer+Avengers "
+     "a 0,45 scende da 0,216 a ~0,10, sotto theta 0,14. Da esplorare sul banco.",
+     "non ancora misurata sul banco"),
+
     ("CLUSTERING_ANCORE_TAU", 0.16, "DICHIARATO",
      "Raggio della 'riga per ancora': un seme forte assorbe i fratelli con similarita' >= tau. Con la "
      "metrica 'ancore' non servono MILP, premerge, staple-diet ne' guardia: chi resta senza fratelli e' "
