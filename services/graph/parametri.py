@@ -351,7 +351,20 @@ SCHEDA = [
      "services/graph/etichette_kw.py"),
     ("NAMING_KW_COPERTURA_MIN", 0.30, "DICHIARATO",
      "Quota minima dei primi titoli della riga che devono condividere una keyword in mappa "
-     "perche' la Regola 1 emetta il nome (Ticket 07); sotto questa soglia si astiene.",
+     "perche' la Regola 1 emetta il nome (Ticket 07); sotto questa soglia si astiene. "
+     "Vale per le keyword che hanno evidenza da ENTRAMBE le fonti (semi + titoli serviti, E40).",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_KW_COPERTURA_TITOLI", 0.40, "DICHIARATO",
+     "Quota minima dei primi titoli SERVIITI che devono condividere una keyword in mappa quando "
+     "quella keyword NON compare in nessun seme della riga (E40): l'evidenza viene da una sola "
+     "fonte, quindi la soglia e' piu' alta di `NAMING_KW_COPERTURA_MIN`. Prima di E40 la regola "
+     "pretendeva 50% + lift 4.0, e le righe tematiche con keyword fuori dai semi restavano "
+     "«Perché hai visto X».",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_MAX_CHARS", 32, "DICHIARATO",
+     "Lunghezza massima del nome di una riga (E40): il nome composto \"A · B\" si usa solo se "
+     "ci sta tutto, altrimenti resta la sola etichetta migliore. Oltre i 32 caratteri il nome "
+     "viene troncato dall'UI di Stremio.",
      "services/graph/etichette_kw.py"),
     ("NAMING_KW_TITOLI_MIN", 3, "DICHIARATO",
      "Numero minimo assoluto di titoli in testa con la keyword condivisa per la Regola 1 "
@@ -676,11 +689,12 @@ SCHEDA = [
     ("CLUSTERING_ORFANI_FUZZY", False, "MISURATO",
      "Un seme fuori da ogni cluster non contribuisce a niente. Con questo attivo entra nell'avvio PPR dei "
      "primi 2 cluster piu' simili, con peso = peso_segnale * similarita' di CATALOGO * cap. Il catalogo e' "
-     "obbligatorio: per un orfano la similarita' di grafo e' ~0 per definizione. I `library` sono esclusi.",
+     "obbligatorio: per un orfano la similarita' di grafo e' ~0 per definizione. I `library` sono esclusi. "
      "brainstorm 12/12/2026. MISURATO E SPENTO: con i tre modi (media, max, profilo di cluster) le righe non "
      "cambiano di una virgola. Le similarita\' di catalogo fra orfano e cluster stanno a 0,005-0,19 (mediana "
      "~0,03): sotto soglia 7 volte su 8, e l\'unico che passa entra con peso 0,014 contro 1 dei membri. Gli "
-     "orfani non sono quasi-agganciati: sono lontani anche nel catalogo.",
+     "orfani non sono quasi-agganciati: sono lontani anche nel catalogo. Misurato sul profilo reale 70 semi, "
+     "12/12/2026.",
      "profilo reale 70 semi, 12/12/2026"),
 
     ("CLUSTERING_ORFANI_SOGLIA", 0.15, "INVENTATO",

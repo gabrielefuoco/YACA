@@ -47,6 +47,22 @@ worktree deve vincere sul pacchetto installato. `CLUSTERING_METRICA` è un **att
 - `sorte_semi.py` — le tre ricostruzioni a confronto (fedele / vecchia per-medium / vecchia mista),
   cioè la riproduzione del percorso di misura che aveva prodotto «28/28».
 
+## Il naming (E40)
+
+- `nomi_righe.py` — i NOMI delle righe del profilo reale con la prova che li sostiene: per ogni riga
+  con >= 2 semi stampa nome, fonte, semi, primi titoli serviti e le keyword candidate della Regola 1
+  (copertura sui titoli serviti, se presente nei semi) + il diag della regola vincente. Misura anche
+  il costo del naming in ms/riga. Scrive un JSON per il diff PRIMA -> DOPO.
+- `probe_nomi.py` — la radiografia delle due regole su ogni riga rimasta sul fallback: quali keyword
+  hanno fallito quale cancello (copertura, lift, p, mappa) e, per la Regola 2, copertura semi e
+  titoli, p-value per fonte e combinato.
+- `misura_naming_banco.py` — i quattro numeri del banco (`named_cluster_rate`, `dup%`, `rec320`,
+  `ndcg_2d`) sulla ricetta di produzione e sugli stessi casi dev del banco, senza griglia né
+  controlli negativi (~8 minuti invece di ~40). Stampa due impronte dei titoli serviti: una che
+  include l'ordine delle righe, una che non lo include.
+- `qa_nomi_banco.py` — i nomi nuovi del banco con i titoli serviti accanto (QA a occhio; `--compatto`
+  per il diff PRIMA/DOPO).
+
 ## L'errore da non ripetere
 
 `Shelf.seeds_indices` sono **posizioni** nella lista dei semi entrati in canone, non righe canoniche.
