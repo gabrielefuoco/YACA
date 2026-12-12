@@ -642,12 +642,17 @@ SCHEDA = [
      "titoli estranei (Oppenheimer, Avengers, Harry Potter nello stesso cluster da 8).",
      "profilo reale REOZrGNRr3, esperimenti.md E36"),
 
-    ("CLUSTERING_SOCCORSO_CATALOGO", True, "DICHIARATO",
+    ("CLUSTERING_SOCCORSO_CATALOGO", False, "MISURATO",
      "Rete di soccorso per i semi isolati che nemmeno il legame a due passi recupera: si agganciano a un "
      "cluster per affinita' di GENERE (keyword TMDB, la stessa matrice del naming) invece che per "
      "co-visualizzazione. Il grafo dice 'chi li guarda insieme'; il catalogo dice 'che cosa sono', e per un "
      "profilo eclettico e' l'informazione che manca.",
-     "profilo reale REOZrGNRr3, esperimenti.md E33/E34"),
+     "profilo reale REOZrGNRr3, esperimenti.md E33/E34. "
+     "SPENTO il 12/12/2026: il soccorso aggancia l'orfano a un cluster esistente ma poi la guardia "
+     "`_cluster_ammesso` rivaluta il cluster ospite sulla VECCHIA matrice S del grafo, dove S[orfano, "
+     "cluster] ~ 0: la coesione crolla, il cluster viene bocciato, e i suoi semi non tornano nel pool "
+     "degli orfani. Il rimedio peggiorava cio' che doveva curare. Il soccorso va rifatto come "
+     "formazione di NUOVI cluster fra orfani, non come append a cluster esistenti."),
 
     ("CLUSTERING_SOCCORSO_SOGLIA", 0.20, "INVENTATO",
      "Coseno TF-IDF medio sulle keyword fra il seme orfano e i membri del cluster. Da tarare: 0,20 e' un "
