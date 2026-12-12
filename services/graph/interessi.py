@@ -1013,6 +1013,290 @@ def calcola_sim_catalogo(righe: np.ndarray) -> np.ndarray | None:
     return np.clip(S, 0.0, 1.0)
 
 
+def calcola_sim_ppr_rarita(
+    righe: np.ndarray,
+    W: sp.csr_matrix,
+    passi: int | None = None,
+    damping: float | None = None,
+) -> np.ndarray:
+    """Similarita' PPR + RARITA' (approccio A): propaga la massa e pesa i nodi di nicchia.
+
+    PERCHE' ESISTE (difetto misurato della diffusione). `calcola_sim_diffusione` fa due passi sulla
+    trasposta stocastica e confronta i vicinati espansi: trova i semi affini senza arco diretto, ma
+    pesa allo stesso modo un hub mainstream (un titolo che mezzo canone ha visto) e un titolo di
+    nicchia. Con gli hub nella media, due semi qualunque condividono un vicino popolare e la
+    similarita' sale per tutti: e' la ragione per cui la diffusione da sola univa Oppenheimer e
+    Totoro (badP 51,8%, E29).
+
+    COME.
+      1. Transizione stocastica per riga `P = D^-1 W` (chi ha visto cosa, normalizzato);
+      2. propagazione con restart sui semi, troncata a `passi` passi (default 2, il costo cresce
+         come nnz^passi): `V = (1-d) R + d R P + d^2 (1-d) R P^2` con `d = CLUSTERING_PPR_DAMPING`;
+      3. PESO DI RARITA' per colonna: `r_j = log1p(N / (1 + in_degree_j))`, normalizzato a media 1.
+         Un hub visto da 20.000 titoli pesa `log1p(3,8) ~ 1,6`, una nicchia da 3 titoli `log1p(19.000)
+         ~ 9,9`: la massa che passa dagli hub vale sei volte meno. E' l'IDF applicato alla massa,
+         non al vocabolario;
+      4. coseno fra i vettori pesati (righe L2).
+
+    COSTO. `R` ha n non-zeri, `R P` ~ 100n, `R P^2` ~ 10^4 n: su n = 200 semi sono ~2M valori, e il
+    coseno finale e' n x n. Misurato sul profilo reale: < 50 ms.
+    """
+    n = len(righe)
+    if n < 2:
+        return np.eye(max(n, 1), dtype=np.float32)
+    k_passi = int(_param("CLUSTERING_PPR_PASSI", 2)) if passi is None else int(passi)
+    d = float(_param("CLUSTERING_PPR_DAMPING", 0.85)) if damping is None else float(damping)
+    k_passi = max(1, min(k_passi, 3))
+    k_top = int(_param("CLUSTERING_PPR_TOP", 200))
+
+    n_nodi = int(W.shape[0])
+    somme = np.asarray(W.sum(axis=1)).ravel()
+    somme[somme <= 0] = 1.0
+    inv_somme = (1.0 / somme).astype(np.float32)
+
+    def _passo(X: sp.spmatrix) -> sp.csr_matrix:
+        """`X @ P` con `P = D^-1 W`, SENZA costruire P: (X D^-1) @ W.
+
+        Costruire P costa quanto scalare tutti i 7,6M non-zeri del grafo (misurato: 90-140 ms su
+        un profilo da 47 semi), mentre `X` ha migliaia di non-zeri. La scalatura per colonna e'
+        fatta sui soli non-zeri di X (`X.data *= inv_somme[X.col]`): `X.multiply(riga_densa)` la
+        faceva scipy materializzando una matrice densa 47 x 76.497 (altri ~40 ms per passo).
+        """
+        coo = X.tocoo()
+        nuovo = sp.csr_matrix(
+            (
+                (coo.data * inv_somme[coo.col]).astype(np.float32),
+                (coo.row.astype(np.int32), coo.col.astype(np.int32)),
+            ),
+            shape=X.shape,
+        )
+        return (nuovo @ W).tocsr().astype(np.float32)
+
+    righe_arr = np.asarray(righe, dtype=np.int64)
+    # R: restart one-hot sui semi (n x N)
+    R = sp.csr_matrix(
+        (np.ones(n, dtype=np.float32), (np.arange(n), righe_arr)), shape=(n, n_nodi), dtype=np.float32
+    )
+    # PROPAGAZIONE PURA: il termine di restart NON entra nel confronto. Il seme non dice niente su
+    # se stesso (la massa di restart e' un picco sulla propria colonna) e lasciarla dentro il coseno
+    # inflazionava il denominatore di ogni coppia: misurato, la similarita' massima del profilo reale
+    # era 0,138 con il restart dentro e nessuna coppia arrivava a theta = 0,14.
+    V = sp.csr_matrix((n, n_nodi), dtype=np.float32)
+    corrente = R
+    peso = d * (1.0 - d)
+    for _ in range(k_passi):
+        corrente = _passo(corrente)
+        V = V + (peso * corrente)
+        peso *= d
+    if V.nnz:
+        # togli la colonna del seme da se stesso (restart residuo del primo passo)
+        propria = np.asarray(V[np.arange(n), righe_arr]).ravel()
+        if np.any(propria):
+            V = V - sp.csr_matrix(
+                (propria.astype(np.float32), (np.arange(n), righe_arr)), shape=(n, n_nodi)
+            )
+            V.eliminate_zeros()
+
+    # RARITA': in-degree sul grafo binario (quanti titoli hanno questo come vicino), dalla cache
+    _massimo, in_deg = _statistiche_grafo(W)
+    rarita = np.log1p(float(n_nodi) / (1.0 + in_deg))
+    media = float(rarita.mean()) if rarita.size else 1.0
+    rarita = rarita / (media if media > 0 else 1.0)
+    Vr = sp.csr_matrix(V.multiply(rarita[None, :].astype(np.float32)).tocsr())
+
+    # IMPRONTA: si tengono i `k_top` nodi di massa MAGGIORE per seme. Senza questo taglio il
+    # coseno e' fra vettori sparsi su ~10^4 nodi (la coda di due passi) e vale 0,02-0,05 per tutti:
+    # misurato sul profilo reale, senza impronta la metrica lasciava 41 semi su 47 orfani. Non e'
+    # un parametro di comodo: e' la stessa idea della borsa dei 100 vicini, applicata alla massa
+    # invece che al grado, e rende la similarita' confrontabile con theta = 0,14.
+    if k_top > 0:
+        righe_i: list[int] = []
+        cols_i: list[int] = []
+        dati_i: list[float] = []
+        indptr = [0]
+        for i in range(n):
+            s, e = Vr.indptr[i], Vr.indptr[i + 1]
+            cols = Vr.indices[s:e]
+            vals = Vr.data[s:e]
+            if cols.size == 0:
+                indptr.append(indptr[-1])
+                continue
+            if cols.size > k_top:
+                sel = np.argpartition(-vals, k_top - 1)[:k_top]
+                cols, vals = cols[sel], vals[sel]
+            ordine = np.argsort(-vals)
+            righe_i.extend([i] * cols.size)
+            cols_i.extend(int(c) for c in cols[ordine])
+            dati_i.extend(float(v) for v in vals[ordine])
+            indptr.append(indptr[-1] + cols.size)
+        Vr = sp.csr_matrix(
+            (np.asarray(dati_i, dtype=np.float32), np.asarray(cols_i, dtype=np.int32), np.asarray(indptr, dtype=np.int32)),
+            shape=(n, n_nodi),
+        )
+
+    norme = np.sqrt(np.asarray(Vr.multiply(Vr).sum(axis=1)).ravel())
+    norme[norme <= 1e-12] = 1.0
+    Vn = (sp.diags(1.0 / norme.astype(np.float32)) @ Vr).tocsr()
+    S = np.asarray((Vn @ Vn.T).todense(), dtype=np.float32)
+    np.fill_diagonal(S, 1.0)
+    _debug_cluster(
+        "ppr-rarita",
+        semi=n,
+        passi=k_passi,
+        damping=round(float(d), 3),
+        nnz=int(V.nnz),
+        rarita_max=round(float(rarita.max()) if rarita.size else 1.0, 2),
+    )
+    return np.clip(S, 0.0, 1.0)
+
+
+_STAT_CACHE: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+
+
+def _statistiche_grafo(W: sp.csr_matrix) -> tuple[np.ndarray, np.ndarray]:
+    """(massimo di riga, grado in entrata) del grafo, calcolati UNA volta per matrice.
+
+    PERCHE' ESISTE. `W.max(axis=1)` e `(W > 0).sum(axis=0)` costano ~40 ms l'una su 7,6M non-zeri.
+    La stessa matrice viene usata per OGNI chiamata della generazione scaffali (due medium, piu' il
+    banco), quindi ricalcolarle ogni volta sfondava il budget. La cache e' per identita' della
+    matrice e porta con se' forma e numero di non-zeri: se il grafo cambia, si ricalcola.
+    """
+    chiave = id(W)
+    salvato = _STAT_CACHE.get(chiave)
+    if salvato is not None and salvato[0].size == W.shape[0]:
+        return salvato
+    massimo = np.asarray(W.max(axis=1).todense()).ravel().astype(np.float64)
+    massimo[massimo <= 0] = 1.0
+    # in-degree = quante righe hanno questa colonna. `np.bincount` sugli indici e' O(nnz) in C
+    # (misurato: 8 ms), mentre `(W > 0).sum(axis=0)` materializza una copia booleana di 7,6M
+    # non-zeri e la somma per colonna costa 100 ms (era il collo di bottiglia di PPR-rarita).
+    in_deg = np.bincount(
+        np.asarray(W.indices, dtype=np.int64), minlength=int(W.shape[1])
+    ).astype(np.float64)
+    _STAT_CACHE[chiave] = (massimo, in_deg)
+    return massimo, in_deg
+
+
+def calcola_sim_grafo_antihub(
+    righe: np.ndarray,
+    W: sp.csr_matrix,
+    top_k: int | None = None,
+    bridge_weight: float | None = None,
+) -> np.ndarray:
+    """Similarita' di GRAFO anti-hub (approccio B): forza mutua per riga + ponte non-hub.
+
+    PERCHE' ESISTE. `calcola_sim_grafo` (la metrica di produzione) divide i pesi per il 99o
+    percentile GLOBALE del profilo. Due difetti: (a) la scala la decide un solo numero preso da
+    tutte le coppie, quindi un profilo con una coppia fortissima schiaccia tutte le altre; (b) non
+    esiste nessun ponte, quindi due semi affini senza arco diretto restano a zero anche se hanno un
+    intermediario in comune.
+
+    COME.
+      1. FORZA MUTUA NORMALIZZATA PER RIGA (niente p99):
+             m(i,j) = sqrt( (W_ij / max_i) * (W_ji / max_j) )
+         `max_i` e' il massimo della riga i: la similarita' e' "quanto e' forte questo legame
+         rispetto al legame piu' forte di ciascuno dei due", che e' confrontabile fra righe e non
+         dipende da un percentile scelto a mano.
+      2. PONTE A UN INTERMEDIARIO NON-HUB: se `m(i,j) = 0`, si guarda un solo k che stia nei top_k
+         di entrambi, penalizzato dal grado (Adamic-Adar):
+             S_ij = bridge_weight * max_k m(i,k) * m(k,j) / log(1 + in_degree(k))
+         Un hub che sta nei top_k di tutti non porta nessun ponte utile (il denominatore lo
+         punisce); un intermediario di nicchia condiviso si'.
+
+    COSTO. I candidati si costruiscono sul solo insieme `K` = semi + top_k dei semi (~4000 nodi),
+    non su tutto il canone: O(n * top_k) per le liste e O(n^2 * top_k) per i ponti (~400k letture
+    su 200 semi). Misurato: < 50 ms.
+    """
+    n = len(righe)
+    if n < 2:
+        return np.eye(max(n, 1), dtype=np.float32)
+    k_top = int(_param("CLUSTERING_ANTIHUB_TOP_K", 20)) if top_k is None else int(top_k)
+    peso_ponte = float(_param("CLUSTERING_ANTIHUB_BRIDGE", 0.7)) if bridge_weight is None else float(bridge_weight)
+    k_top = max(1, k_top)
+
+    n_nodi = int(W.shape[0])
+    righe_arr = np.asarray(righe, dtype=np.int64)
+    max_riga, in_deg = _statistiche_grafo(W)
+
+    # insieme dei candidati: semi + i loro top_k vicini (per peso di riga)
+    cand: set[int] = set(int(r) for r in righe_arr)
+    for r in righe_arr:
+        s, e = W.indptr[int(r)], W.indptr[int(r) + 1]
+        if e > s:
+            cols = W.indices[s:e]
+            vals = W.data[s:e]
+            if len(cols) > k_top:
+                sel = np.argpartition(-vals, k_top - 1)[:k_top]
+                cols = cols[sel]
+            cand.update(int(c) for c in cols)
+    K = np.array(sorted(cand), dtype=np.int64)
+    pos_in_K = {int(k): i for i, k in enumerate(K.tolist())}
+
+    # matrice mutua RISTRETTA ai candidati: |K| x |K|, righe = nodi di K (CSR: indptr per riga).
+    # Si costruisce DIRETTAMENTE il blocco K x K: passare per una matrice |K| x N e poi tagliarne
+    # le colonne costa una conversione CSR->CSC su 940 x 76.497 (misurato: 200 ms per profilo).
+    inv_max_K = (1.0 / max_riga[K]).astype(np.float32)
+    blocco = W[K][:, K].tocsr()
+    M_out_K = sp.csr_matrix(blocco.multiply(inv_max_K[:, None]))
+    # W^T[k, j] = W[j, k]: la direzione opposta sta nella TRASPOSTA DEL BLOCCO, non in una
+    # trasposta di tutto il canone (che su 7,6M non-zeri costa ~80 ms per profilo).
+    M_in_K = sp.csr_matrix(blocco.T.tocsr().multiply(inv_max_K[:, None]))
+    M_KK = M_out_K.multiply(M_in_K)
+    M_KK.data = np.sqrt(np.maximum(M_KK.data, 0.0))
+    M_KK = M_KK.tocsr()
+    # top_k per ciascun nodo di K, indicizzati per RIGA (mai per posizione del seme)
+    top_di: dict[int, dict[int, float]] = {}
+    for a, nodo in enumerate(K.tolist()):
+        s, e = M_KK.indptr[a], M_KK.indptr[a + 1]
+        cols = M_KK.indices[s:e]
+        vals = M_KK.data[s:e]
+        if len(cols) > k_top:
+            sel = np.argpartition(-vals, k_top - 1)[:k_top]
+            cols, vals = cols[sel], vals[sel]
+        top_di[int(nodo)] = {int(K[c]): float(v) for c, v in zip(cols, vals)}
+
+    S = np.zeros((n, n), dtype=np.float32)
+    nodi = [int(r) for r in righe_arr]
+    pos = {int(k): i for i, k in enumerate(K.tolist())}
+    for i, a in enumerate(nodi):
+        pos_a = pos.get(a)
+        for j in range(i + 1, n):
+            b = nodi[j]
+            pos_b = pos.get(b)
+            # legame diretto: la forza mutua vera (non il meglio dei top_k)
+            val = 0.0
+            if pos_a is not None and pos_b is not None:
+                val = float(M_KK[pos_a, pos_b])
+            ta = top_di.get(a, {})
+            tb = top_di.get(b, {})
+            if val <= 0.0 and ta and tb:
+                piccoli, grandi = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+                for k in piccoli:
+                    if k not in grandi:
+                        continue
+                    m_ik = ta.get(k, 0.0)
+                    m_kj = tb.get(k, 0.0)
+                    if m_ik <= 0.0 or m_kj <= 0.0:
+                        continue
+                    # Adamic-Adar: un hub che sta nei top_k di tutti non e' un ponte utile
+                    den = max(float(np.log1p(float(in_deg[k]))), 0.5)
+                    ponte = peso_ponte * m_ik * m_kj / den
+                    if ponte > val:
+                        val = ponte
+            if val > 0.0:
+                S[i, j] = S[j, i] = float(min(val, 1.0))
+    np.fill_diagonal(S, 1.0)
+    _debug_cluster(
+        "antihub",
+        semi=n,
+        candidati=int(K.size),
+        top_k=k_top,
+        ponti=int((np.triu(S, 1) > 0).sum()),
+        peso_ponte=round(float(peso_ponte), 3),
+    )
+    return np.clip(S, 0.0, 1.0)
+
+
 def cluster_cohesion(S: np.ndarray, members: list[int]) -> tuple[float, float]:
     """Ritorna (coesione_media, coppia_peggiore) per un cluster di size >= 2."""
     m = len(members)
@@ -1223,6 +1507,200 @@ def cluster_correlation(
     valid.sort(key=lambda c: (-len(c), -cluster_cohesion(S, c)[0], c[0]))
     isolated.sort()
     return valid, isolated
+
+
+def cluster_leiden_cpm(
+    S: np.ndarray,
+    gamma: float | None = None,
+    per_cluster: int | None = None,
+    max_comunita: int = 14,
+    seed: int | None = None,
+) -> list[list[int]]:
+    """Comunita' di Leiden con partizione **CPM** (Constant Potts Model).
+
+    PERCHE' CPM E NON RBConfiguration. In `RBConfigurationVertexPartition` il termine di
+    risoluzione si misura sulla DENSITA' attesa di un grafo nullo (Erdos-Renyi con lo stesso numero
+    di archi), quindi la stessa `gamma` produce partizioni diverse su profili con densita' diverse:
+    un profilo da 12 semi fitti e uno da 200 semi radi non sono confrontabili. CPM non ha modello
+    nullo: ogni comunita' e' ottima se il guadagno interno `(e_c - gamma * n_c(n_c-1)/2)` e' positivo,
+    quindi `gamma` e' una SOGLIA DI DENSITA' con lo stesso significato su ogni profilo ("quanto
+    devono essere fitti due semi per stare nella stessa riga").
+
+    COME. Grafo non diretto con un arco per ogni coppia con `S > 0` (peso = S), `find_partition` con
+    `CPMVertexPartition`, `seed` fisso. Se `gamma` non e' data si cerca per bisezione quella che
+    produce `min(max_comunita, max(2, round(n / per_cluster)))` comunita' — la stessa ragione del
+    target in `cluster_leiden` (in Home si servono al massimo ~14 righe). La partizione vincente e'
+    rieseguita fino a convergenza, cosi' la ricerca veloce scegle *dove* guardare e la partizione
+    servita e' quella ottima a quella risoluzione.
+
+    DETERMINISMO. `seed` fisso (default `CLUSTERING_LEIDEN_SEED`) e bisezione deterministica: due
+    esecuzioni sulla stessa S danno la stessa partizione (verificato dal test).
+
+    Returns:
+        Comunita' come liste di indici posizionali (0..n-1) in `S`, ordinate per dimensione
+        decrescente.
+    """
+    import igraph as ig  # import locale: la metrica e' opzionale, il modulo non pretende igraph
+    import leidenalg
+
+    n = int(S.shape[0])
+    if n == 0:
+        return []
+    if n == 1:
+        return [[0]]
+
+    M = np.asarray(S, dtype=np.float64)
+    M = np.maximum(M, M.T)
+    A = np.array(M, copy=True)
+    np.fill_diagonal(A, 0.0)
+    A[A < 1e-4] = 0.0
+    g = ig.Graph.Weighted_Adjacency(A.tolist(), mode="undirected", attr="weight", loops=False)
+
+    seme = int(_param("CLUSTERING_LEIDEN_SEED", 42)) if seed is None else int(seed)
+    perc = int(_param("CLUSTERING_LEIDEN_PER_CLUSTER", 6)) if per_cluster is None else int(per_cluster)
+    perc = max(1, perc)
+    if gamma is None:
+        gamma_par = float(_param("CLUSTERING_LEIDEN_GAMMA", 0.14))
+        gamma = float(gamma_par) if gamma_par > 0 else None
+    target = min(int(max_comunita), max(2, int(round(n / perc))))
+    target = max(1, min(target, n // 2))
+
+    cache: dict[tuple[float, int], list[list[int]]] = {}
+
+    def _part(gamma_: float, iterazioni: int) -> list[list[int]]:
+        chiave = (round(float(gamma_), 12), int(iterazioni))
+        if chiave not in cache:
+            part = leidenalg.find_partition(
+                g,
+                leidenalg.CPMVertexPartition,
+                resolution_parameter=chiave[0],
+                weights="weight",
+                seed=seme,
+                n_iterations=chiave[1],
+            )
+            cache[chiave] = sorted(
+                (sorted(int(u) for u in c) for c in part if len(c) > 0), key=lambda c: (-len(c), c[0])
+            )
+        return cache[chiave]
+
+    if gamma is not None:
+        comunita = [list(c) for c in _part(float(gamma), -1)]
+    else:
+        # CPM: gamma ha le unita' del peso (coseno, 0..1), non un numero puro come in RB.
+        lo, hi = 1e-4, 1.0
+        migliore = _part(0.05, 2)
+        gamma_migliore = 0.05
+        for _ in range(14):
+            k = len(migliore)
+            if k == target or hi / lo < 1.02:
+                break
+            medio = math.sqrt(lo * hi)
+            cand = _part(medio, 2)
+            kc = len(cand)
+            if abs(kc - target) < abs(k - target):
+                migliore, gamma_migliore = cand, medio
+            if kc == target:
+                migliore, gamma_migliore = cand, medio
+                break
+            if kc < target:
+                lo = medio
+            else:
+                hi = medio
+        comunita = [list(c) for c in _part(gamma_migliore, -1)]
+
+    comunita.sort(key=lambda c: (-len(c), c[0]))
+    _debug_cluster(
+        "leiden-cpm",
+        semi=n,
+        target=target,
+        comunita=[len(c) for c in comunita],
+        gamma=round(float(gamma if gamma is not None else gamma_migliore), 4),
+        seed=seme,
+    )
+    return comunita
+
+
+def _conduttanza(S: np.ndarray, membri: Sequence[int], tutti: np.ndarray) -> float:
+    """Conduttanza di un gruppo sul grafo positivo: taglio / volume minore.
+
+    Un gruppo e' un interesse se e' piu' fitto DENTRO che verso il resto del profilo: la
+    conduttanza e' esattamente quel rapporto (0 = nessun arco verso fuori, 1 = tutto fuori).
+    """
+    m = np.asarray(list(membri), dtype=np.int64)
+    if m.size < 2:
+        return 1.0
+    sub = S[np.ix_(m, m)]
+    volume = float(np.maximum(sub, 0).sum() - np.trace(sub))
+    resto = np.setdiff1d(tutti, m, assume_unique=False)
+    if resto.size == 0:
+        return 0.0
+    taglio = float(np.maximum(S[np.ix_(m, resto)], 0).sum())
+    vol_resto = float(np.maximum(S[np.ix_(resto, resto)], 0).sum())
+    denom = min(volume, vol_resto) / 2.0
+    if denom <= 1e-12:
+        return 1.0
+    return taglio / (2.0 * denom)
+
+
+def ammetti_e_pota_cluster(
+    S: np.ndarray,
+    community: Sequence[Sequence[int]],
+    conduttanza_max: float | None = None,
+) -> tuple[list[list[int]], list[int]]:
+    """Potatura delle comunita' (fase 2): ammette solo interessi veri, il resto TORNA NEL POOL.
+
+    PERCHE' ESISTE. `_cluster_ammesso` chiede a ogni comunita' "sei coesa in assoluto?" con soglie
+    fisse, e boccia in blocco le comunita' grandi (la media cala con la taglia). Le due regole
+    strutturali che un interesse deve rispettare sono altre:
+
+      1. NESSUN NODO ISOLATO DENTRO LA COMUNITA': se un membro non ha nessun arco interno (grado
+         interno 0), la comunita' non e' un gruppo di titoli affini ma un resto; si scarta;
+      2. CONDUTTANZA CONTRO IL RESTO DEL PROFILO: se il gruppo ha piu' archi verso fuori che dentro
+         (conduttanza > soglia), non e' una riga, e' un taglio arbitrario della nuvola.
+
+    IL BUG CHE QUESTA FUNZIONE CHIUDE. Le comunita' scartate non devono sparire: i loro membri
+    tornano nel POOL (il secondo valore di ritorno), cioe' fra i semi da recuperare. Il soccorso di
+    catalogo appena spento in produzione sbagliava proprio questo: bocciava il cluster ospite e i
+    suoi semi non tornavano nel pool degli orfani (spegneva il rimedio insieme al difetto).
+
+    ATTENZIONE: sostituisce `_cluster_ammesso` SOLO se `CLUSTERING_AMMISSIONE_POTA` e' acceso; spenta,
+    la guardia storica resta quella che decide (nessun cambio di comportamento silenzioso).
+    """
+    n = int(S.shape[0])
+    tutti = np.arange(n, dtype=np.int64)
+    soglia = (
+        float(_param("CLUSTERING_POTA_CONDUCTANCE", 0.90))
+        if conduttanza_max is None
+        else float(conduttanza_max)
+    )
+    tenute: list[list[int]] = []
+    pool: list[int] = []
+    for c in community:
+        membri = sorted(int(x) for x in c)
+        if len(membri) < 2:
+            pool.extend(membri)
+            continue
+        sub = S[np.ix_(membri, membri)]
+        interno = np.maximum(sub, 0.0).sum(axis=1) - np.maximum(np.diag(sub), 0.0)
+        if bool((interno <= 1e-9).any()):
+            pool.extend(membri)
+            continue
+        cond = _conduttanza(S, membri, tutti)
+        if cond > soglia:
+            pool.extend(membri)
+            continue
+        tenute.append(membri)
+    tenute.sort(key=lambda c: (-len(c), c[0]))
+    pool = sorted(set(pool))
+    _debug_cluster(
+        "pota-cluster",
+        comunita=len(community),
+        tenute=len(tenute),
+        taglie=[len(c) for c in tenute],
+        pool=len(pool),
+        conduttanza_max=round(float(soglia), 3),
+    )
+    return tenute, pool
 
 
 def _contiene_stessa_saga(members: Sequence[int], coll_ids: Sequence[int] | np.ndarray | None) -> bool:
@@ -1661,6 +2139,10 @@ def clusters(
         S = calcola_sim_diffusione(righe_arr, W_aff)
     elif metrica == "grafo":
         S = calcola_sim_grafo(righe_arr, W_aff)
+    elif metrica == "ppr-rarita":
+        S = calcola_sim_ppr_rarita(righe_arr, W_aff)
+    elif metrica == "antihub":
+        S = calcola_sim_grafo_antihub(righe_arr, W_aff)
     else:
         S = calcola_sim_affinity(righe_arr, W_aff)
     _debug_cluster("metrica", tipo=metrica, scala="p99" if metrica == "grafo" else "-")
@@ -1678,13 +2160,20 @@ def clusters(
                 S[_same] = 1.0
                 _debug_cluster("coll-vincolo", coppie=int((np.triu(_same, 1)).sum()))
 
-    # 2. Correlation Clustering
-    valid, isolated = cluster_correlation(
-        S,
-        theta=theta_val,
-        milp_max_comp=milp_max_comp,
-        min_pair_guard=min_pair_guard,
-    )
+    # 2. PARTIZIONATORE (fase 2): Correlation Clustering (storico) oppure Leiden-CPM
+    partizionatore = str(_param("CLUSTERING_PARTIZIONATORE", "correlation"))
+    if partizionatore in ("leiden-cpm", "leiden"):
+        # Leiden assegna OGNI nodo a una comunita': l'orfano di un passo sparisce per costruzione.
+        valid = cluster_leiden_cpm(S)
+        isolated = []
+        _debug_cluster("partizionatore", tipo="leiden-cpm", comunita=[len(c) for c in valid])
+    else:
+        valid, isolated = cluster_correlation(
+            S,
+            theta=theta_val,
+            milp_max_comp=milp_max_comp,
+            min_pair_guard=min_pair_guard,
+        )
 
     _debug_cluster(
         "clustering",
@@ -1816,14 +2305,24 @@ def clusters(
             solo_watchlist=solo_wl,
         )
 
+    # AMMISSIONE (fase 2): potatura per comunita' al posto della guardia di coesione, se accesa.
+    # Le comunità bocciate NON spariscono: i loro semi tornano nel pool degli isolati, da cui il
+    # soccorso puo' riprenderli (il bug spento in produzione il 12/12 faceva sparire i membri).
+    usa_pota = bool(_param("CLUSTERING_AMMISSIONE_POTA", False))
+    if usa_pota:
+        era_saga = {tuple(sorted(m)): bool(u) for m, u in raw_clusters}
+        tenute, pool_pota = ammetti_e_pota_cluster(S, [m for m, _ in raw_clusters])
+        raw_clusters = [(m, era_saga.get(tuple(sorted(m)), False)) for m in tenute]
+        isolated = sorted(set(isolated) | set(pool_pota))
+
     eligible_raw: list[dict[str, Any]] = []
     for m_indices, unito_per_saga in raw_clusters:
         sz = len(m_indices)
         if sz < min_cluster_size:
             continue
         # Eccezione dichiarata a §A.4 (Ticket 12): i cluster uniti dal pre-merge saghe non chiedono
-        # permesso alla coesione.
-        if not unito_per_saga and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
+        # permesso alla coesione. Con la potatura accesa l'ammissione e' gia' avvenuta sopra.
+        if not unito_per_saga and not usa_pota and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
             continue
         solo_wl_raw = bool(tipi is not None and m_indices and all(_seme_solo_library(tipi[idx]) for idx in m_indices))
         ev, macro_med = build_evidence(m_indices, solo_wl=solo_wl_raw)

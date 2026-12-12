@@ -702,6 +702,63 @@ SCHEDA = [
      "CLUSTERING_STAPLE_MAX_SEMI scatta comunque lo split a theta alzato.",
      "services/graph/interessi.py"),
 
+    # ------------------------------------------------- fase 2: similarita' e partizionatore alternativi
+    # Tutto SPENTO per default: main resta con 'grafo' + Correlation Clustering + guardia di
+    # coesione. Le configurazioni A/B si accendono scrivendo l'attributo (o CLUSTERING_METRICA).
+    ("CLUSTERING_PPR_PASSI", 2, "SCELTO",
+     "Passi di propagazione della similarita' PPR-rarita (approccio A): 2 passi, come la diffusione, "
+     "perche' ogni passo in piu' moltiplica il numero di non-zeri per ~100 (nnz^passi) e il budget di "
+     "latenza e' 1,5 s per l'intera generazione.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_PPR_DAMPING", 0.85, "SCELTO",
+     "Damping del restart nella propagazione PPR-rarita: 0,85 e' il valore classico di PageRank (la "
+     "massa decade di 1/7 per passo) e tiene la similarita' locale invece di colorare tutto il grafo.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_PPR_TOP", 200, "SCELTO",
+     "Quanti nodi di massa MAGGIORE per seme restano nell'impronta PPR-rarita: senza il taglio il "
+     "coseno e' fra vettori sparsi su ~10^4 nodi (la coda di due passi) e vale 0,02-0,05 per tutti. "
+     "E' la stessa idea della borsa dei 100 vicini, applicata alla massa invece che al grado.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_ANTIHUB_TOP_K", 20, "SCELTO",
+     "Top-k vicini per nodo su cui si cercano i PONTI dell'approccio B: il ponte e' la ragione per cui "
+     "esiste la metrica, e 20 e' il ventaglio minimo che contiene un intermediario di nicchia.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_ANTIHUB_BRIDGE", 0.7, "SCELTO",
+     "Peso del ponte a un intermediario non-hub (Adamic-Adar) nell'approccio B: un legame a un passo "
+     "vale il 70% di un legame diretto, e la penalizzazione sul grado toglie il ponte agli hub.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_PARTIZIONATORE", "correlation", "SCELTO",
+     "'correlation' = Correlation Clustering storico (MILP <= 16, greedy+LS sopra); 'leiden-cpm' = "
+     "comunita' di Leiden con partizione CPM. Leiden assegna OGNI nodo a una comunita', quindi i semi "
+     "isolati spariscono per costruzione; CPM e non RB perche' in RB il termine di risoluzione dipende "
+     "dalla densita' del grafo e due profili diversi non sarebbero confrontabili.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_LEIDEN_GAMMA", 0.14, "SCELTO",
+     "Risoluzione di CPM = la stessa soglia di pareggio del Correlation Clustering (0,14): con CPM "
+     "l'arco di peso w entra nella funzione obiettivo come w - gamma, quindi gamma = theta significa "
+     "'un legame piu' forte di theta giustifica stare insieme'. Cosi' i due partizionatori chiedono "
+     "la STESSA cosa e sono confrontabili; con gamma <= 0 si torna alla ricerca per bisezione del "
+     "numero target di comunita'.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_LEIDEN_SEED", 42, "DICHIARATO",
+     "Seme di Leiden: due esecuzioni sulla stessa matrice danno la stessa partizione (nessun "
+     "campionamento casuale lasciato al caso: il seme e' fisso e verificato da un test).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_LEIDEN_PER_CLUSTER", 6, "SCELTO",
+     "Semi medi per comunita' usato per calcolare il numero target di comunita' di Leiden (in Home si "
+     "servono al massimo ~14 righe): e' 'quanti semi stanno in una riga', non 'quante righe voglio'.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_AMMISSIONE_POTA", False, "SCELTO",
+     "SPENTO di default. Se acceso, `ammetti_e_pota_cluster` sostituisce `_cluster_ammesso`: scarta le "
+     "comunita' con un nodo a grado interno 0 e quelle con conduttanza sopra soglia, e i membri "
+     "scartati TORNANO nel pool degli isolati (il bug spento in produzione il 12/12 li faceva sparire).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_POTA_CONDUCTANCE", 0.90, "SCELTO",
+     "Soglia di conduttanza oltre la quale una comunita' viene scartata: conduttanza ~0 = gruppo chiuso "
+     "su di se', ~1 = tutto verso fuori. 0,90 lascia passare solo i gruppi che hanno quasi tutto il "
+     "loro volume all'interno.",
+     "services/graph/interessi.py"),
+
     # ---------------------------------------------------------------- accorpamento RBO (Ticket 08)
     ("ACCORPA_RBO_P", 0.85, "DICHIARATO",
      "Persistenza p di Rank-Biased Overlap (RBO) troncato sui primi 20 titoli gia' diversificati "

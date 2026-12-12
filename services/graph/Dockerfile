@@ -7,6 +7,12 @@ WORKDIR /app
 COPY requirements.txt /app/services/graph/
 RUN pip install --no-cache-dir -r /app/services/graph/requirements.txt
 
+# Leiden (CLUSTERING_PARTIZIONATORE="leiden-cpm"): igraph + leidenalg, versioni PINNATE.
+# Costo RAM misurato ~30 MB sul clustering (limite container 512 MB) e le due wheel cp311-manylinux
+# esistono gia' compilate: nessun compilatore nell'immagine. Restano OPZIONALI nel codice: se il
+# pacchetto non c'e', la metrica solleva un errore dichiarato e la produzione non ne soffre.
+RUN pip install --no-cache-dir "igraph==0.11.9" "leidenalg==0.10.2"
+
 # Copia codice del modulo (i volumi dati vengono montati separatamente in /app/services/graph/data)
 COPY . /app/services/graph
 

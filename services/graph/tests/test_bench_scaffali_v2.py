@@ -192,12 +192,18 @@ def test_profilo_corto_controlli_slice_e_tabella(capsys):
     assert pop_items[0][0] == [34, 33, 32]
     assert pop_cohs == [[], []]
 
-    shuf_items, shuf_cohs = B._controllo_shuffled_slots(
+    shuf_items, shuf_cohs, shuf_membri = B._controllo_shuffled_slots(
         [[[1, 2], [3, 4], [5, 6]], [[40, 41], [42, 43]]],
         [[(0.4, 0.2), (0.3, 0.1), (0.2, 0.05)], [(0.5, 0.3), (0.2, 0.1)]],
+        [[[0, 1], [2], [3]], [[0, 1], [2]]],
     )
     assert len(shuf_items[0]) == 3
     assert len(shuf_cohs[1]) == 2
+    # i membri seguono lo stesso ordine delle righe: senza questo il metro giudicherebbe la coppia
+    # di un'altra riga (il controllo cambia solo l'ORDINE, non i gruppi)
+    assert len(shuf_membri[0]) == 3
+    assert sorted(tuple(mb) for mb in shuf_membri[0]) == [(0, 1), (2,), (3,)]
+    assert sorted(tuple(mb) for mb in shuf_membri[1]) == [(0, 1), (2,)]
 
     fasce = np.zeros(70, dtype=np.int8)
     fasce[30:] = 1
