@@ -6,6 +6,7 @@
  */
 
 const { WatchHistory, UserLibraryItem } = require('./models');
+const { eVisioneStremio, leggiStatoStremio } = require('./stremioState');
 
 const getLibraryModel = () => (UserLibraryItem.getModel && UserLibraryItem.getModel()) || UserLibraryItem;
 const getHistoryModel = () => (WatchHistory.getModel && WatchHistory.getModel()) || WatchHistory;
@@ -41,6 +42,218 @@ function getSeedTimestamp(...values) {
 function keepMostRecentSeed(map, id, at) {
     const previous = map.get(id);
     if (previous === undefined || at > previous) map.set(id, at);
+}
+
+// Segnaposto che YACA scrive nella libreria per conto dei propri profili: non sono
+// titoli, non hanno né potranno mai avere un tmdbId. Si dichiarano, non si nascondono.
+const PREFISSI_NON_TITOLO = /^yaca-profile-/;
+
+// Variante «ita offset» dello stesso titolo: il suffisso lo aggiunge YACA ai cataloghi
+// doppiati, e il resto della repo lo toglie prima di leggere l'id
+// (`anime/airing.js`, `anime/identita.js`, `stremio/badges.js`). Senza questa riga un
+// `tmdb:213326_ita_offset` sembra un id sconosciuto e la visione sparisce.
+const SUFFISSO_VARIANTE_ITA = /_ita_offset$/;
+
+/**
+ * Il tmdbId che un itemId dichiara da sé (`tmdb:1420`, `1420`), senza chiedere nulla
+ * a nessuno. `null` se l'id non lo contiene.
+ *
+ * @param {string|null} rawId
+ * @returns {string|null}
+ */
+function tmdbIdDaItemId(rawId) {
+    const id = normalizeSeedId(rawId);
+    if (!id) return null;
+    if (/^\d+$/.test(id)) return id;
+    const prefissato = /^tmdb:(\d+)$/.exec(id);
+    return prefissato ? prefissato[1] : null;
+}
+
+/**
+ * Da che fonte si risolve un `tt…`: prima l'indice locale dei cataloghi (DuckDB in RAM,
+ * batch unico, nessuna rete — sulla libreria di produzione risolve 109 dei 112 id IMDb),
+ * poi la mappatura che l'archivio tiene già (`ImdbToTmdbMapping`, una query sola per i
+ * pochi id rimasti). Gli id che restano fuori non si inventano: vengono dichiarati.
+ *
+ * @param {string[]} imdbIds
+ * @returns {Promise<Map<string, string>>} imdbId → tmdbId
+ */
+async function mappaturaImdbDaArchivio(imdbIds) {
+    const mappa = new Map();
+    const richiesti = (Array.isArray(imdbIds) ? imdbIds : []).filter(id => /^tt\d+$/.test(String(id)));
+    if (richiesti.length === 0) return mappa;
+
+    try {
+        const { resolveImdbIds } = require('../indice');
+        const risolti = await resolveImdbIds(richiesti);
+        for (const [imdbId, voce] of Object.entries(risolti || {})) {
+            const tmdbId = normalizeSeedId(voce?.tmdbId);
+            if (imdbId && tmdbId) mappa.set(imdbId, tmdbId);
+        }
+    } catch (_err) {}
+
+    const mancanti = richiesti.filter(id => !mappa.has(id));
+    if (mancanti.length > 0) {
+        try {
+            const { lookupImdbToTmdbBatch } = require('../clients/idMapping');
+            const docs = await lookupImdbToTmdbBatch(mancanti);
+            for (const doc of Array.isArray(docs) ? docs : []) {
+                const tmdbId = tmdbIdDaItemId(doc?.tmdbId) || normalizeSeedId(doc?.tmdbId);
+                if (doc?.imdbId && tmdbId && tmdbId !== 'NOT_FOUND') mappa.set(doc.imdbId, tmdbId);
+            }
+        } catch (_err) {}
+    }
+
+    return mappa;
+}
+
+/**
+ * La mappatura Kitsu→TMDB già in memoria (`animeMappingStore`, Anibridge + Fribb):
+ * nessuna rete. Se lo store non è pronto, l'item Kitsu resta non risolto.
+ *
+ * @param {string} kitsuId
+ * @returns {Promise<{tmdbId: string, type: string|null}|null>}
+ */
+async function mappaturaKitsuDaStore(kitsuId) {
+    try {
+        const { animeMappingStore } = require('../anime');
+        const entry = typeof animeMappingStore?.resolveTmdbEntryFromKitsu === 'function'
+            ? await animeMappingStore.resolveTmdbEntryFromKitsu(kitsuId)
+            : null;
+        if (entry && entry.tmdbId) return { tmdbId: String(entry.tmdbId), type: entry.type || null };
+        const solo = typeof animeMappingStore?.resolveTmdbFromKitsu === 'function'
+            ? await animeMappingStore.resolveTmdbFromKitsu(kitsuId)
+            : null;
+        return solo ? { tmdbId: String(solo), type: null } : null;
+    } catch (_err) {
+        return null;
+    }
+}
+
+/**
+ * Divide gli elementi di libreria in visioni e aggiunte in watchlist, risolvendo gli
+ * id che non sono già TMDB.
+ *
+ * Regole:
+ *  1. Lo stato di visione si legge da `state`, con fallback ai campi di primo livello
+ *     (`stremioState.leggiStatoStremio`).
+ *  2. `removed: true` NON esclude una visione: un titolo tolto dalla watchlist resta
+ *     qualcosa che hai guardato (nella libreria di produzione 44 delle 51 visioni
+ *     sono su item `removed: true`).
+ *  3. `tt…` si risolve con l'indice IMDb→TMDB (`mappaturaImdbDaArchivio`: DuckDB in RAM,
+ *     poi la mappatura in archivio), `kitsu:…` con la mappatura anime già in memoria.
+ *  4. Un item che non si risolve NON sparisce: finisce in `fuoriCanone` col motivo.
+ *     Gli item con `mapped: false` sono contati in `conteggi.nonMappati`.
+ *
+ * @param {Array<object>} items documenti di libreria (con `state`, `itemId`, `tmdbId`)
+ * @param {{lookupImdb?: Function, lookupKitsu?: Function}} [dipendenze] iniettabili nei test
+ * @returns {Promise<{visioni: Array, watchlist: Array, fuoriCanone: Array, conteggi: object}>}
+ */
+async function visioniDaItemsLibreria(items, dipendenze = {}) {
+    const elenco = (Array.isArray(items) ? items : []).filter(Boolean);
+    const lookupImdb = typeof dipendenze.lookupImdb === 'function' ? dipendenze.lookupImdb : mappaturaImdbDaArchivio;
+    const lookupKitsu = typeof dipendenze.lookupKitsu === 'function' ? dipendenze.lookupKitsu : mappaturaKitsuDaStore;
+
+    const righe = elenco.map(item => {
+        const itemIdOriginale = normalizeSeedId(item.itemId ?? item._id ?? item.id);
+        const raw = itemIdOriginale ? itemIdOriginale.replace(SUFFISSO_VARIANTE_ITA, '') : null;
+        const stato = leggiStatoStremio(item);
+        return {
+            item,
+            raw,
+            itemIdOriginale,
+            nome: item.name || null,
+            tipo: toSeedMediaType(item.type),
+            tmdbId: normalizeSeedId(item.tmdbId),
+            visione: eVisioneStremio(item),
+            at: stato.lastWatched ? stato.lastWatched.getTime() : 0,
+            visioni: stato.timesWatched,
+            imdb: raw && /^tt\d+$/.test(raw) ? raw : null,
+            kitsu: raw && raw.startsWith('kitsu:') ? raw.slice('kitsu:'.length).trim() : null
+        };
+    });
+
+    // Una query sola per tutti gli IMDb da risolvere. Un id già TMDB non si chiede a nessuno.
+    const imdbDaRisolvere = [...new Set(
+        righe.filter(r => !r.tmdbId && !tmdbIdDaItemId(r.raw) && r.imdb).map(r => r.imdb)
+    )];
+    let mappaImdb = new Map();
+    if (imdbDaRisolvere.length > 0) {
+        try {
+            const letto = await lookupImdb(imdbDaRisolvere);
+            if (letto instanceof Map) mappaImdb = letto;
+            else if (letto && typeof letto === 'object') mappaImdb = new Map(Object.entries(letto));
+        } catch (_err) {
+            mappaImdb = new Map();
+        }
+    }
+
+    const mappaKitsu = new Map();
+    for (const riga of righe) {
+        if (!riga.kitsu || riga.tmdbId) continue;
+        try {
+            const trovato = await lookupKitsu(riga.kitsu);
+            if (trovato) mappaKitsu.set(riga.kitsu, trovato);
+        } catch (_err) {}
+    }
+
+    const visioni = [];
+    const watchlist = [];
+    const fuoriCanone = [];
+    const conteggi = { itemLetti: elenco.length, nonMappati: 0, visioni: 0, watchlist: 0, fuoriCanone: 0 };
+
+    for (const riga of righe) {
+        if (riga.item.mapped === false) conteggi.nonMappati++;
+
+        if (!riga.raw) {
+            fuoriCanone.push({ itemId: riga.itemIdOriginale || null, name: riga.nome, motivo: 'id-assente' });
+            continue;
+        }
+        if (PREFISSI_NON_TITOLO.test(riga.raw)) {
+            fuoriCanone.push({ itemId: riga.itemIdOriginale || riga.raw, name: riga.nome, motivo: 'segnaposto-profilo' });
+            continue;
+        }
+
+        let tmdbId = riga.tmdbId || tmdbIdDaItemId(riga.raw);
+        let tipo = riga.tipo;
+        if (!tmdbId && riga.imdb && mappaImdb.has(riga.imdb)) {
+            tmdbId = normalizeSeedId(mappaImdb.get(riga.imdb));
+        }
+        if (!tmdbId && riga.kitsu && mappaKitsu.has(riga.kitsu)) {
+            const mappato = mappaKitsu.get(riga.kitsu);
+            const valore = mappato && typeof mappato === 'object' ? mappato.tmdbId : mappato;
+            tmdbId = normalizeSeedId(valore);
+            const tipoMappato = mappato && typeof mappato === 'object' ? mappato.type : null;
+            if (tipoMappato) tipo = toSeedMediaType(tipoMappato);
+        }
+
+        if (!tmdbId) {
+            const motivo = riga.kitsu ? 'kitsu-senza-mappa'
+                : riga.imdb ? 'imdb-non-mappato'
+                : 'id-non-risolto';
+            fuoriCanone.push({ itemId: riga.itemIdOriginale || riga.raw, name: riga.nome, motivo });
+            continue;
+        }
+
+        if (riga.visione) {
+            visioni.push({ itemId: riga.itemIdOriginale || riga.raw, tmdbId, tipo, at: riga.at, visioni: riga.visioni });
+        } else if (riga.item.removed !== true) {
+            // In watchlist si entra solo se il titolo è ancora lì: un'aggiunta rimossa
+            // non è un'aggiunta. Una VISIONE invece resta, anche se il titolo è uscito.
+            watchlist.push({
+                itemId: riga.itemIdOriginale || riga.raw,
+                tmdbId,
+                tipo,
+                at: getSeedTimestamp(riga.item._mtime, riga.item.addedAt, riga.item.createdAt)
+            });
+        }
+    }
+
+    conteggi.visioni = visioni.length;
+    conteggi.watchlist = watchlist.length;
+    conteggi.fuoriCanone = fuoriCanone.length;
+
+    return { visioni, watchlist, fuoriCanone, conteggi };
 }
 
 /**
@@ -91,7 +304,7 @@ async function risolviAddonUuid({ userId, user }) {
  * @param {string} [params.medium] - 'movie' o 'tv'/'series'
  * @param {string} [params.mediaType] - Alias di medium per compatibilità
  * @param {Object} [params.user] - Dati utente opzionali per addonUuid
- * @returns {Promise<{ seeds: Map<string, number>, tipi: Map<string, string>, counts: { loved: number, liked: number, watched: number, library: number }, ultimaVisione: Map<string, number> }>}
+ * @returns {Promise<{ seeds: Map<string, number>, tipi: Map<string, string>, counts: { loved: number, liked: number, watched: number, library: number }, ultimaVisione: Map<string, number>, plays: Map<string, number>, fuoriCanone: Array<{itemId: string|null, name: string|null, motivo: string}>, conteggiLibreria: { itemLetti: number, nonMappati: number, visioni: number, watchlist: number, fuoriCanone: number } }>}
  * `tipi` (Ticket 17): id -> 'loved' | 'liked' | 'library' | 'watched'. Il tipo e' un DATO, non un
  * numero da indovinare: prima `convertiSemiPerGrafo` lo deduceva dal peso con soglie cablate
  * (`w >= 4 -> loved`), che e' la ragione per cui il ticket 02 ha dovuto smettere di mandare il peso.
@@ -118,7 +331,15 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
     try {
         const HistoryModel = getHistoryModel();
         if (HistoryModel?.db && HistoryModel.db.readyState !== 1) {
-            return { seeds: new Map(), tipi: new Map(), counts: { loved: 0, liked: 0, watched: 0, library: 0 }, ultimaVisione: new Map(), plays: new Map() };
+            return {
+                seeds: new Map(),
+                tipi: new Map(),
+                counts: { loved: 0, liked: 0, watched: 0, library: 0 },
+                ultimaVisione: new Map(),
+                plays: new Map(),
+                fuoriCanone: [],
+                conteggiLibreria: { itemLetti: 0, nonMappati: 0, visioni: 0, watchlist: 0, fuoriCanone: 0 }
+            };
         }
         // Stessa regola di `reader.js`: con i modi accesi la storia è in `global`.
         const { contestoCronologia } = require('./reader');
@@ -164,21 +385,60 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
     }
 
     // Regola esplicita: se il profilo non ha cronologia reale, resta freddo (niente lettura libreria)
+    let letturaLibreria = { visioni: [], watchlist: [], fuoriCanone: [], conteggi: { itemLetti: 0, nonMappati: 0, visioni: 0, watchlist: 0, fuoriCanone: 0 } };
     if (profiloHaCronologiaReale(historyDocs)) {
         try {
             const addonUuid = await risolviAddonUuid({ userId, user });
             if (addonUuid) {
                 const LibraryModel = getLibraryModel();
+                // Non si filtra più su `removed: false` né su `tmdbId` esistente: entrambe
+                // le condizioni buttavano via visioni vere (44 delle 51 visioni di
+                // produzione sono su item `removed: true`, e 27 su id non-TMDB). Si legge
+                // ciò che può portare un fatto di visione, la decisione sta in
+                // `visioniDaItemsLibreria`.
                 const libraryDocs = await LibraryModel.find({
                     addonUuid,
-                    removed: { $ne: true },
-                    tmdbId: { $exists: true, $ne: null }
+                    $or: [
+                        { tmdbId: { $exists: true, $ne: null } },
+                        { 'state.timesWatched': { $gt: 0 } },
+                        { 'state.flaggedWatched': 1 },
+                        { 'state.watched': { $exists: true, $nin: [null, ''] } },
+                        { itemId: { $regex: /^(tt\d|kitsu:|tmdb:)/ } }
+                    ]
                 }).lean();
-                for (const lib of Array.isArray(libraryDocs) ? libraryDocs : []) {
-                    if (toSeedMediaType(lib.type) !== targetType) continue;
-                    const id = normalizeSeedId(lib.tmdbId);
+                letturaLibreria = await visioniDaItemsLibreria(libraryDocs);
+
+                for (const visione of letturaLibreria.visioni) {
+                    if (toSeedMediaType(visione.tipo) !== targetType) continue;
+                    const id = normalizeSeedId(visione.tmdbId);
                     if (!id) continue;
-                    keepMostRecentSeed(buckets.library, id, getSeedTimestamp(lib._mtime, lib.addedAt, lib.createdAt));
+                    keepMostRecentSeed(buckets.watched, id, Number(visione.at) || 0);
+                    // La data è quella che Stremio dichiara (`state.lastWatched`): se non
+                    // c'è, l'id resta un seme ma senza età — una data non si inventa.
+                    if (Number(visione.at) > 0) keepMostRecentSeed(ultimaVisione, id, Number(visione.at));
+                    const dichiarate = Number(visione.visioni);
+                    if (Number.isFinite(dichiarate) && dichiarate > 0) {
+                        plays.set(id, Math.max(plays.get(id) || 1, dichiarate));
+                    } else if (!plays.has(id)) {
+                        plays.set(id, 1);
+                    }
+                }
+
+                for (const aggiunta of letturaLibreria.watchlist) {
+                    if (toSeedMediaType(aggiunta.tipo) !== targetType) continue;
+                    const id = normalizeSeedId(aggiunta.tmdbId);
+                    if (!id) continue;
+                    keepMostRecentSeed(buckets.library, id, aggiunta.at || 0);
+                }
+
+                if (letturaLibreria.fuoriCanone.length > 0) {
+                    console.warn(`[Semi] ${letturaLibreria.fuoriCanone.length} item di libreria fuori canone ` +
+                        `(id non risolti, dichiarati e non contati come semi): ` +
+                        letturaLibreria.fuoriCanone.slice(0, 5).map(x => `${x.itemId || '?'}(${x.motivo})`).join(', '));
+                }
+                if (letturaLibreria.conteggi.nonMappati > 0) {
+                    console.warn(`[Semi] ${letturaLibreria.conteggi.nonMappati} item con mapped:false in libreria ` +
+                        `(${letturaLibreria.conteggi.visioni} visti letti da Stremio)`);
                 }
             }
         } catch (_e) {}
@@ -216,7 +476,18 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
         }
     }
 
-    return { seeds, tipi, counts, ultimaVisione, plays };
+    return {
+        seeds,
+        tipi,
+        counts,
+        ultimaVisione,
+        plays,
+        // Dichiarazioni, non silenzi: gli item di libreria che non entrano nel canone
+        // (`tt…` senza mappatura, `kitsu:…` senza mappa, segnaposto di profilo) e i
+        // conteggi che li riguardano. Prima sparivano senza che nessuno lo sapesse.
+        fuoriCanone: letturaLibreria.fuoriCanone,
+        conteggiLibreria: letturaLibreria.conteggi
+    };
 }
 
 const collectRealSeeds = semiDi;
@@ -232,5 +503,7 @@ module.exports = {
     toSeedMediaType,
     normalizeSeedId,
     getSeedTimestamp,
-    keepMostRecentSeed
+    keepMostRecentSeed,
+    visioniDaItemsLibreria,
+    tmdbIdDaItemId
 };

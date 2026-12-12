@@ -25,7 +25,8 @@ const {
     toSeedMediaType,
     normalizeSeedId,
     getSeedTimestamp,
-    keepMostRecentSeed
+    keepMostRecentSeed,
+    visioniDaItemsLibreria
 } = require('./seeds');
 
 const {
@@ -51,6 +52,9 @@ const {
 
 const identity = require('./identity');
 const { contestoDi } = require('../profile/context');
+// Lo stato di visione di Stremio è un fatto della libreria: si legge qui, in un posto
+// solo (`state`, con fallback ai campi vecchi), e lo usano semi e riconciliazione.
+const stremioState = require('./stremioState');
 
 async function resolveLibraryContext(input = {}) {
     const ctx = await contestoDi(input);
@@ -117,6 +121,13 @@ module.exports = {
     normalizeSeedId,
     getSeedTimestamp,
     keepMostRecentSeed,
+    visioniDaItemsLibreria,
+
+    // Stato di visione Stremio (fonte unica)
+    leggiStatoStremio: (...args) => stremioState.leggiStatoStremio(...args),
+    eVisioneStremio: (...args) => stremioState.eVisioneStremio(...args),
+    eVisioneCompletata: (...args) => stremioState.eVisioneCompletata(...args),
+    stremioState,
 
     // Porta di lettura e gestione libreria / watchlist / cronologia
     WATCHLIST_PAGE_SIZE,

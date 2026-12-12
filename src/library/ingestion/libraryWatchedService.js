@@ -32,6 +32,7 @@ const UserLibraryItem = require('../models/UserLibraryItem');
 const { stremioClient } = require('../../stremio');
 const LibrarySyncService = require('./LibrarySyncService');
 const libraryIdentity = require('../identity');
+const { eVisioneCompletata } = require('../stremioState');
 
 /** Stremio accetta `datastorePut` a blocchi: stesso limite già usato dal riordino. */
 const STREMIO_PUSH_CHUNK_SIZE = 100;
@@ -56,6 +57,11 @@ function normalizeItemKey(rawId) {
  * Un item è "visto" quando lo stato Stremio lo dice: riproduzione completata
  * (`timesWatched > 0`) o marcatura manuale (`flaggedWatched === 1`).
  *
+ * La lettura dello stato sta in un posto solo (`stremioState`), che legge `state` e
+ * ripiega sui campi di primo livello dei documenti vecchi: prima qui si leggeva solo
+ * `item.state`, quindi un documento importato con `timesWatched` al primo livello non
+ * risultava mai visto.
+ *
  * Vale per film, serie e anime: per le serie `timesWatched` è la serie intera,
  * non la singola puntata, quindi la protezione del Continue Watching è intrinseca.
  *
@@ -63,11 +69,7 @@ function normalizeItemKey(rawId) {
  * @returns {boolean}
  */
 function isWatchedItem(item) {
-    const state = item && item.state;
-    if (!state || typeof state !== 'object') return false;
-    const timesWatched = Number(state.timesWatched);
-    if (Number.isFinite(timesWatched) && timesWatched > 0) return true;
-    return Number(state.flaggedWatched) === 1;
+    return eVisioneCompletata(item);
 }
 
 /**

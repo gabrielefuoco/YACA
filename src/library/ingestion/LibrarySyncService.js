@@ -6,6 +6,7 @@ const { isAnimeContent } = require('../../anime');
 const { resolvePoster } = require('../../posters/posterResolver');
 const { normalizeLegacyPosterHost, normalizeLibraryId } = require('../identity');
 const { refreshLibraryPoster } = require('../../posters/libraryPosterRefresh');
+const { eVisioneStremio, fondiStatoStremio } = require('../stremioState');
 let animeMappingStore = null;
 try {
     animeMappingStore = require('../../anime').animeMappingStore;
@@ -385,12 +386,22 @@ class LibrarySyncService {
             const seen = new Map();
             const toDeleteIds = [];
             const legacyIds = [];
+            // La riconciliazione sceglie il documento attivo e cancella il rimosso. Ma il
+            // FATTO di visione può vivere proprio sul documento rimosso (Stremio scrive
+            // `state.timesWatched` lì): prima di eliminarlo lo stato di visione si porta
+            // sul documento che resta, altrimenti `removed` cancella una visione vera.
+            const statiDaTravasare = new Map();
 
             for (const item of items) {
                 const key = String(item.itemId || item._id).trim();
                 if (!key) continue;
 
                 if (seen.has(key)) {
+                    const primario = seen.get(key);
+                    if (!eVisioneStremio(primario) && eVisioneStremio(item)) {
+                        primario.state = fondiStatoStremio(primario.state, item.state);
+                        statiDaTravasare.set(key, primario);
+                    }
                     toDeleteIds.push(item._id);
                 } else {
                     seen.set(key, item);
@@ -409,6 +420,13 @@ class LibrarySyncService {
                     { _id: { $in: legacyIds } },
                     [{ $set: { itemId: { $toString: '$_id' } } }]
                 );
+            }
+
+            if (statiDaTravasare.size > 0) {
+                for (const primario of statiDaTravasare.values()) {
+                    await raw.updateOne({ _id: primario._id }, { $set: { state: primario.state } });
+                }
+                console.log(`[LibrarySync] Stato di visione preservato su ${statiDaTravasare.size} item consolidati`);
             }
 
             if (toDeleteIds.length > 0) {

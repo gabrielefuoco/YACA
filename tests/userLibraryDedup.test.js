@@ -141,6 +141,79 @@ describe('User Library Deduplication & Poster Resolution', () => {
             expect(mockSingleItem.save).not.toHaveBeenCalled();
             expect(rawDeleteSpy).not.toHaveBeenCalled();
         });
+
+        test('la riconciliazione non porta via una visione: lo stato del documento scartato passa sul primario', async () => {
+            // Stremio scrive `state.timesWatched` sul documento che si vede, e la
+            // riconciliazione tiene il NON rimosso: se la visione vive sul rimosso,
+            // cancellarlo la faceva sparire (nella libreria di produzione 44 delle 51
+            // visioni stanno su item `removed: true`).
+            const primarioAttivo = {
+                _id: 'doc-attivo',
+                itemId: 'tmdb:1420',
+                mapped: true,
+                removed: false,
+                name: 'New Girl',
+                state: { timesWatched: 0, flaggedWatched: 0, lastWatched: null },
+                _mtime: new Date('2026-07-01')
+            };
+            const duplicatoRimosso = {
+                _id: 'doc-rimosso',
+                itemId: 'tmdb:1420',
+                mapped: false,
+                removed: true,
+                name: 'New Girl',
+                state: { timesWatched: 16, flaggedWatched: 0, lastWatched: '2026-12-11T22:46:35.437Z', watched: 'tt1826940:1:14:14:eJ' },
+                _mtime: new Date('2026-06-01')
+            };
+
+            jest.spyOn(UserLibraryItem, 'find').mockReturnValue({
+                sort: jest.fn().mockResolvedValue([primarioAttivo, duplicatoRimosso])
+            });
+            const rawDeleteSpy = jest.spyOn(UserLibraryItem.collection, 'deleteMany').mockResolvedValue({ deletedCount: 1 });
+            const rawUpdateOneSpy = jest.spyOn(UserLibraryItem.collection, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
+            jest.spyOn(UserLibraryItem.collection, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+
+            const removedCount = await LibrarySyncService.deduplicateUserLibrary('mock-addon-uuid');
+
+            expect(removedCount).toBe(1);
+            // Il fatto di visione viaggia sul documento che resta.
+            expect(rawUpdateOneSpy).toHaveBeenCalledWith(
+                { _id: 'doc-attivo' },
+                { $set: { state: expect.objectContaining({ timesWatched: 16, lastWatched: '2026-12-11T22:46:35.437Z' }) } }
+            );
+            // Il duplicato viene comunque eliminato: si conserva il fatto, non il record.
+            expect(rawDeleteSpy).toHaveBeenCalledWith({ _id: { $in: ['doc-rimosso'] } });
+        });
+
+        test('se il primario ha già la visione, lo stato non viene riscritto', async () => {
+            const primarioVisto = {
+                _id: 'doc-1',
+                itemId: 'tmdb:10',
+                mapped: true,
+                removed: false,
+                state: { timesWatched: 2, lastWatched: '2026-12-11T22:46:35.437Z' },
+                _mtime: new Date('2026-07-01')
+            };
+            const duplicatoVuoto = {
+                _id: 'doc-2',
+                itemId: 'tmdb:10',
+                mapped: false,
+                removed: true,
+                state: { timesWatched: 0 },
+                _mtime: new Date('2026-06-01')
+            };
+
+            jest.spyOn(UserLibraryItem, 'find').mockReturnValue({
+                sort: jest.fn().mockResolvedValue([primarioVisto, duplicatoVuoto])
+            });
+            jest.spyOn(UserLibraryItem.collection, 'deleteMany').mockResolvedValue({ deletedCount: 1 });
+            const rawUpdateOneSpy = jest.spyOn(UserLibraryItem.collection, 'updateOne').mockResolvedValue({ modifiedCount: 0 });
+            jest.spyOn(UserLibraryItem.collection, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+
+            await LibrarySyncService.deduplicateUserLibrary('mock-addon-uuid');
+
+            expect(rawUpdateOneSpy).not.toHaveBeenCalled();
+        });
     });
 
     describe('3. Idempotenza del Sync', () => {
