@@ -927,6 +927,9 @@ def calcola_sim_affinity(righe: np.ndarray, W: sp.csr_matrix) -> np.ndarray:
     return np.clip(S, 0.0, 1.0)
 
 
+_ULTIMA_S: np.ndarray | None = None
+
+
 def calcola_sim_grafo(righe: np.ndarray, W: sp.csr_matrix, pct: float = 99.0) -> np.ndarray:
     """Similarità fra semi presa **direttamente dagli archi del grafo**, non dalle borse di vicini.
 
@@ -1459,6 +1462,55 @@ def _enforce_min_pair(S: np.ndarray, members: list[int], min_pair: float) -> lis
         else:
             g2.append(members[idx])
     return _enforce_min_pair(S, sorted(g1), min_pair) + _enforce_min_pair(S, sorted(g2), min_pair)
+
+
+def cluster_ancore(
+    S: np.ndarray,
+    tipi: Sequence[Any],
+    tau: float = 0.16,
+    tau_membro_medio: float = 0.06,
+) -> tuple[list[list[int]], list[int]]:
+    """Righe per ancora (Greedy Star Cover): nessun partizionamento globale.
+
+    PERCHE' ESISTE. Con 20-47 semi il Correlation Clustering chiede una clique su un sottografo sparso
+    al 7,8% e produce 1-2 cluster. Una riga e' invece "un seme forte e i suoi fratelli entro tau":
+    e' il modo in cui un umano costruisce gli scaffali, non richiede il MILP, non richiede la guardia
+    e non lascia nessuno fuori per costruzione (chi resta senza fratelli e' un singleton onesto).
+    """
+    n = S.shape[0]
+    if n < 2:
+        return [], list(range(n))
+
+    def _prio(spec: Any) -> int:
+        tf = _tipo_forte(spec)
+        if tf == "loved":
+            return 0
+        if tf == "liked":
+            return 1
+        return 3 if _seme_solo_library(spec) else 2
+
+    deg = ((S >= tau).sum(axis=1) - 1).astype(int)
+    ordine = sorted(range(n), key=lambda i: (_prio(tipi[i]), -int(deg[i]), i))
+    usati: set[int] = set()
+    valid: list[list[int]] = []
+    isolated: list[int] = []
+    for ancora in ordine:
+        if ancora in usati:
+            continue
+        cand = [j for j in range(n) if j != ancora and j not in usati and float(S[ancora, j]) >= tau]
+        cand.sort(key=lambda j: (-float(S[ancora, j]), j))
+        gruppo = [ancora]
+        for j in cand:
+            if len(gruppo) == 1 or float(S[j, gruppo].mean()) >= tau_membro_medio:
+                gruppo.append(j)
+        if len(gruppo) >= 2:
+            usati.update(gruppo)
+            valid.append(sorted(gruppo))
+        else:
+            usati.add(ancora)
+            isolated.append(ancora)
+    valid.sort(key=lambda g: (-len(g), g[0]))
+    return valid, sorted(isolated)
 
 
 def cluster_correlation(
@@ -2141,11 +2193,34 @@ def clusters(
         S = calcola_sim_grafo(righe_arr, W_aff)
     elif metrica == "ppr-rarita":
         S = calcola_sim_ppr_rarita(righe_arr, W_aff)
-    elif metrica == "antihub":
+    elif metrica in ("antihub", "ancore"):
         S = calcola_sim_grafo_antihub(righe_arr, W_aff)
     else:
         S = calcola_sim_affinity(righe_arr, W_aff)
     _debug_cluster("metrica", tipo=metrica, scala="p99" if metrica == "grafo" else "-")
+    global _ULTIMA_S
+    _ULTIMA_S = S   # la consistenza usata da selezione/MMR deve essere QUELLA della metrica attiva
+
+    # DUE REGOLE MINIME (niente parametri nuovi), prima dei vincoli di collection.
+    # (a) TESTA-TESTA: due titoli entrambi di testa di popolarita' non fanno un interesse. Che mezzo
+    #     canone guardi sia Oppenheimer sia Avengers dice che sono popolari, non che siano lo stesso
+    #     gusto: e' l'unico merge sbagliato che restava. Si azzera solo la coppia, non le righe.
+    # (b) STESSO TITOLO NORMALIZZATO nello stesso medium (Scrubs 2001 vs 2026): legame forzato.
+    try:
+        _m = K.metadati()
+        # NB: la regola "testa-testa" (due titoli entrambi popolari non fanno un interesse) e' stata
+        # provata e RITIRATA: sul profilo reale azzera anche American History X + Leon e Flow + Il robot
+        # selvaggio, perche' quasi tutti i film del profilo stanno in testa. Non e' la leva giusta.
+        _tit = _m.get("TIT")
+        if _tit is not None:
+            _tn = [_norm_titolo(_tit[int(r)]) for r in righe_arr]
+            S = np.array(S, copy=True)
+            for _i in range(len(_tn)):
+                for _j in range(_i + 1, len(_tn)):
+                    if _tn[_i] and _tn[_i] == _tn[_j]:
+                        S[_i, _j] = S[_j, _i] = 1.0
+    except Exception:
+        pass
 
     # VINCOLO LOCALE SULLE COLLECTION: due film della stessa saga devono stare insieme, sempre.
     # E' un vincolo sull'arco (S_ij = 1.0), non un moltiplicatore globale: il moltiplicatore x3/x6
@@ -2168,12 +2243,18 @@ def clusters(
         isolated = []
         _debug_cluster("partizionatore", tipo="leiden-cpm", comunita=[len(c) for c in valid])
     else:
-        valid, isolated = cluster_correlation(
-            S,
-            theta=theta_val,
-            milp_max_comp=milp_max_comp,
-            min_pair_guard=min_pair_guard,
-        )
+        if metrica == "ancore":
+            valid, isolated = cluster_ancore(
+                S, tipi if tipi is not None else [None] * len(righe_arr),
+                tau=float(_param("CLUSTERING_ANCORE_TAU", 0.16)),
+            )
+        else:
+            valid, isolated = cluster_correlation(
+                S,
+                theta=theta_val,
+                milp_max_comp=milp_max_comp,
+                min_pair_guard=min_pair_guard,
+            )
 
     _debug_cluster(
         "clustering",
@@ -2187,7 +2268,7 @@ def clusters(
 
     # 2b. Ticket 12: Pre-merge sulle saghe (union-find su COLL > 0, senza permesso alla coesione)
     coll_righe = coll[righe_arr] if coll is not None else None
-    if bool(_param("CLUSTERING_PREMERGE_SAGHE", True)) and coll_righe is not None:
+    if metrica != "ancore" and bool(_param("CLUSTERING_PREMERGE_SAGHE", True)) and coll_righe is not None:
         valid, isolated, saga_merged_idx = premerge_saghe_senza_coesione(valid, isolated, coll_righe)
     else:
         saga_merged_idx = set()
@@ -2221,6 +2302,36 @@ def clusters(
             _debug_cluster("ibrido", soglia=soglia_ibr,
                            recuperati=len(isolated) - len(restano), restano=len(restano))
             isolated = restano
+
+    # DOPPIO LUCCHETTO DI CATALOGO (solo semi FREDDI, solo aggancio a cluster esistenti).
+    # Il catalogo non decide mai da solo: entra solo se il seme e' recente o quasi senza archi, stesso
+    # medium/formato, e la similarita' keyword e' >= soglia. Mai per creare cluster nuovi.
+    if isolated and metrica in ("ancore", "antihub") and bool(_param("CLUSTERING_LUCCHETTO_FREDDI", True)):
+        _anni = K.metadati().get("ANNO")
+        if _anni is not None and valid:
+            _car = _carica_tfidf_keywords()
+            if _car is not None:
+                _names, _X = _car
+                _sub = _X[np.asarray(righe_arr, dtype=np.int64)]
+                _nn = np.sqrt(np.asarray(_sub.multiply(_sub).sum(axis=1)).ravel()); _nn[_nn <= 0] = 1.0
+                _X = (sp.diags(1.0 / _nn) @ _sub).tocsr()
+                _soglia_kw = float(_param("CLUSTERING_LUCCHETTO_SOGLIA", 0.20))
+                _annate = np.asarray(_anni)[righe_arr]
+                _restano: list[int] = []
+                for _iso in isolated:
+                    _freddo = int(_annate[_iso]) >= 2025
+                    if not _freddo:
+                        _restano.append(_iso); continue
+                    _migliore, _val = None, 0.0
+                    for _g in valid:
+                        _v = float(np.mean([float(_X[_iso].multiply(_X[_j]).sum()) for _j in _g]))
+                        if _v > _val: _migliore, _val = _g, _v
+                    if _migliore is not None and _val >= _soglia_kw:
+                        _migliore.append(_iso)
+                    else:
+                        _restano.append(_iso)
+                _debug_cluster("lucchetto-freddi", recuperati=len(isolated) - len(_restano), restano=len(_restano))
+                isolated = _restano
 
     # SOCCORSO DI CATALOGO: il seme resta isolato perche' nessun suo vicino forte e' a sua volta un seme?
     # Allora lo si aggancia per GENERE (keyword TMDB), non per co-visualizzazione. Misurato a occhio dal
@@ -2436,7 +2547,7 @@ def clusters(
                 and m_type == "movie"
                 and (not split_anime or _contiene_stessa_saga(m_indices, coll_righe))
             )
-            if not unito_per_saga_med and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
+            if metrica != "ancore" and not unito_per_saga_med and not _cluster_ammesso(S, m_indices, tipi, coh_pair_min, coh_min, coh_lib_min):
                 continue
 
             m_sorted = sorted(m_indices, key=lambda idx: (-plays_arr[idx], _eta_ordinabile(eta_arr[idx])))
@@ -2930,10 +3041,13 @@ def scaffali(
                 cap=cap,
             )
 
-        # 2. Calcolo consistenza intra-cluster via coseno gratuito da W_aff
+        # 2. Consistenza intra-cluster: si usa la matrice S DELLA METRICA ATTIVA, non la borsa.
+        # Prima qui si ricalcolava sempre `calcola_sim_affinity` (borsa): la selezione greedy e MMR
+        # ordinavano quindi con la borsa anche quando il clustering usava grafo/antihub, e i due Avatar
+        # tornavano a 0,18 nella fase che sceglie le righe. La borsa resta solo come ripiego.
         if W_aff is None:
             W_aff = carica_matrice_affinita()
-        S = calcola_sim_affinity(righe_arr, W_aff)
+        S = _ULTIMA_S if _ULTIMA_S is not None else calcola_sim_affinity(righe_arr, W_aff)
 
         for sh in eligible:
             sz = len(sh.seeds_indices)

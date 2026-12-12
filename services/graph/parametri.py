@@ -673,6 +673,22 @@ SCHEDA = [
      "non e' stata ancora esplorata, e finche' non lo e' vale come ipotesi.",
      "non ancora misurata"),
 
+    ("CLUSTERING_ANCORE_TAU", 0.16, "DICHIARATO",
+     "Raggio della 'riga per ancora': un seme forte assorbe i fratelli con similarita' >= tau. Con la "
+     "metrica 'ancore' non servono MILP, premerge, staple-diet ne' guardia: chi resta senza fratelli e' "
+     "un singleton onesto (loved/liked) o non produce riga (library isolata).",
+     "previsione su profilo reale, handoff senior 12/12/2026"),
+
+    ("CLUSTERING_LUCCHETTO_FREDDI", True, "DICHIARATO",
+     "Il catalogo aggancia al massimo i semi FREDDI (anno >= 2025) a cluster gia' esistenti, e solo se la "
+     "similarita' keyword e' sopra soglia. Non crea mai cluster e non fonde: il one-shot che lo lasciava "
+     "agire sui titoli caldi uni' Oppenheimer con Avengers.",
+     "one-shot del 12/12/2026"),
+
+    ("CLUSTERING_LUCCHETTO_SOGLIA", 0.20, "INVENTATO",
+     "Coseno keyword medio fra seme freddo e membri del cluster ospite. Da tarare.",
+     "non misurata"),
+
     ("CLUSTERING_METRICA", "grafo", "MISURATO",
      "'borsa' = coseno fra le borse dei top-100 vicini (comportamento storico). 'grafo' = pesi veri "
      "degli archi, simmetrizzati con max e riportati su [0,1] col 99o percentile. Serve a provare il "
