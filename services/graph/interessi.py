@@ -3736,7 +3736,7 @@ def scaffali(
                 _sa, _sb = all_served[_a], all_served[_b]
                 _semi_u = list(dict.fromkeys(list(_sa.seeds_indices) + list(_sb.seeds_indices)))
                 _recs = engine.raccomanda_multi(
-                    [_semi_riga(_semi_u)], cap=60, medium=_sa.medium,
+                    [_semi_riga(_semi_u)], cap=lunghezza_riga, medium=_sa.medium,
                     esclusi=[chiavi[int(i)] for i in _semi_u if 0 <= int(i) < len(chiavi)],
                 )
                 _tit = _diversifica_titoli(engine, _recs[0], lunghezza_riga, titoli_testo=titles)
