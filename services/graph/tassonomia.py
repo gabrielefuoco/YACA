@@ -1,21 +1,27 @@
-"""tassonomia.py — Vocabolario controllato a 36 voci e motore di naming a tre regole (Ticket 07).
+"""tassonomia.py — Vocabolario controllato di voci tematiche e motore di naming (Ticket 07 + v4).
 
 PERCHÉ ESISTE.
 Le euristiche legacy generavano nomi fragili basati su percentuali numeriche («87% Dramma») o
 sulla sola copertura maggioritaria dei semi, che su cluster piccoli produceva falsi positivi
 (es. {House of the Dragon, Wonder Man} -> «Sitcom animate»).
-Questo modulo orchestra il naming deterministico a tre regole in ordine, con astensione onesta:
-1. Regola 1 (keyword condivise): ispeziona i primi 8 titoli serviti della riga e compone il nome
-   da 1-2 keyword condivise (>= 30% con evidenza dai semi, >= 40% con sola evidenza dai titoli,
-   min 3 titoli) ordinate per copertura, IDF e brevità tramite la mappa curata in `etichette_kw.py`;
-2. Regola 2 (tassonomia calibrata, §E.16 / §E.17): se la Regola 1 si astiene, valuta `TASSONOMIA_36`
-   sui SEMI del cluster e sui TITOLI SERVIITI della riga (p-value combinati con Fisher) con test
-   binomiale esatto, correzione di Bonferroni, margine >= 1.20 e confidenza >= 0.80;
-3. Regola 3 (astensione): fallback trasparente «Perché hai visto <2-3 titoli>».
+Questo modulo orchestra il naming deterministico, con astensione onesta. QUATTRO fonti, UNA sola
+classifica: si sceglie per copertura dei titoli in testa, poi per specificità, poi per confidenza
+(la revisione del 13/12/2026 ha tolto l'ordine fisso: una keyword al 37% non deve battere una
+voce tassonomica all'87% solo perché la regola viene prima):
+0. `saga`: la collezione TMDB del franchise, se i semi sono quel franchise e almeno un titolo
+   servito lo mostra (`nomina_da_saga`);
+1. `keyword`: le keyword condivise sui primi `NAMING_KW_TOP_TITOLI` titoli serviti, rese con la
+   mappa curata di `etichette_kw.py`;
+2. `tassonomia`: le voci curate, con test binomiale su SEMI e TITOLI SERVIITI, correzione di
+   Bonferroni, margine, confidenza e le tre guardie (`firma`, due keyword distinte, coerenza con
+   i titoli serviti);
+3. `perche_hai_visto`: astensione trasparente, in due formule scelte da un CRC dei semi
+   («Perché hai visto X» / «Altri come X»), corta e deterministica.
 """
 from __future__ import annotations
 
 import math
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -28,6 +34,14 @@ from graph.etichette_kw import (
     precalcola_bg_keyword_per_fascia,
 )
 from graph.parametri import (
+    NAMING_FALLBACK_MAX_CHARS,
+    TASSONOMIA_COPERTURA_TITOLI_MIN,
+    TASSONOMIA_IDF_SINGOLA,
+    NAMING_KW_TOP_TITOLI,
+    NAMING_MAX_CHARS,
+    SAGA_QUOTA_SEMI,
+    SAGA_MIN_CHARS,
+    SAGA_SEMI_MIN,
     TASSONOMIA_ALPHA_FWER,
     TASSONOMIA_CONF_MIN,
     TASSONOMIA_MARGINE_MIN,
@@ -53,6 +67,12 @@ class TaxonomyEntry:
     min_confidence: float = 0.50
     excluded_keywords: frozenset[str] = field(default_factory=frozenset)
     excluded_languages: frozenset[str] | None = None
+    # `firma`: le keyword che portano la parte DISCRIMINANTE del nome. Se la lista non e' vuota,
+    # almeno una deve comparire nei membri. Serve ai nomi che affermano qualcosa che il resto del
+    # vocabolario non dice: «Poliziesco britannico» senza `scotland yard` / `british crime` era
+    # un nome che asseriva la nazionalita' senza averne la prova (usciva su Better Call Saul,
+    # I Soprano e Chernobyl). Vuoto = nessun vincolo (comportamento storico).
+    firma: frozenset[str] = field(default_factory=frozenset)
 
 
 # ==============================================================================
@@ -71,7 +91,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         anime=True,
     ),
     TaxonomyEntry(
-        nome="Anime romantici & slice of life",
+        nome="Anime romantici",
         tema="Animazione & Anime",
         priorita=85,
         derived_from_data=True,
@@ -118,6 +138,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"adult animation", "dark fantasy", "satire", "absurdist humor", "cartoon"}),
         anime=False,
         medium="series",
+        firma=frozenset({"adult animation"}),
     ),
 
     # --- Fantascienza & Fantasy (7 voci) ---
@@ -128,6 +149,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         derived_from_data=True,
         data_note="Derivato dai dati: warnok S3 (Star Wars, Mandalorian)",
         keywords=frozenset({"space opera", "space travel", "galaxy", "spacecraft", "star wars"}),
+        firma=frozenset({"space opera", "space travel", "galaxy", "spacecraft", "star wars"}),
     ),
     TaxonomyEntry(
         nome="Fantascienza d'invasione",
@@ -146,15 +168,16 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"post-apocalyptic future", "dystopia", "wasteland", "survival"}),
     ),
     TaxonomyEntry(
-        nome="Cyberpunk & Futuro distopico",
+        nome="Cyberpunk",
         tema="Fantascienza & Fantasy",
         priorita=80,
         derived_from_data=True,
         data_note="Derivato dai dati: 1jacobjohn S2 (Outside the Wire, Upgrade)",
         keywords=frozenset({"cyberpunk", "transhumanism", "artificial intelligence (a.i.)", "cyborg", "near future"}),
+        firma=frozenset({"cyberpunk", "cyborg", "transhumanism", "near future"}),
     ),
     TaxonomyEntry(
-        nome="Magia & Stregoneria",
+        nome="Magia e stregoneria",
         tema="Fantascienza & Fantasy",
         priorita=85,
         derived_from_data=True,
@@ -162,7 +185,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"wizard", "witch", "magic", "spell", "sorcery"}),
     ),
     TaxonomyEntry(
-        nome="Cinecomic & Supereroi",
+        nome="Supereroi",
         tema="Fantascienza & Fantasy",
         priorita=80,
         derived_from_data=True,
@@ -170,7 +193,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"superhero", "super power", "based on comic", "marvel cinematic universe (mcu)"}),
     ),
     TaxonomyEntry(
-        nome="Viaggi nel tempo & Multiverso",
+        nome="Viaggi nel tempo",
         tema="Fantascienza & Fantasy",
         priorita=80,
         derived_from_data=False,
@@ -188,15 +211,16 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"murder mystery", "whodunit", "detective", "investigation", "homicide detective"}),
     ),
     TaxonomyEntry(
-        nome="Docufiction true crime",
+        nome="True crime",
         tema="Crime, Thriller & Mistero",
         priorita=90,
         derived_from_data=True,
         data_note="Derivato dai dati: sappss S5 e 1jacobjohn S4 / S6",
         keywords=frozenset({"true crime", "crime documentary", "serial killer", "dramatization"}),
+        firma=frozenset({"true crime", "crime documentary"}),
     ),
     TaxonomyEntry(
-        nome="Spy thriller",
+        nome="Thriller di spionaggio",
         tema="Crime, Thriller & Mistero",
         priorita=85,
         derived_from_data=True,
@@ -212,7 +236,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"psychological thriller", "mental illness", "paranoia", "obsession", "hallucination"}),
     ),
     TaxonomyEntry(
-        nome="Gangster & Criminalità",
+        nome="Mafia e gangster",
         tema="Crime, Thriller & Mistero",
         priorita=75,
         derived_from_data=False,
@@ -248,7 +272,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"satire", "social satire", "political satire", "parody"}),
     ),
     TaxonomyEntry(
-        nome="Dark comedy",
+        nome="Commedia nera",
         tema="Comedy & Sitcom",
         priorita=70,
         derived_from_data=True,
@@ -283,6 +307,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         data_note="Derivato dai dati: hammers-lists S1 (The Good Doctor, Chicago Med, 9-1-1)",
         keywords=frozenset({"medical drama", "hospital", "doctor", "nurse", "surgery"}),
         medium="series",
+        firma=frozenset({"medical drama", "hospital", "doctor", "nurse", "surgery"}),
     ),
     TaxonomyEntry(
         nome="Thriller coreano",
@@ -383,7 +408,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         }),
     ),
     TaxonomyEntry(
-        nome="Cucina & Food",
+        nome="Cucina",
         tema="Sport & Documentari",
         priorita=80,
         derived_from_data=True,
@@ -391,7 +416,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"cooking", "culinary", "food", "chef", "restaurant", "baking", "gastronomy", "foodie", "cuisine"}),
     ),
     TaxonomyEntry(
-        nome="Motori & Corse automobilistiche",
+        nome="Motori e corse",
         tema="Sport & Documentari",
         priorita=85,
         derived_from_data=True,
@@ -399,7 +424,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"automobile", "car race", "classic cars", "car restoration"}),
     ),
     TaxonomyEntry(
-        nome="Teatro & Musical",
+        nome="Teatro e musical",
         tema="Sport & Documentari",
         priorita=85,
         derived_from_data=True,
@@ -407,7 +432,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"filmed theater", "based on play or musical", "stage musical"}),
     ),
     TaxonomyEntry(
-        nome="Fede & Spiritualità",
+        nome="Fede e spiritualità",
         tema="Sport & Documentari",
         priorita=80,
         derived_from_data=True,
@@ -425,7 +450,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         languages=frozenset({"hi", "te", "ta", "kn", "ml"}),
     ),
     TaxonomyEntry(
-        nome="Western contemporaneo & Frontiera",
+        nome="Western contemporaneo",
         tema="Drama & Internazionale",
         priorita=85,
         derived_from_data=True,
@@ -442,7 +467,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         medium="movie",
     ),
     TaxonomyEntry(
-        nome="Action comedy & Avventura",
+        nome="Commedia d'azione",
         tema="Comedy & Sitcom",
         priorita=80,
         derived_from_data=True,
@@ -451,7 +476,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         medium="movie",
     ),
     TaxonomyEntry(
-        nome="Mostri & Creature",
+        nome="Mostri e creature",
         tema="Fantascienza & Fantasy",
         priorita=85,
         derived_from_data=True,
@@ -469,12 +494,13 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         medium="movie",
     ),
     TaxonomyEntry(
-        nome="Samurai & Jidaigeki",
+        nome="Samurai e jidaigeki",
         tema="Drama & Internazionale",
         priorita=85,
         derived_from_data=True,
         data_note="Derivato dai dati: drammi storici feudali giapponesi (Shōgun, Sanjuro, La sfida del samurai, Rurouni Kenshin)",
         keywords=frozenset({"samurai", "jidaigeki", "bakumatsu", "feudal japan", "swordplay", "katana", "ronin"}),
+        firma=frozenset({"samurai", "jidaigeki", "ronin"}),
     ),
     TaxonomyEntry(
         nome="Poliziesco britannico",
@@ -484,9 +510,14 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         data_note="Derivato dai dati: serie poliziesche e procedurali UK (Vera, Unforgotten, Happy Valley, McDonald & Dodds)",
         keywords=frozenset({"police detective", "police procedural", "murder investigation", "british crime", "scotland yard"}),
         medium="series",
+        # `british crime` non esiste nel vocabolario del canone: la firma reale e' `scotland yard`.
+        # Se nemmeno quella c'e', il nome non si usa — meglio «Crime» o l'astensione di un nome
+        # che afferma «britannico» su Chernobyl e I Soprano.
+        firma=frozenset({"scotland yard", "british crime"}),
+        countries=frozenset({"GB"}),
     ),
     TaxonomyEntry(
-        nome="Dramma & Romance LGBTQ+",
+        nome="Storie LGBTQ+",
         tema="Drama & Internazionale",
         priorita=85,
         derived_from_data=True,
@@ -494,7 +525,7 @@ TASSONOMIA_36: tuple[TaxonomyEntry, ...] = (
         keywords=frozenset({"lgbt", "gay theme", "boys' love (bl)", "queer", "lesbian theme"}),
     ),
     TaxonomyEntry(
-        nome="Giallo classico & Cozy crime",
+        nome="Giallo classico",
         tema="Crime, Thriller & Mistero",
         priorita=85,
         derived_from_data=True,
@@ -545,6 +576,18 @@ def valuta_cluster(
         if (match_l / tot_langs) < 0.5:
             return False, 0.0
 
+    # 4a-bis. Filtro Paese dominante (il campo esisteva dal Ticket 07 e non veniva mai applicato:
+    # nessuna voce lo dichiarava, ma ora che lingua e paese arrivano dall'artefatto e' una prova
+    # che si puo' chiedere, e serve ai nomi che affermano una nazionalita').
+    if entry.countries:
+        paesi: dict[str, int] = cluster_evidence.get("countries", {})
+        tot_paesi = sum(paesi.values())
+        if tot_paesi == 0:
+            return False, 0.0
+        match_p = sum(cnt for p, cnt in paesi.items() if p in entry.countries)
+        if (match_p / tot_paesi) < 0.5:
+            return False, 0.0
+
     # 4b. Filtro Lingue escluse
     if entry.excluded_languages:
         langs_ex: dict[str, int] = cluster_evidence.get("languages", {})
@@ -565,6 +608,17 @@ def valuta_cluster(
             kw_counts_ex: dict[str, int] = cluster_evidence.get("kw_counts", {})
             match_ex_k = sum(kw_counts_ex.get(k, 0) for k in entry.excluded_keywords)
             if (match_ex_k / float(sz)) > 0.15:
+                return False, 0.0
+
+    # 4d. Firma: la parte discriminante del nome deve comparire nei membri
+    if entry.firma:
+        member_kws_f: list[set[str]] = cluster_evidence.get("member_kws", [])
+        if member_kws_f:
+            if not any(kws & entry.firma for kws in member_kws_f):
+                return False, 0.0
+        else:
+            kw_counts_f: dict[str, int] = cluster_evidence.get("kw_counts", {})
+            if not any(kw_counts_f.get(k, 0) > 0 for k in entry.firma):
                 return False, 0.0
 
     # 5. Copertura keyword sui membri del cluster
@@ -739,6 +793,8 @@ def nomina_cluster_calibrato(
     ev_titoli["member_kws"] = titoli
     ev_titoli.pop("kw_counts", None)
 
+    soglia_titoli = float(TASSONOMIA_COPERTURA_TITOLI_MIN)
+    conf_cap: dict[str, float] = {}
     scored: list[tuple[int, float, float, TaxonomyEntry, str]] = []
     for entry in entries_list:
         ok_seeds = m > 0 and valuta_cluster(cluster_evidence, entry)[0]
@@ -748,6 +804,8 @@ def nomina_cluster_calibrato(
 
         if entry.keywords:
             e_kws = set(entry.keywords)
+            semi_ok = False
+            cap_conf = 1.0
             p0 = float(priors_map.get((entry.nome, medium), _DEFAULT_PRIOR_FALLBACK))
             pvals: list[float] = []
             idf_eff = 0.0
@@ -756,21 +814,33 @@ def nomina_cluster_calibrato(
             # --- fonte 1: semi del cluster ---
             matched_members = 0
             idf_mass = 0.0
+            kws_semi: set[str] = set()
             if m > 0:
                 if member_kws:
                     for kws in member_kws:
                         inter = kws & e_kws
                         if inter:
                             matched_members += 1
+                            kws_semi |= inter
                             idf_mass += max(float(idf_map.get(k, 1.0)) for k in inter)
                 else:
                     kw_counts: dict[str, int] = cluster_evidence.get("kw_counts", {})
                     hits = [(k, kw_counts[k]) for k in e_kws if kw_counts.get(k, 0) > 0]
                     if hits:
                         best_k, matched_members = max(hits, key=lambda x: x[1])
+                        kws_semi.add(best_k)
                         idf_mass = matched_members * float(idf_map.get(best_k, 1.0))
                 cov = matched_members / float(m)
-                if matched_members >= 2 and cov >= entry.min_confidence:
+                # Due keyword DISTINTE, non la stessa parola generica ripetuta: e' cosi' che
+                # "detective" da solo faceva vincere «Poliziesco britannico» su una riga di
+                # Better Call Saul, House of the Dragon e Chernobyl.
+                idf_best_semi = max((float(idf_map.get(k, 1.0)) for k in kws_semi), default=0.0)
+                semi_ok = (
+                    matched_members >= 2
+                    and cov >= entry.min_confidence
+                    and (len(kws_semi) >= 2 or idf_best_semi >= TASSONOMIA_IDF_SINGOLA)
+                )
+                if semi_ok:
                     pvals.append(float(binom.sf(matched_members - 1, m, p0)))
                     idf_eff = max(idf_eff, idf_mass / float(m))
                     fonti.append("semi")
@@ -778,17 +848,45 @@ def nomina_cluster_calibrato(
             # --- fonte 2: titoli serviti della riga ---
             matched_tit = 0
             idf_mass_t = 0.0
+            kws_tit: set[str] = set()
             if t > 0:
                 for kws in titoli:
                     inter = kws & e_kws
                     if inter:
                         matched_tit += 1
+                        kws_tit |= inter
                         idf_mass_t += max(float(idf_map.get(k, 1.0)) for k in inter)
                 cov_t = matched_tit / float(t)
-                if matched_tit >= 2 and cov_t >= entry.min_confidence:
+                idf_best_tit = max((float(idf_map.get(k, 1.0)) for k in kws_tit), default=0.0)
+                # Due keyword distinte, oppure UNA parola gia' rara (IDF >= 5), oppure una
+                # copertura cosi' larga (meta' dei titoli in testa) da non aver bisogno di
+                # conferme: «{Flow, Il robot selvaggio}» con `3d animation` in 2/2 titoli e' la
+                # definizione di «Animazione per famiglie» anche con una parola sola.
+                tit_ok = (
+                    matched_tit >= 2
+                    and cov_t >= soglia_titoli
+                    and (
+                        len(kws_tit) >= 2
+                        or idf_best_tit >= TASSONOMIA_IDF_SINGOLA
+                        or cov_t >= 0.5
+                    )
+                )
+                if tit_ok:
                     pvals.append(float(binom.sf(matched_tit - 1, t, p0)))
                     idf_eff = max(idf_eff, idf_mass_t / float(t))
                     fonti.append("titoli")
+
+            # IL NOME DEVE DESCRIVERE QUELLO CHE L'UTENTE VEDE. Prima una voce poteva vincere
+            # con la sola evidenza dei SEMI: «Thriller di spionaggio» usciva con confidenza 0,99
+            # su una riga di commedie (semi: My Spy 1 e 2; titoli: Ricomincio da me, Eddie the
+            # Eagle, ...). Ora, quando i titoli serviti ci sono, una voce che non tocca la testa
+            # della riga non nomina: al massimo resta candidata con confidenza ridotta, cosi'
+            # perde il confronto con chi la testa la descrive davvero (la classifica unica
+            # pesa prima la copertura dei titoli).
+            if t > 0 and not tit_ok:
+                if not (semi_ok and matched_tit >= 1):
+                    continue
+                cap_conf = min(cap_conf, 0.70)
 
             if not pvals:
                 continue
@@ -803,8 +901,13 @@ def nomina_cluster_calibrato(
 
             score = (-math.log10(max(pval, 1e-12))) * idf_eff
             scored.append((len(pvals), score, pval, entry, "+".join(fonti)))
+            conf_cap[entry.nome] = cap_conf
         elif entry.languages:
-            # Voci basate sulla lingua (es. Cinema indiano): test binomiale sul numero di membri nella lingua
+            # Voci basate sulla lingua (es. Cinema indiano): test binomiale sul numero di membri nella lingua.
+            # La lingua da sola pero' non distingue «Thriller coreano» da «Dramma coreano»: entrambe
+            # hanno lo stesso p-value e il margine 1.20 le bocciava entrambe, quindi una riga di
+            # drama coreani restava senza nome. La copertura delle keyword della voce dice quale
+            # delle due descrive la riga, e moltiplica lo score.
             langs: dict[str, int] = cluster_evidence.get("languages", {})
             tot_langs = sum(langs.values())
             match_l = sum(cnt for l, cnt in langs.items() if l in entry.languages)
@@ -813,7 +916,14 @@ def nomina_cluster_calibrato(
             pval = float(binom.sf(match_l - 1, max(tot_langs, m), _DEFAULT_PRIOR_FALLBACK))
             if pval > p_thresh:
                 continue
-            score = (-math.log10(max(pval, 1e-12))) * 4.0
+            e_kws_l = set(entry.keywords)
+            n_fonte = len(titoli) if titoli else m
+            kws_fonte = titoli if titoli else member_kws
+            copertura_kw = (
+                sum(1 for kws in kws_fonte if kws & e_kws_l) / float(max(n_fonte, 1))
+                if e_kws_l and kws_fonte else 0.0
+            )
+            score = (-math.log10(max(pval, 1e-12))) * (1.0 + copertura_kw)
             scored.append((1, score, pval, entry, "lingua"))
 
     if nomi_gia_usati:
@@ -831,6 +941,7 @@ def nomina_cluster_calibrato(
             return None, 0.0, best_pval
 
     conf = float(1.0 - min(1.0, best_pval * float(n_tests)))
+    conf = min(conf, float(conf_cap.get(best_entry.nome, 1.0)))
     if conf < conf_req:
         return None, 0.0, best_pval
 
@@ -847,6 +958,200 @@ def nomina_cluster_calibrato(
     return best_entry, round(conf, 3), best_pval
 
 
+# ==============================================================================
+# REGOLA SAGA — il franchise quando la riga E' il franchise
+# ==============================================================================
+
+_SEPARATORI_SOTTOTITOLO: tuple[str, ...] = (" - ", " – ", " — ", ": ", " / ", " (")
+_STOPWORD_TESTA: frozenset[str] = frozenset({
+    "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "the", "a", "an",
+    "of", "di", "da", "in", "su", "per", "e", "and", "or", "o",
+})
+
+
+def _testa_titolo(titolo: object) -> str:
+    """La testa di un titolo: via il sottotitolo dopo ` - `, `: `, ` / ` o la parentesi."""
+    s = " ".join(str(titolo).split())
+    for sep in _SEPARATORI_SOTTOTITOLO:
+        s = s.split(sep)[0]
+    return s.strip(" -–—:.,;·")
+
+
+def _testa_comune(titoli: Sequence[object]) -> str | None:
+    """Il nome della saga come testa comune dei titoli che ne fanno parte.
+
+    Non si usa `collection_name` di TMDB perche' non e' negli artefatti del servizio (e inventarne
+    uno a runtime avrebbe lo stesso difetto del path `.cache` relativo: locale si', produzione no).
+    La testa comune e' deterministica e vive nei dati che il motore ha gia' in memoria:
+      `Saw III - ...` / `Saw II - ...` / `Saw - ...`        -> `Saw`
+      `Maze Runner - La fuga` / `Maze Runner - ...`         -> `Maze Runner`
+      `Alien - La clonazione` / `Alien³` / `Aliens - ...`   -> `Alien`
+    Si astiene (None) se la testa e' un articolo, un frammento di meno di `SAGA_MIN_CHARS`
+    caratteri o se non e' una testa di parola (mai troncare a meta' parola).
+    """
+    basi = [b for b in (_testa_titolo(t) for t in titoli) if b]
+    if len(basi) < 2:
+        return None
+    testa = basi[0]
+    for base in basi[1:]:
+        n = 0
+        while n < min(len(testa), len(base)) and testa[n].lower() == base[n].lower():
+            n += 1
+        testa = testa[:n]
+        if not testa:
+            return None
+    if len(testa) < len(min(basi, key=len)):
+        # la testa e' piu' corta del titolo piu' corto: si taglia all'ultimo confine di parola
+        if " " not in testa:
+            return None
+        testa = testa[: testa.rfind(" ")]
+    testa = testa.strip(" -–—:.,;·&/")
+    if len(testa) < int(SAGA_MIN_CHARS) or len(testa) > int(NAMING_MAX_CHARS):
+        return None
+    if not any(c.isalpha() for c in testa):
+        return None
+    if testa.lower() in _STOPWORD_TESTA:
+        return None
+    return testa[:1].upper() + testa[1:]
+
+
+def nomina_da_saga(
+    cluster_evidence: dict[str, Any],
+    nomi_gia_usati: set[str] | None = None,
+    diag: dict[str, object] | None = None,
+) -> tuple[str | None, float]:
+    """Regola `saga`: il nome del franchise quando la riga PARTE da quel franchise.
+
+    PERCHE' DAI SEMI E NON DAI TITOLI. La prima stesura chiedeva che la collezione si vedesse in
+    testa alla riga (3 titoli su 8). Non puo' funzionare: il cap anti-saga (`DIVERSITA_SAGA_MAX = 1`
+    sui primi 20 slot) garantisce che in testa ci sia **al massimo un titolo per saga** — la
+    diversita' e' voluta, il nome no. Misurato sul profilo reale: tutte le righe hanno 1/8 di
+    copertura di collezione, quindi la regola non sarebbe mai scattata.
+
+    Quindi la prova sta nei semi: almeno `SAGA_SEMI_MIN` semi della stessa collezione, e almeno
+    `SAGA_QUOTA_SEMI` (60%) dei semi del cluster, **piu'** almeno un titolo servito della stessa
+    collezione. Il secondo requisito e' quello che tiene fuori il caso sbagliato: una riga di
+    commedie d'azione che ha per semi `My Spy 1` e `2` non e' la saga My Spy — e infatti nei titoli
+    serviti non c'e' nemmeno un capitolo (0/8). La riga `Saw` invece comincia con `Saw X`: li' il
+    franchise e' la riga.
+
+    Il nome si ricava dalla testa comune dei titoli dei membri (`_testa_comune`), perche'
+    `collection_name` di TMDB non e' negli artefatti del servizio.
+
+    Returns:
+        (nome | None, copertura sui titoli in testa)
+    """
+    titoli_coll = [int(c) if c is not None else 0 for c in (cluster_evidence.get("titoli_coll") or [])]
+    semi_coll = [int(c) if c is not None else 0 for c in (cluster_evidence.get("member_coll") or [])]
+    n_tit = len(titoli_coll)
+    n_semi = len(semi_coll)
+    if n_semi < int(SAGA_SEMI_MIN):
+        return None, 0.0
+    if not semi_coll:
+        return None, 0.0
+    conteggio_semi: dict[int, int] = {}
+    for c in semi_coll:
+        if c > 0:
+            conteggio_semi[c] = conteggio_semi.get(c, 0) + 1
+    if not conteggio_semi:
+        return None, 0.0
+    coll, n_semi_coll = max(conteggio_semi.items(), key=lambda kv: (kv[1], -kv[0]))
+    quota = n_semi_coll / float(max(n_semi, 1))
+    n_testa = sum(1 for c in titoli_coll if c == coll)
+    if diag is not None:
+        diag.update({"saga": coll, "saga_semi": n_semi_coll, "saga_quota": round(quota, 3),
+                     "saga_titoli": n_testa})
+    if quota < float(SAGA_QUOTA_SEMI) or n_testa < 1:
+        return None, (n_testa / float(n_tit)) if n_tit else 0.0
+
+    titoli = list(cluster_evidence.get("titoli_testi") or [])
+    semi_testi = list(cluster_evidence.get("member_titoli") or [])
+    testi = [t for t, c in zip(titoli, titoli_coll) if c == coll]
+    testi += [t for t, c in zip(semi_testi, semi_coll) if c == coll]
+    nome = _testa_comune(testi)
+    if nome is None:
+        if diag is not None:
+            diag["saga_nota"] = "testa comune non utilizzabile"
+        return None, n_testa / float(n_tit)
+    if nomi_gia_usati and nome in nomi_gia_usati:
+        return None, n_testa / float(n_tit)
+    return nome, n_testa / float(n_tit)
+
+
+# ==============================================================================
+# REGOLA 1 + REGOLA 2: una sola classifica
+# ==============================================================================
+
+def _copertura_e_specificita(
+    titoli_kws: Sequence[Iterable[str]] | None,
+    trigger: Iterable[str],
+    kw_idf: Mapping[str, float] | None,
+) -> tuple[float, float]:
+    """Copertura dei titoli in testa e specificita' della prova che ha prodotto il nome.
+
+    `copertura` = quota dei primi `NAMING_KW_TOP_TITOLI` titoli serviti che contengono almeno una
+    delle keyword del candidato. `specificita` = IDF massimo fra le keyword effettivamente trovate
+    (piu' alto = piu' raro = piu' informativo). Serve a confrontare le due regole con lo STESSO
+    metro: prima la Regola 1 vinceva per posizione, e una keyword al 37% (`Arti marziali`)
+    batteva una voce tassonomica al 87% (`Anime shonen`).
+    """
+    trig = set(trigger or ())
+    campione = [set(x) for x in list(titoli_kws or ())[: int(NAMING_KW_TOP_TITOLI)]]
+    if not campione or not trig:
+        return 0.0, 0.0
+    colpiti = [kws & trig for kws in campione]
+    copertura = sum(1 for c in colpiti if c) / float(len(campione))
+    idf_map = kw_idf or {}
+    specificita = max((float(idf_map.get(k, 1.0)) for c in colpiti for k in c), default=0.0)
+    return copertura, specificita
+
+
+def _elenco(titoli: Sequence[str], n: int) -> str:
+    titoli = [str(t) for t in titoli[:n]]
+    if not titoli:
+        return ""
+    if len(titoli) == 1:
+        return titoli[0]
+    return ", ".join(titoli[:-1]) + " e " + titoli[-1]
+
+
+def _variante_fallback(titoli: Sequence[str]) -> int:
+    """Quale formula tocca a questa riga: 0 = «Perché hai visto», 1 = «Altri come».
+
+    La varietà si ottiene senza rendere il motore non deterministico: si parte da un CRC32 della
+    testa dei semi (la stessa riga prende sempre la stessa formula, due righe diverse possono
+    prenderne due diverse). `hash()` di Python NON andrebbe bene: e' salato a ogni processo.
+    """
+    base = "|".join(str(t) for t in titoli) or "profilo"
+    return zlib.crc32(base.encode("utf-8")) % 2
+
+
+def _format_fallback(repr_seeds: Sequence[str], solo_watchlist: bool) -> str:
+    """Il fallback onesto, corto e leggibile: «Altri come Saw» oppure «Perché hai visto Saw».
+
+    Prima la frase infilava fino a TRE titoli interi con il sottotitolo: la riga Saw usciva con
+    **76 caratteri** («Perché hai visto Saw III - L'enigma senza fine, Saw II - La soluzione
+    dell'enigma e Saw - L'enigmista»). Qui si scende da 3 a 1 titolo finché la frase sta dentro
+    `NAMING_FALLBACK_MAX_CHARS`, e la formula alternativa dice la stessa cosa in 12 caratteri.
+    """
+    semi = [str(t) for t in repr_seeds]
+    if solo_watchlist:
+        for n in (3, 2, 1):
+            if len(semi) >= n:
+                testo = f"Dalla tua lista: {_elenco(semi, n)}"
+                if len(testo) <= int(NAMING_FALLBACK_MAX_CHARS) or n == 1:
+                    return testo
+        return "Dalla tua lista"
+    variante = _variante_fallback(semi)
+    for n in (3, 2, 1):
+        if len(semi) >= n:
+            testo = (f"Perché hai visto {_elenco(semi, n)}" if variante == 0
+                     else f"Altri come {_elenco(semi, n)}")
+            if len(testo) <= int(NAMING_FALLBACK_MAX_CHARS) or n == 1:
+                return testo
+    return "Perché hai visto i tuoi titoli recenti" if variante == 0 else "Altri come i tuoi titoli"
+
+
 def assegna_etichetta_cluster(
     cluster_evidence: dict[str, Any],
     tassonomia: Iterable[TaxonomyEntry] | None = None,
@@ -856,41 +1161,29 @@ def assegna_etichetta_cluster(
     nomi_gia_usati: set[str] | None = None,
     diag: dict[str, object] | None = None,
 ) -> tuple[str, str, float, TaxonomyEntry | None]:
-    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07 + v3 + E40).
+    """Assegna l'etichetta al cluster con QUATTRO fonti confrontate sullo stesso metro.
 
-    1. Regola 1 (`keyword`): keyword condivise (>= 30% con evidenza dai semi, 40% con sola
-       evidenza dai titoli serviti, min 3 titoli) sui primi 8 titoli serviti, calibrate con lift
-       stratificato per fascia di popolarità.
-    2. Regola 2 (`tassonomia`): se la Regola 1 si astiene, `TASSONOMIA_36` con test binomiale
-       calibrato su SEMI e TITOLI SERVIITI (p-value combinati con Fisher), correzione di
-       Bonferroni, margine >= 1.20 e confidenza >= 0.80.
-    3. Regola 3 (`perche_hai_visto`): astensione onesta con fallback trasparente sui semi
-       («Dalla tua lista: ...» quando tutti i semi propri sono `library`).
+    1. `saga`: la collezione TMDB visibile in testa e con almeno due semi (`nomina_da_saga`).
+    2. `keyword`: keyword condivise sui primi `NAMING_KW_TOP_TITOLI` titoli serviti, rese con la
+       mappa curata di `etichette_kw.py` (lift stratificato per fascia, ancoraggio ai semi).
+    3. `tassonomia`: `TASSONOMIA_36` con test binomiale calibrato sui SEMI e sui TITOLI SERVIITI
+       (Fisher), Bonferroni, margine >= 1.2, confidenza >= 0.8.
+    4. `perche_hai_visto`: astensione onesta, con formula variabile e corta.
+
+    CAMBIA RISPETTO A PRIMA: le fonti non hanno piu' un ordine fisso. Si sceglie con
+    `(copertura dei titoli in testa, specificita', confidenza)`, quindi un nome che descrive 7
+    titoli su 8 batte un nome che ne descrive 3 — quale sia la regola che l'ha prodotto non conta.
+    La specificita' della saga e' un sentinella alta (10.0): una collezione esatta a pari
+    copertura e' la prova piu' forte che esista, non un idf.
 
     Returns:
         (nome_etichetta, nome_fonte, confidenza, matched_entry_or_None)
-        dove `nome_fonte` è `'keyword'`, `'tassonomia'` oppure `'perche_hai_visto'`.
+        dove `nome_fonte` è `'saga'`, `'keyword'`, `'tassonomia'` oppure `'perche_hai_visto'`.
     """
     entries_list = list(TASSONOMIA_36 if tassonomia is None else tassonomia)
     repr_seeds = cluster_evidence.get("repr_seeds", [])
     solo_watchlist = bool(cluster_evidence.get("solo_watchlist", False))
-
-    def format_phv() -> str:
-        if solo_watchlist:
-            if len(repr_seeds) == 1:
-                return f"Dalla tua lista: {repr_seeds[0]}"
-            elif len(repr_seeds) == 2:
-                return f"Dalla tua lista: {repr_seeds[0]} e {repr_seeds[1]}"
-            elif len(repr_seeds) >= 3:
-                return f"Dalla tua lista: {repr_seeds[0]}, {repr_seeds[1]} e {repr_seeds[2]}"
-            return "Dalla tua lista"
-        if len(repr_seeds) == 1:
-            return f"Perché hai visto {repr_seeds[0]}"
-        elif len(repr_seeds) == 2:
-            return f"Perché hai visto {repr_seeds[0]} e {repr_seeds[1]}"
-        elif len(repr_seeds) >= 3:
-            return f"Perché hai visto {repr_seeds[0]}, {repr_seeds[1]} e {repr_seeds[2]}"
-        return "Perché hai visto i tuoi titoli recenti"
+    titoli_kws = cluster_evidence.get("titoli_kws")
 
     idf_map = kw_idf
     priors_map = priors
@@ -904,9 +1197,20 @@ def assegna_etichetta_cluster(
         if bg_map is None:
             bg_map = canon_bg
 
-    # REGOLA 1 (prioritaria) — keyword condivise sui primi 8 titoli serviti, con evidenza dai semi
-    titoli_kws = cluster_evidence.get("titoli_kws")
+    # (copertura, specificità, fonte, nome, confidenza, entry) — un solo confronto per tutte
+    candidati: list[tuple[float, float, str, str, float, TaxonomyEntry | None]] = []
+
+    # --- Regola 0: la saga ---
+    diag_saga: dict[str, object] = {}
+    nome_saga, cov_saga = nomina_da_saga(
+        cluster_evidence, nomi_gia_usati=nomi_gia_usati, diag=diag_saga
+    )
+    if nome_saga is not None:
+        candidati.append((cov_saga, 10.0, "saga", nome_saga, cov_saga, None))
+
+    # --- Regola 1: keyword condivise ---
     if titoli_kws:
+        diag_kw: dict[str, object] = {}
         nome_kw, conf_kw = nomina_da_keyword_stabile(
             titoli_kws=titoli_kws,
             titoli_fasce=cluster_evidence.get("titoli_fasce"),
@@ -915,13 +1219,17 @@ def assegna_etichetta_cluster(
             bg_per_fascia=bg_map,
             nomi_gia_usati=nomi_gia_usati,
             kw_idf=idf_map,
-            diag=diag,
+            diag=diag_kw,
         )
         if nome_kw is not None:
-            return nome_kw, "keyword", conf_kw, None
+            cov_kw = float(diag_kw.get("copertura") or 0.0)
+            _, idf_kw = _copertura_e_specificita(
+                titoli_kws, [str(diag_kw.get("keyword") or "")], idf_map
+            )
+            candidati.append((cov_kw, idf_kw, "keyword", nome_kw, conf_kw, None))
 
-    # REGOLA 2 — tassonomia curata con test binomiale calibrato sui SEMI e sui TITOLI SERVIITI
-    n_titoli_ev = len(cluster_evidence.get("titoli_kws") or ())
+    # --- Regola 2: tassonomia calibrata ---
+    n_titoli_ev = len(titoli_kws or ())
     if int(cluster_evidence.get("size", 0)) >= int(TASSONOMIA_MIN_MEMBRI) or (
         n_titoli_ev >= int(TASSONOMIA_MIN_MEMBRI)
     ):
@@ -931,14 +1239,33 @@ def assegna_etichetta_cluster(
             priors=priors_map,
             kw_idf=idf_map,
             nomi_gia_usati=nomi_gia_usati,
-            titoli_kws=cluster_evidence.get("titoli_kws"),
-            diag=diag,
+            titoli_kws=titoli_kws,
         )
         if best_entry is not None:
-            return best_entry.nome, "tassonomia", conf_tax, best_entry
+            cov_tax, idf_tax = _copertura_e_specificita(titoli_kws, best_entry.keywords, idf_map)
+            candidati.append((cov_tax, idf_tax, "tassonomia", best_entry.nome, conf_tax, best_entry))
 
-    # REGOLA 3 — astensione: fallback trasparente
+    if not candidati:
+        if diag is not None:
+            diag.clear()
+            diag["regola"] = "fallback"
+            diag.update({k: v for k, v in diag_saga.items() if v})
+        return _format_fallback(repr_seeds, solo_watchlist), "perche_hai_visto", 0.0, None
+
+    # Copertura dei titoli in testa prima, poi specificita', poi confidenza; a parita' l'ordine
+    # dichiarato delle fonti (saga, keyword, tassonomia) resta il criterio finale.
+    ordine_fonte = {"saga": 0, "keyword": 1, "tassonomia": 2}
+    candidati.sort(key=lambda c: (-c[0], -c[1], -c[4], ordine_fonte.get(c[2], 9), c[3]))
+    copertura, _spec, fonte, nome, conf, entry = candidati[0]
+
     if diag is not None:
         diag.clear()
-        diag["regola"] = "fallback"
-    return format_phv(), "perche_hai_visto", 0.0, None
+        diag.update({"regola": fonte, "copertura": round(copertura, 3),
+                     "n_candidati": len(candidati),
+                     "fonti": [c[2] for c in candidati],
+                     "candidati": [[c[2], c[3], round(c[0], 3), round(c[1], 2)] for c in candidati]})
+        if fonte == "saga":
+            diag.update({k: v for k, v in diag_saga.items() if v})
+        elif fonte == "tassonomia" and entry is not None:
+            diag["voce"] = entry.nome
+    return nome, fonte, float(conf), entry

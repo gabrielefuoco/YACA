@@ -4,6 +4,48 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Novembre – Dicembre 2026]
 
+### Naming: nomi veri, e il motore 7-8× più veloce (13/12/2026)
+
+Due lavori, misurati sul profilo reale (476 semi) e dentro il container di produzione.
+
+**Velocità — 22,2 s / 20,9 s → 3,5 s / 2,6 s per `POST /scaffali` (cap 100, artefatti V46, 3 run).** Il 96% del tempo era un
+doppio ciclo Python in `interessi.clusters` (la «prova di catalogo»): 113.050 coppie di semi, ognuna con una
+moltiplicazione sparsa, per applicare una regola che riguarda solo le coppie con un arco (3.348). Riscritto
+sugli archi e sui triangoli alti, **bit-identico** (verificato riga per riga: nomi, titoli e punteggi
+identici al JSON precedente). Poi il ponte dell'antihub (altro O(n²) → per intermediario, bit-identico) e la
+cache di `canon.metadati()` (era chiamata **39 volte per richiesta** e rileggeva l'artefatto ogni volta).
+Test: 204 verdi, 2 rossi preesistenti.
+
+**Verifica di determinismo.** Tre processi indipendenti (uno su Windows con Python 3.13 e numpy 2.3.1,
+due nel container Debian con Python 3.11 e numpy 2.4.6), stesso profilo e stessi artefatti V46: il dump
+completo — 14+14 righe, nomi, fonti, confidenze, tutti i 100 titoli per riga e i punteggi a 9 decimali —
+esce **byte-identico** (`sha256` uguale). Attenzione al tranello che mi aveva fatto concludere il
+contrario: con `docker run` senza le variabili del compose il servizio ripiega sui default `V45_*` del
+Dockerfile, quindi si confrontano due configurazioni diverse, non due piattaforme.
+
+**Naming — quattro fonti con una classifica sola.** Le regole non hanno più un ordine fisso: si sceglie per
+copertura dei titoli in testa, poi specificità. Aggiunta la regola **saga** (collezione TMDB dei semi, con
+almeno un titolo servito della stessa saga: la riga *Saw* si chiama «Saw» e non «Perché hai visto Saw III -
+L'enigma senzafine, Saw II - …», 76 caratteri). La Regola 2 non può più nominare con i soli semi una riga
+che i titoli non sostengono («Thriller di spionaggio» su *My Spy*), richiede due keyword distinte e una
+`firma` per le voci che affermano qualcosa di specifico (`Poliziesco britannico` senza `scotland yard` non
+esiste più: usciva su *Better Call Saul* e *Chernobyl*). Stile unico: 19 voci riscritte, separatore ` · `,
+niente `&`, fallback corti e variabili («Altri come X»).
+
+**L'ordine della home lo decide il punteggio, non il nome.** `U(r)` perde il termine `+0,10·1[nominata]` e
+le due passate `nominate` / `senza nome` diventano una sola: prima un'etichetta scavalcava una riga più forte
+e più recente. La recenza resta nel punteggio (`0,20·exp(−min_eta/45)`), e i tre pesi sono rinormalizzati a
+somma 1 per lasciare invariato il confronto con `MMR_GAMMA`.
+
+**Due bug di dati chiusi.** `_carica_tmdb_extra` leggeva `.cache/tmdb` con percorso **relativo alla CWD**
+(presente sul portatile, assente nel container): le stesse righe avevano nomi diversi in locale e in
+produzione, e le voci geografiche non potevano vincere in produzione. In più `production_countries` è una
+lista di **codici** (`["GB","US"]`) e il codice ci cercava un dizionario: il paese era sempre `None`. Ora
+l'evidenza sta in un artefatto del modulo (`graph/data/tmdb-lingue.json`, prodotto da
+`upstream/estrai-lingue-paesi.py`) e il campo `countries` della tassonomia, dichiarato dal Ticket 07 e mai
+applicato, viene finalmente filtrato.
+
+
 ### La mappa `grafo-v2`: righe coese, nomi veri, popolarità calibrata (09/12/2026)
 
 Nove ticket in un giorno, ognuno con una misura e un verdetto in `.scratch/grafo-v2/esperimenti.md`

@@ -128,7 +128,8 @@ def test_tassonomia_fallback_perche_hai_visto():
     }
     nome, fonte, conf, entry = assegna_etichetta_cluster(evidence)
     assert fonte == "perche_hai_visto"
-    assert nome == "Perché hai visto Film A, Film B e Film C"
+    # due formule, scelte in modo deterministico dal CRC dei semi (varietà senza non-determinismo)
+    assert nome in ("Perché hai visto Film A, Film B e Film C", "Altri come Film A, Film B e Film C")
     assert entry is None
 
 
@@ -989,22 +990,25 @@ def test_regola_2_margine_e_confidenza():
         "repr_seeds": ["Titolo 1", "Titolo 2"],
         "is_piccolo": False,
     }
-    # Con IDF e prior quasi identici, score_1/score_2 < 1.20 -> astensione su Regola 3
+    # Con IDF e prior quasi identici, score_1/score_2 < 1.20 -> astensione su Regola 3.
+    # Gli IDF stanno sopra `TASSONOMIA_IDF_SINGOLA` (5.0) di proposito: una voce ha UNA keyword e
+    # deve restare ammessa, altrimenti il test misurerebbe la guardia sulla parola rara invece del
+    # margine fra due voci.
     nome, fonte, _, _ = assegna_etichetta_cluster(
         ev,
         tassonomia=[e1, e2],
-        kw_idf={"kw_a": 5.0, "kw_b": 4.9},
+        kw_idf={"kw_a": 5.2, "kw_b": 5.1},
         priors={("Voce Uno", "movie"): 0.01, ("Voce Due", "movie"): 0.01},
     )
     assert fonte == "perche_hai_visto"
-    assert nome == "Perché hai visto Titolo 1 e Titolo 2"
+    assert nome in ("Perché hai visto Titolo 1 e Titolo 2", "Altri come Titolo 1 e Titolo 2")
 
     # Con prior troppo alto (0.30 su 3/5), p_val non supera Bonferroni/confidenza -> astensione
     ev_alto = dict(ev, member_kws=[{"kw_a"}] * 3 + [set()] * 2)
     nome_hi, fonte_hi, _, _ = assegna_etichetta_cluster(
         ev_alto,
         tassonomia=[e1],
-        kw_idf={"kw_a": 5.0},
+        kw_idf={"kw_a": 5.2},
         priors={("Voce Uno", "movie"): 0.30},
     )
     assert fonte_hi == "perche_hai_visto"
@@ -2015,13 +2019,15 @@ def test_regola2_usa_anche_i_titoli_serviti():
     """
     from graph.tassonomia import TaxonomyEntry, nomina_cluster_calibrato
 
+    # Due keyword: con `TASSONOMIA_IDF_SINGOLA` una sola basterebbe se fosse rara nel canone, ma
+    # qui gli IDF sono finti (3.0) e il test deve misurare la doppia fonte, non quella guardia.
     voce = TaxonomyEntry(
         nome="Voci Chiarissime",
         tema="Test",
         priorita=50,
         derived_from_data=True,
-        data_note="voce di prova: una sola keyword, usata per il test della doppia fonte",
-        keywords=frozenset({"chiarissimo"}),
+        data_note="voce di prova: due keyword, usata per il test della doppia fonte",
+        keywords=frozenset({"chiarissimo", "ancor piu chiaro"}),
     )
     ev = {
         "size": 2,
@@ -2033,8 +2039,8 @@ def test_regola2_usa_anche_i_titoli_serviti():
         "kw_counts": {},
     }
     priors = {("Voci Chiarissime", "movie"): 0.01}
-    idf = {"chiarissimo": 3.0}
-    titoli = [{"chiarissimo"}] * 6 + [set()] * 2
+    idf = {"chiarissimo": 3.0, "ancor piu chiaro": 3.0}
+    titoli = [{"chiarissimo", "ancor piu chiaro"}] * 6 + [set()] * 2
 
     entry, conf, pval = nomina_cluster_calibrato(
         ev, [voce], priors=priors, kw_idf=idf, titoli_kws=titoli
@@ -2048,7 +2054,7 @@ def test_regola2_usa_anche_i_titoli_serviti():
     assert entry_solo_semi is None and conf_solo == 0.0
 
     # Le due fonti si sommano: il p combinato (Fisher) e' piu' piccolo di ciascuno dei due
-    ev_doppio = dict(ev, member_kws=[{"chiarissimo"}, {"chiarissimo"}])
+    ev_doppio = dict(ev, member_kws=[{"chiarissimo", "ancor piu chiaro"}] * 2)
     diag: dict = {}
     entry2, conf2, pval2 = nomina_cluster_calibrato(
         ev_doppio, [voce], priors=priors, kw_idf=idf, titoli_kws=titoli, diag=diag
@@ -2283,3 +2289,143 @@ def test_modo_generale_suffissa_il_medium_sui_nomi_condivisi(monkeypatch):
     nomi = [sh.nome_display for sh in righe]
     assert nomi == ["Sitcom (film)", "Sitcom (serie)", "Neo-noir"], nomi
     assert len(set(nomi)) == len(nomi)
+
+
+# ==============================================================================
+# REVISIONE DEL NAMING (13/12/2026): saga, stile unico, fallback variabile
+# ==============================================================================
+
+def test_regola_saga_dai_semi_e_non_dai_titoli():
+    """La saga nomina la riga quando i SEMI sono quel franchise e almeno un titolo lo mostra.
+
+    Il cap anti-saga lascia per costruzione un solo titolo per collezione in testa: chiedere tre
+    titoli della stessa saga in testa (prima stesura) significava non nominare mai nessuno.
+    """
+    from graph.tassonomia import assegna_etichetta_cluster
+
+    saw = {
+        "size": 3,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"blood and gore"}, {"death game"}, {"sadism"}],
+        "member_coll": [656, 656, 656],
+        "member_titoli": ["Saw III - L'enigma senza fine", "Saw II - La soluzione dell'enigma", "Saw - L'enigmista"],
+        "titoli_coll": [656, 313086, 656, 86578, 8864, 425175, 14563, 0],
+        "titoli_testi": ["Saw X", "L'evocazione - The Conjuring", "Saw", "Hostel",
+                         "Final Destination 2", "Non aprite quella porta", "The Ring", "Hannibal"],
+        "languages": {"en": 3},
+        "countries": {"US": 3},
+        "repr_seeds": ["Saw III - L'enigma senza fine", "Saw II - La soluzione dell'enigma"],
+        "is_piccolo": False,
+    }
+    nome, fonte, _, _ = assegna_etichetta_cluster(saw)
+    assert fonte == "saga"
+    assert nome == "Saw"
+
+    # Il caso sbagliato: due semi della stessa collezione, NESSUN titolo servito di quella saga.
+    # E' la riga di commedie d'azione che ha per semi My Spy 1 e 2: non si chiama «My Spy».
+    my_spy = dict(saw)
+    my_spy.update({
+        "member_coll": [2000, 2000],
+        "member_titoli": ["My Spy la città eterna", "My Spy"],
+        "titoli_coll": [0] * 8,
+        "titoli_testi": ["Ricomincio da me", "Eddie the Eagle", "Agente Smart", "Il club dei delitti",
+                         "Back in Action", "Os Farofeiros", "Evidências do Amor", "Trap House"],
+        "member_kws": [{"spy"}, {"spy"}],
+    })
+    nome_ms, fonte_ms, _, _ = assegna_etichetta_cluster(my_spy)
+    assert fonte_ms != "saga" and nome_ms != "My Spy"
+
+    # Un solo seme nella collezione non basta, nemmeno con la testa piena di capitoli.
+    uno = dict(saw)
+    uno.update({"size": 2, "member_coll": [656, 0], "member_titoli": ["Saw - L'enigmista", "Alien"]})
+    nome_uno, fonte_uno, _, _ = assegna_etichetta_cluster(uno)
+    assert fonte_uno != "saga"
+
+
+def test_fallback_variabile_corto_e_deterministico():
+    """Due formule di fallback, scelte dal CRC dei semi: varietà senza non-determinismo."""
+    from graph.tassonomia import assegna_etichetta_cluster
+    from graph import parametri as P
+
+    ev = {
+        "size": 3,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"x"}, {"y"}, {"z"}],
+        "languages": {"it": 3},
+        "repr_seeds": ["Saw III - L'enigma senza fine", "Saw II - La soluzione dell'enigma", "Saw - L'enigmista"],
+        "is_piccolo": False,
+    }
+    primo = assegna_etichetta_cluster(ev)
+    secondo = assegna_etichetta_cluster(ev)
+    assert primo == secondo, "stessa riga, stesso nome: il CRC non e' casuale a ogni chiamata"
+    assert primo[1] == "perche_hai_visto"
+    assert primo[0].startswith(("Perché hai visto ", "Altri come "))
+    assert len(primo[0]) <= int(P.NAMING_FALLBACK_MAX_CHARS), (
+        f"fallback troppo lungo ({len(primo[0])}): {primo[0]!r}")
+
+    # semi diversi possono prendere formule diverse (varietà)
+    formule = set()
+    for titolo in ("Saw", "Alien", "Sisu", "Maze Runner", "My Spy", "Greenland", "Joker", "Heat"):
+        ev2 = dict(ev, repr_seeds=[titolo])
+        formule.add(assegna_etichetta_cluster(ev2)[0].split(" ")[0])
+    assert len(formule) == 2, f"la varietà non si vede: {formule}"
+
+
+def test_stile_unico_dei_nomi():
+    """Una sola casa, una sola voce: niente `&`, niente doppi separatori, nomi corti."""
+    from graph.etichette_kw import ETICHETTE_KW
+    from graph.tassonomia import TASSONOMIA_36
+    from graph import parametri as P
+
+    for vocab, voci in (("tassonomia", [e.nome for e in TASSONOMIA_36]),
+                        ("etichette_kw", list(ETICHETTE_KW.values()))):
+        for nome in voci:
+            assert "&" not in nome, f"{vocab}: '&' in {nome!r}"
+            assert "/" not in nome, f"{vocab}: '/' in {nome!r}"
+            assert nome == nome.strip(), f"{vocab}: spazi ai bordi in {nome!r}"
+            assert len(nome) <= int(P.NAMING_MAX_CHARS), f"{vocab}: nome troppo lungo {nome!r}"
+            assert nome[0].isupper(), f"{vocab}: iniziale minuscola in {nome!r}"
+    # il separatore dei composti è uno solo
+    assert P.NAMING_SEPARATORE == " · "
+
+
+def test_l_ordine_non_dipende_dal_nome_ma_dal_punteggio():
+    """Il nome non è un termine di U: una riga senza nome non scende sotto una nominata a parità di resto.
+
+    Decisione del proprietario (13/12/2026): la home si ordina per forza del segnale, coesione e
+    recenza. Prima c'erano un `+0,10·1[nominata]` e due passate separate (nominate → senza nome),
+    quindi un'etichetta scavalcava una riga più forte e più recente.
+    """
+    from graph.interessi import _utilita_intrinseca_scaffale
+
+    def riga(nome, fonte, eta, coesione=0.5, size=3):
+        return Shelf(
+            catalog_id=f"yaca_{nome}_movie", nome=nome, nome_fonte=fonte, confidenza=0.9,
+            medium="movie", semi_rappresentativi=[], semi_membri=[], size=size, min_eta=eta,
+            consistenza=coesione, seeds_indices=[0, 1, 2],
+            top20_keys=tuple(f"movie:{100 + i}" for i in range(20)),
+        )
+
+    spec_validi = [{"tipo": "watched"}] * 3
+    seed_weights = np.array([1.0, 1.0, 1.0], dtype=float)
+
+    nominata = riga("Tema", "tassonomia", 30.0)
+    senza_nome = riga("Altri come X", "perche_hai_visto", 30.0)
+    u_nom = _utilita_intrinseca_scaffale(nominata, seed_weights, spec_validi, 3.0)
+    u_senza = _utilita_intrinseca_scaffale(senza_nome, seed_weights, spec_validi, 3.0)
+    assert u_nom == u_senza, "il nome non deve cambiare l'utilità di una riga"
+
+    # la recenza sì, e pesa più del nome
+    recente_senza_nome = riga("Altri come Y", "perche_hai_visto", 1.0)
+    u_recente = _utilita_intrinseca_scaffale(recente_senza_nome, seed_weights, spec_validi, 3.0)
+    vecchia_nominata = riga("Tema vecchio", "tassonomia", 400.0)
+    u_vecchia = _utilita_intrinseca_scaffale(vecchia_nominata, seed_weights, spec_validi, 3.0)
+    assert u_recente > u_vecchia
+
+    # i tre pesi sono rinormalizzati: senza watchlist la somma dei termini è 1.0 al massimo
+    piena = riga("Piena", "tassonomia", 0.0, coesione=1.0)
+    assert abs(_utilita_intrinseca_scaffale(piena, seed_weights, spec_validi, 3.0) - 1.0) < 1e-12

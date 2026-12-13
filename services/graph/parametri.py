@@ -366,6 +366,52 @@ SCHEDA = [
      "ci sta tutto, altrimenti resta la sola etichetta migliore. Oltre i 32 caratteri il nome "
      "viene troncato dall'UI di Stremio.",
      "services/graph/etichette_kw.py"),
+    ("NAMING_SEPARATORE", " · ", "DICHIARATO",
+     "Il separatore unico dei nomi composti. Prima convivevano `·`, `&` e `/` nella stessa home: "
+     "`Dal fumetto · Supereroi` accanto a `Western contemporaneo & Frontiera`. Lo stile e' uno solo, "
+     "e il composto si costruisce solo con questo.",
+     "revisione del naming, 13/12/2026"),
+    ("SAGA_QUOTA_SEMI", 0.60, "DICHIARATO",
+     "Quota minima dei SEMI del cluster che devono stare nella stessa collezione TMDB perche' la "
+     "riga sia 'quel franchise'. La copertura in testa non puo' essere il criterio: il cap "
+     "anti-saga (`DIVERSITA_SAGA_MAX = 1` sui primi 20 slot) lascia per costruzione un solo titolo "
+     "per saga in testa, quindi ogni riga misura 1/8. Misurato sul profilo reale: le righe Saw "
+     "(3/3 semi, 2 titoli Saw in testa) e Maze Runner non hanno nemmeno un titolo della collezione "
+     "in testa, mentre la riga di commedie con semi My Spy 1 e 2 non ne ha nessuno.",
+     "profilo reale, 13/12/2026"),
+    ("SAGA_SEMI_MIN", 2, "DICHIARATO",
+     "Numero minimo di SEMI nella stessa collezione TMDB. Serve l'evidenza da entrambe le fonti: "
+     "la saga si vede nella riga E appartiene al profilo. Con i soli semi, `My Spy` avrebbe "
+     "ribattezzato una riga che parla di commedie d'azione.",
+     "revisione del naming, 13/12/2026"),
+    ("SAGA_MIN_CHARS", 3, "DICHIARATO",
+     "Lunghezza minima del nome di saga ricavato dalla testa comune dei titoli. Sotto i 3 caratteri "
+     "la testa comune e' un articolo o un frammento e non e' un nome.",
+     "revisione del naming, 13/12/2026"),
+    ("TASSONOMIA_IDF_SEMI_SOLI", 6.5, "DICHIARATO",
+     "IDF minimo della miglior keyword perche' una voce possa nominare la riga con la sola "
+     "evidenza dei SEMI (e un titolo in testa). Con IDF 6,5 la parola compare in ~115 titoli su "
+     "76.497 del canone: e' una parola rara, non un tema generico. Misurato: `Thriller di "
+     "spionaggio` passa con `spy` (IDF 5,1) e non deve; `Western contemporaneo` passa con "
+     "`western` (7,95) e deve.",
+     "profilo reale, 13/12/2026"),
+    ("TASSONOMIA_IDF_SINGOLA", 5.0, "DICHIARATO",
+     "Una sola keyword basta a sostenere una voce tassonomica se e' molto specifica (IDF >= 5, "
+     "cioe' rara nel canone). Prima ne servivano sempre due, e «Animazione per adulti» perdeva su "
+     "una riga dove `adult animation` copriva 2 titoli su 8 con IDF 5,1: una parola sola, ma quella "
+     "giusta.",
+     "revisione del naming, 13/12/2026"),
+    ("TASSONOMIA_COPERTURA_TITOLI_MIN", 0.25, "DICHIARATO",
+     "Quota minima dei TITOLI SERVIITI che deve toccare una voce tassonomica perche' la sua evidenza "
+     "dai titoli conti (2 su 8). Era `entry.min_confidence` (0,50): con 0,50 quasi nessuna voce "
+     "passava dai soli titoli e il nome finiva per dipendere sempre dai semi, che sono quello che "
+     "l'utente NON vede. Se la quota non e' raggiunta la voce puo' ancora vincere solo con i semi "
+     "E almeno un titolo in testa, e la confidenza viene tappata a 0,70.",
+     "revisione del naming, 13/12/2026"),
+    ("NAMING_FALLBACK_MAX_CHARS", 48, "DICHIARATO",
+     "Lunghezza massima del fallback «Perché hai visto …» / «Altri come …». Prima non aveva tetto: "
+     "la riga Saw usciva con 76 caratteri. Si scende da 3 a 1 titolo finche' la frase ci sta.",
+     "revisione del naming, 13/12/2026"),
     ("NAMING_KW_TITOLI_MIN", 3, "DICHIARATO",
      "Numero minimo assoluto di titoli in testa con la keyword condivisa per la Regola 1 "
      "(Ticket 07): evita etichette da righe cortissime o coincidenze su 1-2 titoli.",

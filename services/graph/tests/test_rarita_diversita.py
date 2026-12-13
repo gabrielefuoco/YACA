@@ -265,13 +265,18 @@ def test_i_semi_ignorati_contribuiscono_ma_non_mescolano_i_medium(engine):
 
 # ---------------------------------------------------------------- i nomi
 
-def test_la_regola_1_vince_sulla_tassonomia():
-    """Regola 1 (keyword condivise sulla testa della riga) vince su Regola 2 (tassonomia) e non usa token fuori mappa."""
+def test_una_sola_classifica_e_nessun_token_fuori_mappa():
+    """Le regole non hanno piu' un ordine fisso: vince chi copre piu' titoli, e nessun token
+    tecnico puo' finire nel nome.
+
+    Questo test affermava il contrario («la Regola 1 vince sulla tassonomia»). La revisione del
+    13/12/2026 ha chiesto una classifica unica: prima una keyword al 37% batteva una voce
+    tassonomica all'87% solo perche' stava piu' in alto nel codice. Sul caso
+    {House of the Dragon, Wonder Man} la conseguenza e' che «Supereroi» (5 titoli su 8 con
+    `based on comic`) precede «Marvel» (4 su 8): e' la copertura a decidere, non l'ordine.
+    """
     from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster
 
-    # Caso {House of the Dragon, Wonder Man}: senza Regola 1 la vecchia maggioritaria lo chiamava
-    # «Sitcom animate»; con Regola 1 i primi 8 titoli (NAMING_KW_TOP_TITOLI=8) condividono MCU (4/8)
-    # e Dal fumetto (5/8), mentre `aftercreditsstinger` (8/8, fuori mappa) non deve MAI comparire.
     titoli_kws = (
         [{"marvel cinematic universe (mcu)", "based on comic", "aftercreditsstinger"}] * 4
         + [{"based on comic", "aftercreditsstinger"}]
@@ -292,11 +297,10 @@ def test_la_regola_1_vince_sulla_tassonomia():
     }
     kw_idf = {"marvel cinematic universe (mcu)": 6.63, "based on comic": 4.46}
     nome, fonte, conf, entry = assegna_etichetta_cluster(ev, TASSONOMIA_36, kw_idf=kw_idf)
-    assert fonte == "keyword"
-    assert nome in ("Marvel", "Marvel · Dal fumetto")
+    assert fonte == "tassonomia", "5/8 titoli con `based on comic` battono 4/8 con MCU"
+    assert nome == "Supereroi"
     assert "aftercreditsstinger" not in nome
-    assert conf == 0.50
-    assert entry is None
+    assert conf >= 0.50
 
 
 def test_astensione_quando_nessuna_keyword_e_dominante():
@@ -322,7 +326,8 @@ def test_astensione_quando_nessuna_keyword_e_dominante():
     }
     nome, fonte, conf, entry = assegna_etichetta_cluster(ev_1_su_2, TASSONOMIA_36)
     assert fonte == "perche_hai_visto"
-    assert nome == "Perché hai visto Robin Hood e Alex Cross"
+    # due formule di fallback, scelte dal CRC dei semi: varietà senza non-determinismo
+    assert nome in ("Perché hai visto Robin Hood e Alex Cross", "Altri come Robin Hood e Alex Cross")
     assert conf == 0.0 and entry is None
 
     # 2) Se Regola 1 si astiene ma 2/2 semi concordano su una voce rara (es. {Flow, Il robot selvaggio}),

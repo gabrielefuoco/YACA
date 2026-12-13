@@ -899,7 +899,39 @@ def recall_catalogo(R, gold_di, chiavi, filtro, NS=(10, 100, 500)):
 # la recall globale resta come numero di sanita', queste sono lo strumento di decisione.
 
 # ---------------------------------------------------------------- i metadati del canone
+_METADATI_CACHE: dict[tuple[str, str], dict] = {}
+
+
 def metadati(path_npz=None, path_txt=None):
+    """I METADATI DEL CANONE, letti una volta per processo (cache per coppia di percorsi).
+
+    Perche' la cache: `metadati()` veniva chiamata **39 volte per richiesta** (dentro `clusters()`,
+    in `unisci_cluster_tassonomia_identici`, in `scaffali`, nel calcolo anime) e ogni chiamata
+    rileggeva l'.npz e il file dei titoli da 2 MB: ~0,3 s per riga di scaffali buttati via. Il
+    contenuto e' un artefatto immutabile a runtime, quindi si legge una volta sola.
+
+    La chiave sono i percorsi *risolti* (non gli argomenti): i test monkeypattano `canon.DATA` e
+    ottengono correttamente un dizionario nuovo, perche' il percorso cambia con loro.
+
+    Vedi `_costruisci_metadati` per il contratto delle chiavi e la tolleranza agli artefatti vecchi.
+    """
+    z = pathlib.Path(path_npz) if path_npz else DATA / "metadati-canone.npz"
+    pt = pathlib.Path(path_txt) if path_txt else DATA / "titoli-canone.txt"
+    chiave = (str(z), str(pt))
+    cached = _METADATI_CACHE.get(chiave)
+    if cached is not None:
+        return cached
+    d = _costruisci_metadati(z, pt)
+    _METADATI_CACHE[chiave] = d
+    return d
+
+
+def reset_metadati_cache() -> None:
+    """Svuota la cache dei metadati (artefatto rigenerato a caldo, oppure test)."""
+    _METADATI_CACHE.clear()
+
+
+def _costruisci_metadati(z: pathlib.Path, pt: pathlib.Path):
     """I METADATI DEL CANONE in array allineati alle righe, costruiti UNA VOLTA.
 
     Perche' esiste: `Motore.__init__` impiegava **51 secondi** a partire, e non per la matrice sparsa —
@@ -924,8 +956,6 @@ def metadati(path_npz=None, path_txt=None):
     tassonomia vecchia. E' lo stesso patto di `bolle.json`.
     """
     from . import parametri as P
-    z = pathlib.Path(path_npz) if path_npz else DATA / "metadati-canone.npz"
-    pt = pathlib.Path(path_txt) if path_txt else DATA / "titoli-canone.txt"
     sha_generi = hashlib.sha256(f"{P.ASSE_COZY_GENERI}|{P.ASSE_IMPEGNATIVO_GENERI}"
                                 .encode()).hexdigest()[:16]
     if z.exists() and pt.exists():

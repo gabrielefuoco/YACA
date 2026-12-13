@@ -135,24 +135,46 @@ incompatibili) e **budget dinamico**: una riga entra solo se il guadagno margina
 entrambe; sopra `ACCORPA_RBO_FUSIONE` (0,40) i semi della minore si accorpano alla maggiore **di sola
 attribuzione** (peso 0 nel restart: la riga ospite non cambia titoli), un solo round, senza transitività.
 
-**7. Ordinamento degli slot (Utility-MMR).** `U(r) = 0.40·W_sig_norm + 0.30·coesione + 0.20·exp(−min_eta/45)
-+ 0.10·1[nominata]`, poi MMR con `MMR_GAMMA` rispetto agli ultimi 2 slot piazzati. Le mini-righe e le righe
-senza nome vanno in coda.
+**7. Ordinamento degli slot (Utility-MMR).** `U(r) = (0.40·W_sig_norm + 0.30·coesione +
+0.20·exp(−min_eta/45)) / 0,90`, poi MMR con `MMR_GAMMA` rispetto agli ultimi 2 slot piazzati, in **una sola
+passata** su tutte le righe non-mini. Il nome **non** è un termine del punteggio e non fa più blocco: fino al
+13/12/2026 c'era un `+0,10·1[nominata]` e le righe si ordinavano in due gruppi separati (nominate prima,
+senza nome dopo), così un'etichetta scavalcava una riga più forte e più recente. I tre pesi sono rimasti
+quelli dichiarati e sono rinormalizzati a somma 1 dopo la rimozione del quarto termine, per non cambiare il
+confronto con la penalità di ridondanza. Le mini-righe restano in coda.
 
-**8. Nomi a tre regole** (`tassonomia.assegna_etichetta_cluster`, in quest'ordine):
+**8. Nomi: quattro fonti e una sola classifica** (`tassonomia.assegna_etichetta_cluster`). Le fonti non
+hanno più un ordine fisso: si confrontano su `(copertura dei titoli in testa, specificità, confidenza)`.
+Prima una keyword al 37% batteva una voce tassonomica all'87% solo perché stava più in alto nel codice.
+- **Regola `saga`**: la collezione TMDB del franchise, se almeno `SAGA_SEMI_MIN` (2) semi stanno nella
+  stessa collezione per ≥ `SAGA_QUOTA_SEMI` (60%) **e** almeno un titolo servito è della stessa saga. Il
+  nome si ricava dalla testa comune dei titoli (`Saw III - …` / `Saw II - …` → `Saw`) perché
+  `collection_name` non è negli artefatti. La copertura in testa **non** può essere il criterio: il cap
+  anti-saga lascia per costruzione un solo titolo per collezione in testa, quindi ogni riga misura 1/8.
 - **Regola 1 — keyword condivise**: sui **primi `NAMING_KW_TOP_TITOLI` (8) titoli** della riga, le keyword
   presenti in ≥ `NAMING_KW_COPERTURA_MIN` (30%, minimo 3 titoli), ordinate per copertura pesata per IDF, rese
-  con la mappa curata `services/graph/etichette_kw.py` (59 voci italiane). Una keyword **senza etichetta non
+  con la mappa curata `services/graph/etichette_kw.py` (61 voci italiane). Una keyword **senza etichetta non
   si usa**: meglio tacere che scrivere `aftercreditsstinger`. La finestra è la **testa** perché l'utente vede
   5-8 locandine: contando 20 titoli il nome descriveva la coda (`Marvel · Dal fumetto` su una riga che
   comincia con *Il Trono di Spade*).
-- **Regola 2 — tassonomia significativa**: `TASSONOMIA_36` con **test binomiale** (`TASSONOMIA_ALPHA_FWER`
-  corretto per 36 voci, margine `TASSONOMIA_MARGINE_MIN`, confidenza `≥ TASSONOMIA_CONF_MIN`). Il prior
-  `p_e` è calcolato sul canone per voce e medium. Sostituisce la vecchia copertura maggioritaria, che su due
-  membri dava un'etichetta piena con **una** keyword di **un** titolo (`{Robin Hood, Alex Cross}` →
-  «Docufiction true crime»). `TASSONOMIA_MIN_MEMBRI` resta come guardia di sanità, a 2.
-- **Regola 3 — astensione**: fallback «Perché hai visto X e Y». Sempre meglio un nome generico vero di uno
-  specifico sbagliato (l'asimmetria dei costi è nel §E.17 del handoff al Senior).
+- **Regola 2 — tassonomia significativa**: le voci curate con **test binomiale** (`TASSONOMIA_ALPHA_FWER`
+  corretto per il numero di voci, margine `TASSONOMIA_MARGINE_MIN`, confidenza `≥ TASSONOMIA_CONF_MIN`). Il
+  prior `p_e` è calcolato sul canone per voce e medium. Tre guardie nuove (13/12/2026):
+  - il nome deve descrivere **quello che l'utente vede**: se i titoli serviti ci sono e non toccano la voce,
+    l'evidenza dei soli semi vale al massimo una confidenza 0,70 e serve comunque una parola rara
+    (`TASSONOMIA_IDF_SEMI_SOLI = 6,5`);
+  - servono **due keyword distinte** (o una con IDF ≥ `TASSONOMIA_IDF_SINGOLA`, o metà dei titoli in testa):
+    `detective` da solo faceva vincere «Poliziesco britannico» su *Better Call Saul* e *Chernobyl*;
+  - **`firma`**: le voci che affermano qualcosa che il resto del sacco non garantisce dichiarano la keyword
+    necessaria (`Cyberpunk` → `cyberpunk`/`cyborg`/`transhumanism`; `Animazione per adulti` → `adult
+    animation`; `Poliziesco britannico` → `scotland yard`, più il filtro `countries = {GB}`).
+- **Regola 3 — astensione**: fallback «Perché hai visto X» / «Altri come X», scelto da un CRC32 dei semi
+  (varietà **deterministica**, la stessa riga prende sempre la stessa formula), tagliato a
+  `NAMING_FALLBACK_MAX_CHARS` scendendo da 3 a 1 titolo. Prima la riga *Saw* usciva con **76 caratteri**.
+- **Stile unico**: italiano, iniziale maiuscola, separatore unico `NAMING_SEPARATORE` (` · `), niente `&`,
+  ≤ `NAMING_MAX_CHARS`. Le 19 voci con `&` o in inglese sono state riscritte (`Spy thriller` → `Thriller di
+  spionaggio`, `Action comedy & Avventura` → `Commedia d'azione`, `Western contemporaneo & Frontiera` →
+  `Western contemporaneo`).
 
 **9. Punteggio.** Per ogni candidato (`runtime/engine.py`, `_applica_modulazione`):
 
@@ -279,6 +301,7 @@ Sostituisce il vecchio uso di `POST /raccomanda` per la ricerca *«simile a»*. 
 | **Blacklist bambini** | `data/keyword-bambini/blacklist.json` ([`servizio.py:287`](../services/graph/servizio.py#L287)) | 400 keyword | vettore `kids_ok` (76.497 bool) | modulo [`kids.py`](../services/graph/kids.py) |
 | **Metadati canone** | `data/metadati-canone.npz` ([`parametri.py:226`](../services/graph/parametri.py#L226)) | n.d. (non annotato) | caricato con `canon` / `Engine` | schema v2 (`VOT, VAVE, POP, ANNO, NEP, COZY, IMP, COLL, DIR`) |
 | **Sidecar collocatore** | `data/collocatore/collocati.json` ([`docker-compose.yml:55`](../docker-compose.yml#L55)) | JSON compatto | letto da **`yaca-app`** (`semiNuovi.js`) | `collocatore` su titoli nuovi fuori canone |
+| **Lingua e paese per titolo** | `data/tmdb-lingue.json` ([`interessi.py:_carica_tmdb_extra`](../services/graph/interessi.py)) | ~1,9 MB | ~8 MB (dict Python) | `PYTHONPATH=services py -3 services/graph/upstream/estrai-lingue-paesi.py` |
 
 > [!NOTE]
 > `data/v45-transizione/` e `data/v45-vicini100/` restano sul disco del server accanto a `v46-*`: il rollback da V46 a V45 si fa cambiando `YACA_TRANSIZIONE_PATH` e `YACA_VICINI_PATH` senza ricostruire nulla ([`V46.md:56-66`](../services/graph/V46.md#L56-L66)). Non rimuovere `v45-*` o `v46-*` nei rollback applicativi ([`README.md:131`](../services/graph/README.md#L131)).

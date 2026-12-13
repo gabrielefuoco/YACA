@@ -301,7 +301,7 @@ NOISE_KEYWORDS: frozenset[str] = frozenset({"duringcreditsstinger", "aftercredit
 # (Regola 2). Il resto e' il fallback «Perché hai visto». Serve in QUATTRO punti che decidono
 # topologia e selezione: senza, una riga nominata dalla Regola 1 finiva nel ramo del fallback,
 # veniva bisecata se aveva piu' di 12 semi e non entrava nemmeno fra i candidati -> non servita.
-FONTI_NOMINATE: tuple[str, ...] = ("tassonomia", "keyword")
+FONTI_NOMINATE: tuple[str, ...] = ("tassonomia", "keyword", "saga")
 
 
 def carica_matrice_affinita(path: str | Path | None = None) -> sp.csr_matrix:
@@ -377,46 +377,94 @@ def carica_matrice_affinita(path: str | Path | None = None) -> sp.csr_matrix:
 
 
 def _carica_tmdb_extra() -> dict[str, dict[str, Any]]:
-    """Carica lazily metadati linguistici e geografici da Parquet TMDB se presenti."""
+    """Lingua originale e paese di produzione per titolo: prova per le voci geografiche del naming.
+
+    TRE BUG CHIUSI QUI (13/12/2026):
+    1. Il percorso era `Path(".cache/tmdb")`, cioe' **relativo alla cartella corrente**: sul
+       portatile c'era, nel container di produzione no. Le stesse righe avevano percio' nomi
+       diversi in locale e in produzione, e in produzione «Cinema indiano», «Thriller coreano»,
+       «Dramma coreano» e «Commedia romantica asiatica» non potevano vincere **per costruzione**.
+    2. Il paese si leggeva con `p_list[0].get("iso_3166_1")`, ma nei Parquet TMDB
+       `production_countries` e' una lista di **codici** (`["GB","US"]`): l'accesso sollevava
+       AttributeError dentro un `except` muto e il paese restava sempre `None`. Nessuna voce
+       geografica ha mai avuto la sua prova.
+    3. L'assenza della prova non lasciava traccia. Ora si dichiara una volta sola.
+
+    Ordine di lettura:
+      1. `graph/data/tmdb-lingue.json` — l'artefatto del modulo prodotto da
+         `upstream/estrai-lingue-paesi.py`: e' l'unico che esiste anche nel container;
+      2. `.cache/tmdb/*.parquet` — i Parquet grezzi, con percorso assoluto (chi rigenera l'artefatto);
+      3. niente: si prosegue senza la prova geografica, e lo si dice.
+    """
     global _TMDB_EXTRA_INFO_CACHE
     if _TMDB_EXTRA_INFO_CACHE is not None:
         return _TMDB_EXTRA_INFO_CACHE
 
     extra_info: dict[str, dict[str, Any]] = {}
-    tmdb_dir = Path(".cache/tmdb")
-    if tmdb_dir.is_dir():
-        for fn, tipo, id_col in [
-            ("movies.parquet", "movie", "id"),
-            ("tv.parquet", "tv", "id"),
-            ("anime-extra-movies.parquet", "movie", "id"),
-            ("anime-extra-tv.parquet", "tv", "id"),
-        ]:
-            p = tmdb_dir / fn
-            if p.is_file():
+
+    # 1. l'artefatto del modulo
+    sidecar = K.DATA / "tmdb-lingue.json"
+    if sidecar.is_file():
+        try:
+            grezzo = json.loads(sidecar.read_text(encoding="utf-8"))
+            for chiave, coppia in grezzo.items():
+                lingua, paese = (list(coppia) + [None, None])[:2]
+                extra_info[str(chiave)] = {"orig_lang": lingua, "orig_country": paese}
+        except Exception as exc:
+            print(f"[Naming] tmdb-lingue.json illeggibile ({exc}): si prosegue senza", flush=True)
+
+    # 2. i Parquet grezzi (percorso assoluto, non relativo alla CWD)
+    if not extra_info:
+        tmdb_dir = K.ROOT / ".cache" / "tmdb"
+        if tmdb_dir.is_dir():
+            for fn, tipo, id_col in [
+                ("movies.parquet", "movie", "id"),
+                ("tv.parquet", "tv", "id"),
+                ("anime-extra-movies.parquet", "movie", "id"),
+                ("anime-extra-tv.parquet", "tv", "id"),
+            ]:
+                p = tmdb_dir / fn
+                if not p.is_file():
+                    continue
                 try:
                     import pandas as pd
                     df = pd.read_parquet(p, columns=[id_col, "original_language", "production_countries"])
                     for row in df.itertuples(index=False):
                         rd = row._asdict()
                         k_item = f"{tipo}:{int(rd[id_col])}"
-                        p_c = rd.get("production_countries")
-                        c_code = None
-                        if p_c and isinstance(p_c, str):
-                            try:
-                                p_list = json.loads(p_c)
-                                if isinstance(p_list, list) and p_list:
-                                    c_code = p_list[0].get("iso_3166_1")
-                            except Exception:
-                                pass
                         extra_info[k_item] = {
                             "orig_lang": rd.get("original_language"),
-                            "orig_country": c_code,
+                            "orig_country": _primo_paese(rd.get("production_countries")),
                         }
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[Naming] {fn} illeggibile ({exc}): si prosegue senza", flush=True)
+
+    if not extra_info:
+        print(
+            "[Naming] nessuna prova lingua/paese (manca graph/data/tmdb-lingue.json e .cache/tmdb): "
+            "le voci tassonomiche geografiche non possono vincere. Si rigenera con "
+            "`py -3 services/graph/upstream/estrai-lingue-paesi.py`.",
+            flush=True,
+        )
 
     _TMDB_EXTRA_INFO_CACHE = extra_info
     return extra_info
+
+
+def _primo_paese(valore: Any) -> str | None:
+    """Il primo paese di produzione, sia lista di codici (`["GB","US"]`) sia lista di oggetti."""
+    if valore is None:
+        return None
+    try:
+        lista = json.loads(valore) if isinstance(valore, str) else valore
+    except Exception:
+        return None
+    if not isinstance(lista, (list, tuple)) or not lista:
+        return None
+    primo = lista[0]
+    if isinstance(primo, dict):
+        return primo.get("iso_3166_1") or primo.get("code")
+    return str(primo) or None
 
 
 def percorso_kw_tfidf(dir_path: str | Path | None = None) -> tuple[Path, Path]:
@@ -820,7 +868,16 @@ def _utilita_intrinseca_scaffale(
     spec_validi: Sequence[Any],
     max_w_sig: float,
 ) -> float:
-    """U(r) = 0.40*W_sig_norm(r) + 0.30*coesione(r) + 0.20*exp(-min_eta(r)/45) + 0.10*1[nominata]."""
+    """U(r) = (0.40*W_sig_norm + 0.30*coesione + 0.20*exp(-min_eta/45)) / 0.90.
+
+    IL NOME NON ENTRA PIU' NEL PUNTEGGIO (decisione del proprietario, 13/12/2026). Prima
+    c'era un `+0.10*1[nominata]`, e in piu' le righe si ordinavano in due blocchi separati
+    (`nominate` prima, `senza nome` dopo): una riga con un nome vero scavalcava una riga piu'
+    forte e piu' recente. L'ordine lo decide il punteggio — forza del segnale, coesione,
+    recenza — non l'etichetta. I tre pesi dichiarati (0,40/0,30/0,20) sono rinormalizzati a
+    somma 1 dopo la rimozione del quarto termine, cosi' il confronto con il termine di
+    ridondanza di `ordina_scaffali_mmr` (`MMR_GAMMA`) resta quello di prima.
+    """
     w_sig = _peso_non_watchlist_scaffale(sh, seed_weights, spec_validi)
     w_sig_norm = (w_sig / max_w_sig) if max_w_sig > 0.0 else 0.0
     coh = max(0.0, min(1.0, float(sh.consistenza)))
@@ -831,8 +888,7 @@ def _utilita_intrinseca_scaffale(
     else:
         recency = math.exp(-max(0.0, eta) / 45.0)
 
-    is_named = 1.0 if sh.nome_fonte in FONTI_NOMINATE else 0.0
-    u_val = 0.40 * w_sig_norm + 0.30 * coh + 0.20 * recency + 0.10 * is_named
+    u_val = (0.40 * w_sig_norm + 0.30 * coh + 0.20 * recency) / 0.90
     if _scaffale_solo_watchlist(sh, spec_validi):
         u_val *= float(_param("WATCHLIST_RANGO_MOLTIPLICATORE", 0.75))
     return u_val
@@ -1261,33 +1317,63 @@ def calcola_sim_grafo_antihub(
     S = np.zeros((n, n), dtype=np.float32)
     nodi = [int(r) for r in righe_arr]
     pos = {int(k): i for i, k in enumerate(K.tolist())}
-    for i, a in enumerate(nodi):
-        pos_a = pos.get(a)
-        for j in range(i + 1, n):
-            b = nodi[j]
-            pos_b = pos.get(b)
-            # legame diretto: la forza mutua vera (non il meglio dei top_k)
-            val = 0.0
-            if pos_a is not None and pos_b is not None:
-                val = float(M_KK[pos_a, pos_b])
-            ta = top_di.get(a, {})
-            tb = top_di.get(b, {})
-            if val <= 0.0 and ta and tb:
-                piccoli, grandi = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-                for k in piccoli:
-                    if k not in grandi:
-                        continue
-                    m_ik = ta.get(k, 0.0)
-                    m_kj = tb.get(k, 0.0)
-                    if m_ik <= 0.0 or m_kj <= 0.0:
-                        continue
-                    # Adamic-Adar: un hub che sta nei top_k di tutti non e' un ponte utile
-                    den = max(float(np.log1p(float(in_deg[k]))), 0.5)
-                    ponte = peso_ponte * m_ik * m_kj / den
-                    if ponte > val:
-                        val = ponte
-            if val > 0.0:
-                S[i, j] = S[j, i] = float(min(val, 1.0))
+
+    # LEGAME DIRETTO in un colpo solo: `M_KK[pos_a, pos_b]` chiesto n*(n-1)/2 volte alla CSR era
+    # l'altro costo nascosto (lettura scalare su matrice sparsa a ogni coppia). Il blocco n x n
+    # dei soli semi sono gli stessi valori, presi una volta sola.
+    # NB: si legge SOLO il triangolo alto e lo si rispecchia, perche' e' quello che faceva il ciclo
+    # (`i < j`). Non e' un dettaglio accademico: `M_KK` non e' simmetrica all'ultimo bit quando
+    # l'artefatto porta archi duplicati (le somme dei duplicati non coincidono nei due versi), e
+    # leggere il triangolo basso cambierebbe i valori.
+    pos_seed = np.asarray([pos[a] for a in nodi], dtype=np.intp)
+    diretto = np.triu(
+        np.asarray(M_KK[pos_seed][:, pos_seed].todense(), dtype=np.float64), k=1
+    )
+
+    # PONTE A UN INTERMEDIARIO, riformulato per intermediario invece che per coppia.
+    # Il ciclo precedente, per ogni coppia senza legame diretto, scorreva i top_k dei due semi e
+    # teneva il massimo su k. Qui si rovescia: per ogni intermediario k si prendono i semi che lo
+    # hanno nei propri top_k e si generano solo le coppie che passano davvero da k. E' la stessa
+    # massimizzazione (stessi prodotti, stesso ordine delle operazioni, stesso `den`), ma il numero
+    # di operazioni scende da n^2*top_k a somma di C(grado,2).
+    semi_per_intermediario: dict[int, list[tuple[int, float]]] = {}
+    for a_idx, nodo in enumerate(nodi):
+        for k, m_ik in top_di.get(nodo, {}).items():
+            semi_per_intermediario.setdefault(int(k), []).append((a_idx, float(m_ik)))
+
+    ponte_max: dict[int, float] = {}
+    for k, lista in semi_per_intermediario.items():
+        if len(lista) < 2:
+            continue
+        # Adamic-Adar: un hub che sta nei top_k di tutti non e' un ponte utile
+        den = max(float(np.log1p(float(in_deg[k]))), 0.5)
+        for x in range(len(lista)):
+            i, m_ik = lista[x]
+            if m_ik <= 0.0:
+                continue
+            for y in range(x + 1, len(lista)):
+                j, m_kj = lista[y]
+                if m_kj <= 0.0:
+                    continue
+                ponte = peso_ponte * m_ik * m_kj / den
+                chiave = i * n + j
+                if ponte > ponte_max.get(chiave, 0.0):
+                    ponte_max[chiave] = ponte
+
+    for chiave, ponte in ponte_max.items():
+        i, j = divmod(chiave, n)
+        if diretto[i, j] > 0.0:
+            continue                                   # il legame diretto vince sul ponte
+        val = float(min(ponte, 1.0))
+        if val > 0.0:
+            S[i, j] = S[j, i] = val
+
+    # i legami diretti si scrivono dopo, cosi' vincono sempre sul ponte
+    maschera = diretto > 0.0
+    if maschera.any():
+        valori = np.minimum(diretto + diretto.T, 1.0).astype(np.float32)
+        simmetrica = valori > 0.0
+        S[simmetrica] = valori[simmetrica]
     np.fill_diagonal(S, 1.0)
     _debug_cluster(
         "antihub",
@@ -2084,6 +2170,9 @@ def _build_cluster_evidence(
     titoli_kws: list[set[str]] | None = None,
     titoli_fasce: Sequence[int] | None = None,
     solo_watchlist: bool = False,
+    coll: np.ndarray | None = None,
+    titoli_coll: Sequence[int] | None = None,
+    titoli_testi: Sequence[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Costruisce il dizionario di evidenza per le regole di naming del cluster."""
     sz = len(m_indices)
@@ -2123,6 +2212,16 @@ def _build_cluster_evidence(
         ev["titoli_kws"] = titoli_kws
     if titoli_fasce is not None:
         ev["titoli_fasce"] = list(titoli_fasce)
+    # La collezione TMDB (saga) dei SEMI e i loro titoli: servono alla regola `saga`, che senza
+    # queste due liste non potrebbe verificare che la collezione sia anche un interesse del profilo.
+    if coll is not None:
+        ev["member_coll"] = [int(coll[r]) for r in m_rows]
+    if titles is not None:
+        ev["member_titoli"] = [str(titles[r]) for r in m_rows]
+    if titoli_coll is not None:
+        ev["titoli_coll"] = [int(c) for c in titoli_coll]
+    if titoli_testi is not None:
+        ev["titoli_testi"] = [str(t) for t in titoli_testi]
     return ev, m_med
 
 
@@ -2138,6 +2237,58 @@ def _eta_ordinabile(valore: float) -> float:
     except (TypeError, ValueError):
         return float("inf")
     return float("inf") if math.isnan(v) else v
+
+
+def _prova_catalogo_moltiplicatore(
+    S: np.ndarray,
+    X_kw: sp.spmatrix,
+    W_sub: sp.spmatrix,
+    scala: float,
+) -> np.ndarray:
+    """Pesa la similarita' per la forza dell'arco quando il catalogo non porta nessuna prova.
+
+    Se due semi NON condividono nessuna keyword, l'unica prova del legame e' l'arco: `S[i, j]`
+    viene moltiplicato per `min(1, w / scala)`. Si guardano SOLO le coppie che hanno un arco nel
+    **triangolo alto** di `W_sub` (k=1), perche' era esattamente quello che faceva il doppio ciclo
+    precedente: `W_sub[i, j]` su una CSR non simmetrica vale 0 per `i > j`, quindi leggere il solo
+    triangolo alto non e' un'approssimazione ma la stessa semantica. Il fattore viene poi applicato
+    a entrambi i versi, come prima.
+
+    L'uguaglianza del test "condividono una keyword" e' esatta: `sum(prodotti) > 0` con valori
+    TF-IDF non negativi equivale a "esiste una colonna con valore > 0 in entrambe le righe", ed e'
+    quello che si calcola qui con l'intersezione degli insiemi di colonne positive. Il doppio ciclo
+    precedente costava O(n^2) moltiplicazioni sparse (476 semi = 113.050 coppie, ~20 s sul profilo
+    reale): ora si paga solo sugli archi (3.348 coppie, ~20 ms) con memoria O(1).
+    """
+    n = int(X_kw.shape[0])
+    # colonne con valore > 0 per ogni riga: l'equivalente esatto di `sum(prodotti) > 0`
+    positive: list[frozenset[int]] = []
+    for i in range(n):
+        riga = X_kw.getrow(i)
+        positive.append(frozenset(riga.indices[riga.data > 0].tolist()))
+
+    _Wt = sp.triu(W_sub, k=1).tocoo()
+    idx_i: list[int] = []
+    idx_j: list[int] = []
+    fattori: list[float] = []
+    for i, j, w in zip(_Wt.row, _Wt.col, _Wt.data):
+        w = float(w)
+        if w <= 0.0:
+            continue                                   # ponte o nessun arco: non e' il caso di questa regola
+        if positive[i] & positive[j]:
+            continue                                   # c'e' almeno una keyword in comune: nessuna prova mancante
+        idx_i.append(int(i))
+        idx_j.append(int(j))
+        fattori.append(min(1.0, w / scala) if scala > 0 else 1.0)
+
+    out = np.array(S, copy=True)
+    if idx_i:
+        r = np.asarray(idx_i, dtype=np.intp)
+        c = np.asarray(idx_j, dtype=np.intp)
+        f = np.asarray(fattori, dtype=np.float64)
+        out[r, c] *= f
+        out[c, r] *= f
+    return out
 
 
 def clusters(
@@ -2219,22 +2370,10 @@ def clusters(
         _car_p = _carica_tfidf_keywords()
         if _car_p is not None:
             _nm, _Xp = _car_p
-            _Xp = _Xp[righe_arr]
-            _Wp = W_aff[righe_arr][:, righe_arr].tocsr()
-            S = np.array(S, copy=True)
-            _scala = float(_param("CLUSTERING_PROVA_GRAFO_MIN", 1.0))
-            for _i in range(len(righe_arr)):
-                _a = _Xp[_i]
-                for _j in range(_i + 1, len(righe_arr)):
-                    _b = _Xp[_j]
-                    if float(_a.multiply(_b).sum()) > 0.0:
-                        continue                      # c'e' almeno una keyword in comune: nessuna prova mancante
-                    _w = float(_Wp[_i, _j])
-                    if _w <= 0.0:
-                        continue                      # ponte o nessun arco: non e' il caso di questa regola
-                    _f = min(1.0, _w / _scala) if _scala > 0 else 1.0
-                    S[_i, _j] *= _f
-                    S[_j, _i] *= _f
+            S = _prova_catalogo_moltiplicatore(
+                S, _Xp[righe_arr], W_aff[righe_arr][:, righe_arr],
+                float(_param("CLUSTERING_PROVA_GRAFO_MIN", 1.0)),
+            )
 
     # DUE REGOLE MINIME (niente parametri nuovi), prima dei vincoli di collection.
     # (a) TESTA-TESTA: due titoli entrambi di testa di popolarita' non fanno un interesse. Che mezzo
@@ -3479,16 +3618,18 @@ def scaffali(
     if not chosen:
         return []
 
-    # Ticket 07 + E09 + v3: Naming finale a tre regole in ordine sulle righe servite (escluse le mini-righe):
-    #   1. Regola 1 (keyword condivise sui primi NAMING_KW_TOP_TITOLI=8 titoli di testa della riga,
-    #      con lift stratificato per fascia e ancoraggio ai semi)
-    #   2. Regola 2 (tassonomia calibrata con test binomiale sui semi)
-    #   3. Regola 3 (astensione: «Perché hai visto ...» oppure «Dalla tua lista: ...» se 100% library)
-    # Assegnato DOPO la selezione in un passaggio unico con deduplica per confidenza decrescente.
+    # Naming finale sulle righe servite (escluse le mini-righe). Quattro fonti confrontate sullo
+    # stesso metro, non in ordine fisso (vedi `tassonomia.assegna_etichetta_cluster`):
+    #   1. `saga` (collezione TMDB visibile in testa e con almeno due semi)
+    #   2. `keyword` (parole chiave condivise sui primi NAMING_KW_TOP_TITOLI=8 titoli di testa)
+    #   3. `tassonomia` (voci curate, test binomiale su semi + titoli serviti)
+    #   4. `perche_hai_visto` (astensione onesta, formula variabile e corta)
+    # Assegnato DOPO la selezione in un passaggio unico con deduplica per copertura decrescente.
     extra_info_naming = _carica_tmdb_extra()
     kw_tuple_naming = _carica_tfidf_keywords()
     kw_names_naming, X_kw_naming = kw_tuple_naming if kw_tuple_naming is not None else ([], None)
     adult_flags = meta.get("ADULTO")
+    coll_arr = meta.get("COLL")
     n_top_kw = int(_param("NAMING_KW_TOP_TITOLI", 8))
     fasce_arr = getattr(engine, "fasce", None)
     if fasce_arr is None:
@@ -3503,6 +3644,8 @@ def scaffali(
             continue
         titoli_kws: list[set[str]] = []
         titoli_fasce: list[int] = []
+        titoli_coll: list[int] = []
+        titoli_testi: list[str] = []
         if X_kw_naming is not None:
             for tit in sh.titoli[:n_top_kw]:
                 r_t = engine.row_of.get(tit.get("key", ""))
@@ -3511,6 +3654,9 @@ def scaffali(
                     titoli_kws.append(_get_member_kws(ri, kw_names_naming, X_kw_naming))
                     f_val = int(fasce_arr[ri]) if fasce_arr is not None and ri < len(fasce_arr) else 1
                     titoli_fasce.append(f_val)
+                    # testa della riga: collezione TMDB (per la regola saga) e titolo leggibile
+                    titoli_coll.append(int(coll_arr[ri]) if coll_arr is not None else 0)
+                    titoli_testi.append(str(titles[ri]) if titles is not None else "")
         ev_sh, _ = _build_cluster_evidence(
             getattr(sh, "_core_seeds_indices", sh.seeds_indices),
             righe_arr=righe_arr,
@@ -3527,6 +3673,9 @@ def scaffali(
             titoli_kws=titoli_kws,
             titoli_fasce=titoli_fasce,
             solo_watchlist=sh.solo_watchlist,
+            coll=coll_arr,
+            titoli_coll=titoli_coll,
+            titoli_testi=titoli_testi,
         )
         _, fonte_p, conf_p, _ = assegna_etichetta_cluster(ev_sh)
         prio_key = (
@@ -3554,14 +3703,14 @@ def scaffali(
         nomi_gia_usati.add(nome_fin)
 
     # Step 9 (Ticket 05): Ordinamento per esposizione UI via Utility-MMR (§B.8):
-    # U(r) = 0.40*W_sig_norm(r) + 0.30*coesione(r) + 0.20*exp(-min_eta(r)/45) + 0.10*1[nominata]
-    # poi MMR rispetto agli ultimi 2 slot piazzati con `MMR_GAMMA`.
-    # Le righe senza nome («Perché hai visto») e le mini-righe restano in coda, come oggi.
+    # U(r) = (0.40*W_sig_norm + 0.30*coesione + 0.20*exp(-min_eta/45)) / 0.90
+    # poi MMR rispetto agli ultimi 2 slot piazzati con `MMR_GAMMA`. Il nome non è un termine di
+    # questa formula: la recenza sì (13/12/2026). Le mini-righe restano in coda, come da disegno.
     mini_shelves = [c for c in chosen if getattr(c, "is_miniriga", False)]
-    named_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte in FONTI_NOMINATE]
-    unnamed_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False) and c.nome_fonte == "perche_hai_visto"]
-
-    non_mini_shelves = named_shelves + unnamed_shelves
+    # UNA SOLA PASSATA. Prima erano due (`nominate` poi `senza nome`): cosi' il nome decideva
+    # l'ordine della home. Ora l'ordine lo decide l'utilità, che pesa segnale, coesione e recenza
+    # (`_utilita_intrinseca_scaffale`); le mini-righe restano in coda, come da disegno.
+    non_mini_shelves = [c for c in chosen if not getattr(c, "is_miniriga", False)]
     if non_mini_shelves:
         max_w_sig = max(
             (_peso_non_watchlist_scaffale(sh, seed_weights, spec_validi) for sh in non_mini_shelves),
@@ -3572,9 +3721,9 @@ def scaffali(
             for sh in non_mini_shelves
         }
         mmr_gamma = float(_param("MMR_GAMMA", 0.30))
-        ordered_named = ordina_scaffali_mmr(named_shelves, utilities, gamma_mmr=mmr_gamma, rbo_p=rbo_p, window=2)
-        ordered_unnamed = ordina_scaffali_mmr(unnamed_shelves, utilities, gamma_mmr=mmr_gamma, rbo_p=rbo_p, window=2)
-        ordered_shelves = ordered_named + ordered_unnamed + mini_shelves
+        ordered_shelves = ordina_scaffali_mmr(
+            non_mini_shelves, utilities, gamma_mmr=mmr_gamma, rbo_p=rbo_p, window=2
+        ) + mini_shelves
     else:
         ordered_shelves = mini_shelves
 

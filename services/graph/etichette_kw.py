@@ -10,6 +10,14 @@ VINCOLO DI QUALITÀ.
 Una keyword senza etichetta in `ETICHETTE_KW` NON si usa mai: meglio astenersi e lasciare
 la parola alla Regola 2 (tassonomia calibrata) o alla Regola 3 («Perché hai visto X e Y»)
 che esporre token tecnici o inglesi come `aftercreditsstinger` o `woman director`.
+
+STILE DELLE ETICHETTE (una sola casa, una sola voce).
+Le etichette sono in italiano, con la sola iniziale maiuscola, senza `&` e senza inglese
+quando esiste l'equivalente italiano (`Spy thriller` -> `Thriller di spionaggio`, `Dark comedy`
+-> `Commedia nera`). Restano in inglese i nomi che in italiano sono il termine corrente
+(`thriller`, `western`, `slasher`, `wrestling`, `space opera`). Il composto si fa solo con
+`NAMING_SEPARATORE` (" · ") e ci sta dentro `NAMING_MAX_CHARS`: era l'unico modo perche'
+righe diverse non finissero con tre separatori diversi (`·`, `&`, `/`).
 """
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ from graph.parametri import (
     NAMING_KW_TITOLI_MIN,
     NAMING_KW_TOP_TITOLI,
     NAMING_MAX_CHARS,
+    NAMING_SEPARATORE,
 )
 
 # ==============================================================================
@@ -64,7 +73,7 @@ ETICHETTE_KW: dict[str, str] = {
     # --- Commedia & Sitcom ---
     "sitcom": "Sitcom",
     "workplace comedy": "Commedia sul lavoro",
-    "dark comedy": "Dark comedy",
+    "dark comedy": "Commedia nera",
     "romcom": "Commedia romantica",
     "satire": "Satira",
 
@@ -87,7 +96,7 @@ ETICHETTE_KW: dict[str, str] = {
     # --- Crime, Thriller & Mistero ---
     "thriller": "Thriller",
     "psychological thriller": "Thriller psicologico",
-    "spy thriller": "Spy thriller",
+    "spy thriller": "Thriller di spionaggio",
     "espionage": "Spionaggio",
     "true crime": "True crime",
     "murder mystery": "Giallo investigativo",
@@ -97,6 +106,10 @@ ETICHETTE_KW: dict[str, str] = {
     "heist": "Colpi e rapine",
     "mafia": "Mafia",
     "serial killer": "Serial killer",
+    # `fantasy` e `mystery` mancavano dalla mappa: righe evidenti (mondi immaginari, misteri) non
+    # potevano ricevere un nome nemmeno con la parola giusta in 5 titoli su 8, perche' una keyword
+    # fuori mappa non si usa mai (vincolo di qualita': meglio tacere che scrivere un token).
+    "mystery": "Mistero",
 
     # --- Fantascienza & Fantasy ---
     "space opera": "Space opera",
@@ -107,6 +120,7 @@ ETICHETTE_KW: dict[str, str] = {
     "artificial intelligence (a.i.)": "Intelligenza artificiale",
     "dark fantasy": "Dark fantasy",
     "high fantasy": "High fantasy",
+    "fantasy": "Fantasy",
     "magic": "Magia",
     "alien": "Alieni",
 
@@ -195,7 +209,7 @@ def nomina_da_keyword(
             second_label = label2
             break
 
-    nome = f"{best_label} · {second_label}" if second_label else best_label
+    nome = f"{best_label}{NAMING_SEPARATORE}{second_label}" if second_label else best_label
     return nome, round(best_cov, 3)
 
 
@@ -357,12 +371,12 @@ def nomina_da_keyword_stabile(
         if label2 == best_label or label2 in usati:
             continue
         if score2 >= sec_ratio * best_score:
-            composto = f"{best_label} · {label2}"
+            composto = f"{best_label}{NAMING_SEPARATORE}{label2}"
             if composto not in usati and len(composto) <= max_len:
                 second_label = label2
                 break
 
-    nome = f"{best_label} · {second_label}" if second_label else best_label
+    nome = f"{best_label}{NAMING_SEPARATORE}{second_label}" if second_label else best_label
     if diag is not None:
         diag.update(
             {
