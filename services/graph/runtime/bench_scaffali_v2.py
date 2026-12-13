@@ -6,6 +6,17 @@ Affianca `bench_scaffali.py` (v1, invariato) aggiungendo le metriche e i control
     `pop_jsd`, `redundancy`, `mean_cohesion`, `worst_pair_frac`, `ilsc_8` (Intra-List Semantic
     Coherence@8 su `kw-tfidf`), `name_dup_rate`, `name_rule_split` (% kw / % tax / % fallback),
     `n_shelves`, `saga_max_p90`.
+  - CRUSCOTTO DELLA QUALITA' DELLE RIGHE (`metriche_qualita_righe`, in ogni tabella):
+    `singleton_row_rate` (% righe servite che non sono cluster veri: un solo seme), target < 25%;
+    `cluster_seed_coverage` (% semi del profilo dentro un cluster con >= 2 semi), target > 65%;
+    `mean_seeds_per_cluster` (semi medi per cluster vero); `named_cluster_rate` (% cluster veri con
+    nome da keyword/tassonomia). Senza questi quattro indici il banco premiava le mini-righe: un
+    profilo servito con venti righe da un seme ha `rec320` alto e nessun interesse.
+  - `badP` a TEST DI PERMUTAZIONE ESATTO (`metro.valuta_riga`: ipergeometrica sul rango della coppia
+    peggiore, livello <= alpha per OGNI taglia di riga) al posto della soglia sul 20o percentile,
+    che dipendeva da quante coppie aveva la riga. Accanto, `catBadP` = la stessa regola applicata
+    alla coerenza di CATALOGO (`metro.sim_catalogo`: generi, keyword idf, saga, decennio, anime),
+    che e' indipendente dal grafo e quindi non circolare rispetto al clustering.
   - Budget dinamico / parita' di posti: `recall_common`, `extra_posti`, `extra_rec`.
   - Tre controlli negativi in ogni tabella: `POP-ONLY`, `RAND-CLUST`, `SHUFFLED-SLOTS`.
   - Simulazione watchlist (`simula_watchlist_su_semi`) come variante opzionale della griglia.
@@ -38,6 +49,7 @@ import scipy.sparse as sp
 from graph import canon as K
 from graph import parametri as P
 import graph.interessi as I
+from graph.runtime import metro as M
 from graph.runtime.engine import Engine
 
 
@@ -109,6 +121,108 @@ class EvalMetrics:
     pct_tax: float = 0.0
     pct_fallback: float = 0.0
     has_naming: bool = False
+    # --- cruscotto della qualita' delle righe (fase 1) ---
+    singleton_row_rate: float = 0.0
+    cluster_seed_coverage: float = 0.0
+    mean_seeds_per_cluster: float = 0.0
+    named_cluster_rate: float = 0.0
+    has_qualita: bool = False
+    # --- metro: badP esatto sul grafo e catBadP sul catalogo ---
+    badp_exact: float = 0.0
+    badp_copertura: float = 0.0
+    cat_badp: float = 0.0
+    cat_copertura: float = 0.0
+    has_metro: bool = False
+
+
+def metriche_qualita_righe(
+    shelves: Sequence[Any],
+    n_semi_profilo: int,
+) -> dict[str, float]:
+    """I quattro indici di QUALITA' delle righe servite per un caso (profilo x medium).
+
+    PERCHE' ESISTE. Il banco misurava `rec320`, `ndcg`, coesione e naming, ma non diceva mai
+    quante delle righe servite sono CLUSTER veri e quanti semi del profilo finiscono davvero in
+    un interesse: un profilo servito con venti mini-righe da un seme ha `rec320` alto (le righe
+    hanno 20 titoli ciascuna) e nessun interesse. Questi quattro numeri chiudono quel buco.
+
+    ATTENZIONE ALLE POSIZIONI. `Shelf.seeds_indices` sono POSIZIONI nella lista dei semi del
+    profilo (`righe_arr` di `interessi.clusters`), non righe canoniche: la cardinalita' e' pero'
+    la stessa, quindi per CONTARE i semi di una riga basta `len(seeds_indices)`, e per sapere
+    quanti semi distinti stanno in un cluster basta unire le posizioni. Mappare posizione -> riga
+    canonica (errore E34) qui non serve e non va fatto.
+
+    Definizioni (dichiarate, cosi' i numeri sono confrontabili):
+      `singleton_row_rate`    % righe servite con meno di 2 semi (non sono cluster: mini-righe del
+                              paracadute o righe singleton). Target: < 25%.
+      `cluster_seed_coverage` % semi del profilo che stanno in almeno una riga con >= 2 semi,
+                              sul numero di semi del profilo. Target: > 65%.
+      `mean_seeds_per_cluster` semi medi per riga, sulle sole righe con >= 2 semi. Una mini-riga
+                              non e' un cluster e non deve abbassare (ne' alzare) la media.
+      `named_cluster_rate`    % di cluster veri con `nome_fonte` in keyword/tassonomia: quanto
+                              spesso un interesse ha un NOME vero invece del ripiego.
+
+    Una configurazione senza shelf (POP-ONLY, RAND-CLUST) passa `None` e i quattro indici restano
+    non disponibili: uno zero disegnato e' peggio di un trattino.
+    """
+    righe = list(shelves)
+    n_righe = len(righe)
+    if n_righe == 0:
+        return {
+            "singleton_row_rate": 0.0,
+            "cluster_seed_coverage": 0.0,
+            "mean_seeds_per_cluster": 0.0,
+            "named_cluster_rate": 0.0,
+            "n_righe": 0.0,
+            "n_cluster": 0.0,
+        }
+    semi_per_riga: list[list[int]] = [
+        [int(i) for i in (getattr(sh, "seeds_indices", None) or ())] for sh in righe
+    ]
+    n_singleton = sum(1 for s in semi_per_riga if len(s) < 2)
+    cluster_idx = [i for i, s in enumerate(semi_per_riga) if len(s) >= 2]
+    semi_in_cluster: set[int] = set()
+    for i in cluster_idx:
+        semi_in_cluster.update(semi_per_riga[i])
+    n_named = sum(
+        1
+        for i in cluster_idx
+        if str(_field(righe[i], "nome_fonte", "")) in ("keyword", "tassonomia")
+    )
+    denom_semi = max(int(n_semi_profilo), 1)
+    return {
+        "singleton_row_rate": 100.0 * n_singleton / n_righe,
+        "cluster_seed_coverage": 100.0 * min(len(semi_in_cluster), denom_semi) / denom_semi,
+        "mean_seeds_per_cluster": (
+            float(np.mean([len(semi_per_riga[i]) for i in cluster_idx])) if cluster_idx else 0.0
+        ),
+        "named_cluster_rate": 100.0 * n_named / max(len(cluster_idx), 1),
+        "n_righe": float(n_righe),
+        "n_cluster": float(len(cluster_idx)),
+    }
+
+
+def _adesso_banco() -> Any:
+    """L'istante di riferimento del banco, FISSATO al giorno (o a `BENCH_ADESSO`).
+
+    PERCHE' ESISTE. `canon.storia_trakt` calcola l'eta' dei semi in GIORNI interi dall'orologio:
+    quando l'orologio attraversa l'ora del giorno in cui un titolo e' stato visto, l'eta' di quel
+    titolo cresce di uno e il suo posto nell'ordine cronologico cambia. Due esecuzioni identiche
+    del banco a due minuti di distanza ordinavano i semi in modo diverso (scambio di posizione fra
+    due titoli a eta' 1400 e 1401), il che sposta le POSIZIONI in `seeds_indices` e quindi i
+    cluster che il partizionatore vede: e' la causa VERA della non riproducibilita' del banco (non
+    l'hash randomizzato di Python: nel codice del grafo non c'e' nessuna chiamata a `hash()`, e
+    fissare `PYTHONHASHSEED` non rende due run identiche; fissare l'orologio si').
+
+    Il giorno intero e' il compromesso: le differenze fra due run dello stesso giorno spariscono,
+    e il banco resta una fotografia del "come va oggi" invece di un numero fossilizzato di mesi fa.
+    """
+    import pandas as pd  # locale: il banco e' l'unico posto che ha bisogno dell'orologio
+
+    fisso = os.environ.get("BENCH_ADESSO", "").strip()
+    if fisso:
+        return pd.Timestamp(fisso)
+    return pd.Timestamp.now(tz="UTC").floor("D")
 
 
 def _js_divergence(p: np.ndarray, q: np.ndarray) -> float:
@@ -502,9 +616,10 @@ def _casi(casi_max: int, trakt_dir: str) -> list[Caso]:
     np.random.default_rng(20261208).shuffle(files)
     _, _, _, is_tv = K.titoli()
     casi: list[Caso] = []
+    adesso = _adesso_banco()
     for f in files:
         utente = os.path.basename(f)[len("show-") : -len(".json")]
-        _, righe, plays, _ = K.storia_trakt(utente, ordine="cronologico")
+        _, righe, plays, _ = K.storia_trakt(utente, ordine="cronologico", adesso=adesso)
         if len(righe) < int(P.BANCO_MIN_TITOLI):
             continue
         for med in ("movie", "series"):
@@ -557,6 +672,151 @@ def _profilo_corto_casi(casi: Sequence[Caso], seed: int = 20261209) -> list[Caso
             )
         )
     return corti
+
+
+def _righe_membri_shelf(
+    sh: Any,
+    row_of: Mapping[str, int],
+    row_to_local: Mapping[int, int],
+    n_semi: int,
+) -> list[int]:
+    """Le righe LOCALI dei membri di uno scaffale (stessa mappatura di `_shelf_cohesion`).
+
+    Serve al metro (`metro.valuta_riga`), che ragiona sulle coppie fra i MEMBRI del cluster e non
+    sui titoli serviti: la coppia peggiore di una riga e' una proprieta' del gruppo di semi, non
+    della lista di 20 titoli che ne esce.
+    """
+    out: list[int] = []
+    seen: set[int] = set()
+    for sm in getattr(sh, "semi_membri", None) or ():
+        tid = sm.get("tmdbId")
+        if tid is None:
+            continue
+        pref = "tv" if sm.get("medium") in ("tv", "series") else "movie"
+        r = row_of.get(f"{pref}:{int(tid)}")
+        if r is not None and r in row_to_local:
+            li = row_to_local[r]
+            if li not in seen:
+                seen.add(li)
+                out.append(li)
+    if not out:
+        for idx in getattr(sh, "seeds_indices", None) or ():
+            if 0 <= idx < n_semi and idx not in seen:
+                seen.add(idx)
+                out.append(idx)
+    return out
+
+
+def _S_metrica(righe: np.ndarray, W, metrica: str | None = None) -> np.ndarray:
+    """La matrice di similarita' della metrica ATTIVA (o di quella indicata).
+
+    Il banco misurava sempre la coesione con `calcola_sim_affinity` (la borsa), anche quando il
+    clustering aveva deciso le righe con un'altra metrica: un metro che guarda una matrice diversa
+    da quella che ha deciso le righe e' circolare al contrario (loda o condanna un'altra cosa).
+    """
+    m = str(metrica if metrica is not None else getattr(P, "CLUSTERING_METRICA", "borsa"))
+    righe_arr = np.asarray(righe, dtype=np.int64)
+    if m == "diffusione":
+        return I.calcola_sim_diffusione(righe_arr, W)
+    if m == "grafo":
+        return I.calcola_sim_grafo(righe_arr, W)
+    if m == "ppr-rarita" and hasattr(I, "calcola_sim_ppr_rarita"):
+        return I.calcola_sim_ppr_rarita(righe_arr, W)
+    if m == "antihub" and hasattr(I, "calcola_sim_grafo_antihub"):
+        return I.calcola_sim_grafo_antihub(righe_arr, W)
+    return I.calcola_sim_affinity(righe_arr, W)
+
+
+def _prepara_metro(casi: Sequence[Caso], W) -> tuple[list[np.ndarray], np.ndarray]:
+    """Le matrici di similarita' per caso (metrica ATTIVA) e il pool degli archi positivi.
+
+    Il pool e' `metro.pool_riferimento`: il contributo di ogni profilo e' limitato (`MAX_POSITIVI_PER_PROFILO`)
+    con un taglio deterministico, altrimenti i profili lunghi (300 semi = 45.000 coppie) deciderebbero
+    da soli cosa vuol dire "coppia debole" e il p-value misurerebbe la coda dei profili lunghi.
+    """
+    S_per_caso: list[np.ndarray] = []
+    positivi: list[np.ndarray] = []
+    for c in casi:
+        S = _S_metrica(np.asarray(c.righe_semi, dtype=np.int64), W)
+        S_per_caso.append(S)
+        positivi.append(M.archi_positivi(S))
+    return S_per_caso, M.pool_riferimento(positivi)
+
+
+def _prepara_metro_catalogo(casi: Sequence[Caso]) -> tuple[list[np.ndarray] | None, np.ndarray | None]:
+    """Le matrici di CATALOGO per caso e il loro pool. `None` quando il catalogo TMDB non c'e'.
+
+    Il catalogo e' l'unico metro che non contiene informazione su chi guarda cosa: se manca, il
+    banco lo dichiara e stampa `-` invece di inventare un numero (un `catBadP` calcolato sul grafo
+    sarebbe il metro di prima con un altro nome).
+    """
+    X_cat = _carica_catalogo_metro()
+    if X_cat is None:
+        return None, None
+    per_caso: list[np.ndarray] = []
+    positivi: list[np.ndarray] = []
+    for c in casi:
+        Sc = M.sim_catalogo(X_cat, [int(r) for r in c.righe_semi])
+        per_caso.append(Sc)
+        positivi.append(M.archi_positivi(Sc))
+    return per_caso, M.pool_riferimento(positivi)
+
+
+def _carica_catalogo_metro():
+    """Carica (o costruisce) l'artefatto di catalogo del metro, o `None` se il dump TMDB manca."""
+    try:
+        X_cat, _meta = M.carica_catalogo()
+        return X_cat
+    except FileNotFoundError as exc:
+        print(f"[metro] catalogo di coerenza NON disponibile: {exc}", flush=True)
+        return None
+    except Exception as exc:  # degradazione dichiarata, non silenziosa
+        print(f"[metro] catalogo di coerenza non caricabile: {exc}", flush=True)
+        return None
+
+
+def _giudizi_metro(
+    membri_per_caso: Sequence[Sequence[Sequence[int]]],
+    S_per_caso: Sequence[np.ndarray],
+    cat_per_caso: Sequence[np.ndarray] | None,
+    pool_rif: np.ndarray,
+    pool_cat: np.ndarray | None,
+) -> list[dict[str, float]]:
+    """badP esatto (grafo) e catBadP (catalogo) PER CASO, sulle coppie dei membri di ogni riga.
+
+    Le righe con meno di 2 membri (mini-righe) NON sono "buone": sono non valutabili (`bad=None`),
+    e finiscono nel denominatore della sola copertura. E' la correzione che rendeva il vecchio
+    `badP` 0,0% mentre l'utente vedeva quasi solo mini-righe.
+    """
+    out: list[dict[str, float]] = []
+    for i, membri in enumerate(membri_per_caso):
+        S = S_per_caso[i]
+        Sc = cat_per_caso[i] if cat_per_caso is not None else None
+        righe_b: list[dict[str, Any]] = []
+        righe_c: list[dict[str, Any]] = []
+        for mb in membri:
+            if len(mb) >= 2:
+                v_b = M.coppie(S[np.ix_(list(mb), list(mb))])
+                righe_b.append(M.valuta_riga(v_b, pool_rif))
+                if Sc is not None and pool_cat is not None:
+                    v_c = M.coppie(Sc[np.ix_(list(mb), list(mb))])
+                    righe_c.append(M.valuta_riga(v_c, pool_cat))
+            else:
+                righe_b.append(M.valuta_riga(np.empty(0), pool_rif))
+                if Sc is not None:
+                    righe_c.append(M.valuta_riga(np.empty(0), pool_cat))
+        val_b = [r for r in righe_b if r["bad"] is not None]
+        val_c = [r for r in righe_c if r["bad"] is not None]
+        out.append(
+            {
+                "n_righe": float(len(righe_b)),
+                "n_valutabili": float(len(val_b)),
+                "n_bad": float(sum(1 for r in val_b if r["bad"])),
+                "n_valutabili_cat": float(len(val_c)),
+                "n_bad_cat": float(sum(1 for r in val_c if r["bad"])),
+            }
+        )
+    return out
 
 
 def _shelf_cohesion(
@@ -673,13 +933,18 @@ def _esegui_ricetta(
     list[list[tuple[float, float]]],
     list[list[int]],
     list[dict[str, float]],
+    list[list[list[int]]],
+    list[dict[str, float] | None],
 ]:
-    """Esegue `interessi.scaffali` su tutti i casi raccogliendo righe, coesioni, taglie semi e naming."""
+    """Esegue `interessi.scaffali` su tutti i casi raccogliendo righe, coesioni, taglie semi, naming,
+    MEMBRI (per il metro) e i quattro indici di qualita' delle righe."""
     prev = _imposta_parametri(gamma, delta, saga, profilo, residui)
     all_items: list[list[list[int]]] = []
     all_cohs: list[list[tuple[float, float]]] = []
     all_sizes: list[list[int]] = []
     all_namings: list[dict[str, float]] = []
+    all_membri: list[list[list[int]]] = []
+    all_qualita: list[dict[str, float] | None] = []
 
     try:
         for i, c in enumerate(casi):
@@ -708,12 +973,13 @@ def _esegui_ricetta(
                 eff_rows = [int(row_of[s["key"]]) for s in semi if s.get("key") in row_of]
             else:
                 eff_rows = list(c.righe_semi)
-            S_prof = I.calcola_sim_affinity(np.asarray(eff_rows, dtype=np.int64), W)
+            S_prof = _S_metrica(np.asarray(eff_rows, dtype=np.int64), W)
             row_to_local = {r: idx for idx, r in enumerate(eff_rows)}
 
             items_u: list[list[int]] = []
             cohs_u: list[tuple[float, float]] = []
             sizes_u: list[int] = []
+            membri_u: list[list[int]] = []
             served_shelves_u = []
             for sh in shelves:
                 row_items = [int(row_of[t["key"]]) for t in sh.titoli if t["key"] in row_of][:per_riga]
@@ -722,16 +988,21 @@ def _esegui_ricetta(
                 items_u.append(row_items)
                 cohs_u.append(_shelf_cohesion(sh, S_prof, row_to_local, row_of))
                 sizes_u.append(max(len(getattr(sh, "semi_membri", []) or ()), len(getattr(sh, "seeds_indices", []) or ()), 1))
+                membri_u.append(_righe_membri_shelf(sh, row_of, row_to_local, len(eff_rows)))
                 served_shelves_u.append(sh)
 
             all_items.append(items_u)
             all_cohs.append(cohs_u)
             all_sizes.append(sizes_u)
             all_namings.append(metriche_naming(served_shelves_u[:righe_cap]))
+            all_membri.append(membri_u)
+            all_qualita.append(
+                metriche_qualita_righe(served_shelves_u[:righe_cap], len(eff_rows))
+            )
     finally:
         _ripristina_parametri(prev)
 
-    return all_items, all_cohs, all_sizes, all_namings
+    return all_items, all_cohs, all_sizes, all_namings, all_membri, all_qualita
 
 
 def _controllo_pop_only(
@@ -783,7 +1054,7 @@ def _controllo_rand_clust(
     residui: bool,
     per_riga: int,
     seed: int = 20261209,
-) -> tuple[list[list[list[int]]], list[list[tuple[float, float]]]]:
+) -> tuple[list[list[list[int]]], list[list[tuple[float, float]]], list[list[list[int]]]]:
     """Controllo negativo 2: stessa taglia e #righe della ricetta, semi partizionati a caso, stessa PPR."""
     rng = np.random.default_rng(seed)
     prev = _imposta_parametri(gamma, delta, saga, profilo, residui)
@@ -793,12 +1064,14 @@ def _controllo_rand_clust(
 
     all_items: list[list[list[int]]] = []
     all_cohs: list[list[tuple[float, float]]] = []
+    all_membri: list[list[list[int]]] = []
     try:
         for i, c in enumerate(casi):
             sizes = ref_sizes[i]
             if not sizes:
                 all_items.append([])
                 all_cohs.append([])
+                all_membri.append([])
                 continue
 
             n_s = len(c.righe_semi)
@@ -828,15 +1101,17 @@ def _controllo_rand_clust(
                 esclusi=[keys[r] for r in excl_rows],
             )
 
-            S_prof = I.calcola_sim_affinity(np.asarray(c.righe_semi, dtype=np.int64), W)
+            S_prof = _S_metrica(np.asarray(c.righe_semi, dtype=np.int64), W)
             items_u: list[list[int]] = []
             cohs_u: list[tuple[float, float]] = []
+            membri_u: list[list[int]] = []
             for cl, recs in zip(clusters_loc, recs_list):
                 div = I._diversifica_titoli(eng, recs, per_riga)
                 row_items = [int(row_of[t["key"]]) for t in div if t["key"] in row_of][:per_riga]
                 if not row_items:
                     continue
                 items_u.append(row_items)
+                membri_u.append(sorted(int(x) for x in cl))
                 if len(cl) >= 2:
                     sub = S_prof[np.ix_(cl, cl)]
                     iu = np.triu_indices(len(cl), k=1)
@@ -847,30 +1122,39 @@ def _controllo_rand_clust(
 
             all_items.append(items_u)
             all_cohs.append(cohs_u)
+            all_membri.append(membri_u)
     finally:
         _ripristina_parametri(prev)
 
-    return all_items, all_cohs
+    return all_items, all_cohs, all_membri
 
 
 def _controllo_shuffled_slots(
     ref_items: Sequence[Sequence[list[int]]],
     ref_cohs: Sequence[Sequence[tuple[float, float]]],
+    ref_membri: Sequence[Sequence[list[int]]] | None = None,
     seed: int = 20261209,
-) -> tuple[list[list[list[int]]], list[list[tuple[float, float]]]]:
+) -> tuple[list[list[list[int]]], list[list[tuple[float, float]]], list[list[list[int]]]]:
     """Controllo negativo 3: stesse righe della ricetta di riferimento in ordine casuale."""
     rng = np.random.default_rng(seed)
     all_items: list[list[list[int]]] = []
     all_cohs: list[list[tuple[float, float]]] = []
-    for rows, cohs in zip(ref_items, ref_cohs):
+    all_membri: list[list[list[int]]] = []
+    for k, (rows, cohs) in enumerate(zip(ref_items, ref_cohs)):
         if not rows:
             all_items.append([])
             all_cohs.append([])
+            all_membri.append([])
             continue
         order = rng.permutation(len(rows))
         all_items.append([rows[j] for j in order])
         all_cohs.append([cohs[j] for j in order] if cohs else [])
-    return all_items, all_cohs
+        if ref_membri is not None and k < len(ref_membri):
+            mb = list(ref_membri[k])
+            all_membri.append([mb[j] for j in order if j < len(mb)])
+        else:
+            all_membri.append([])
+    return all_items, all_cohs, all_membri
 
 
 def _aggrega_valutazioni(
@@ -888,6 +1172,8 @@ def _aggrega_valutazioni(
     indices: Sequence[int] | None = None,
     X_kw_norm: sp.csr_matrix | None = None,
     naming_per_caso: Sequence[dict[str, float] | None] | None = None,
+    qualita_per_caso: Sequence[dict[str, float] | None] | None = None,
+    metro_per_caso: Sequence[dict[str, float] | None] | None = None,
 ) -> tuple[EvalMetrics, list[dict[str, float]]]:
     """Valuta una serie di casi e restituisce (EvalMetrics, lista per-caso)."""
     sel = list(range(len(casi))) if indices is None else list(indices)
@@ -987,6 +1273,56 @@ def _aggrega_valutazioni(
         extra_posti = 0.0
         extra_rec = 0.0
 
+    # --- cruscotto della qualita' delle righe: aggregato PER PROFILO, non per riga ---
+    # `singleton_row_rate` e `named_cluster_rate` sono quote di RIGHE, quindi si pesano sul numero di
+    # righe; `cluster_seed_coverage` e' una quota di SEMI e si media sul profilo (ogni profilo pesa
+    # uguale: un profilo da 300 semi non deve decidere il numero da solo).
+    singleton_row_rate = 0.0
+    cluster_seed_coverage = 0.0
+    mean_seeds_per_cluster = 0.0
+    named_cluster_rate = 0.0
+    has_qualita = False
+    if qualita_per_caso is not None:
+        q = [qualita_per_caso[idx] for idx in sel if qualita_per_caso[idx] is not None]
+        if q:
+            has_qualita = True
+            n_righe_q = sum(float(x["n_righe"]) for x in q)
+            n_cluster_q = sum(float(x["n_cluster"]) for x in q)
+            # i valori per-caso sono GIA' percentuali (0-100): si pesano, non si riconvertono
+            singleton_row_rate = (
+                sum(float(x["singleton_row_rate"]) * float(x["n_righe"]) for x in q) / n_righe_q
+                if n_righe_q > 0
+                else 0.0
+            )
+            named_cluster_rate = (
+                sum(float(x["named_cluster_rate"]) * float(x["n_cluster"]) for x in q) / n_cluster_q
+                if n_cluster_q > 0
+                else 0.0
+            )
+            cluster_seed_coverage = float(np.mean([x["cluster_seed_coverage"] for x in q]))
+            con_cluster = [x["mean_seeds_per_cluster"] for x in q if x["n_cluster"] > 0]
+            mean_seeds_per_cluster = float(np.mean(con_cluster)) if con_cluster else 0.0
+
+    # --- metro: badP esatto (grafo) e catBadP (catalogo), aggregati sulle righe VALUTABILI ---
+    badp_exact = 0.0
+    badp_copertura = 0.0
+    cat_badp = 0.0
+    cat_copertura = 0.0
+    has_metro = False
+    if metro_per_caso is not None:
+        mm = [metro_per_caso[idx] for idx in sel if metro_per_caso[idx] is not None]
+        if mm:
+            has_metro = True
+            n_val = sum(float(x["n_valutabili"]) for x in mm)
+            n_bad = sum(float(x["n_bad"]) for x in mm)
+            n_righe_m = sum(float(x["n_righe"]) for x in mm)
+            n_val_c = sum(float(x["n_valutabili_cat"]) for x in mm)
+            n_bad_c = sum(float(x["n_bad_cat"]) for x in mm)
+            badp_exact = 100.0 * n_bad / n_val if n_val > 0 else 0.0
+            badp_copertura = 100.0 * n_val / n_righe_m if n_righe_m > 0 else 0.0
+            cat_badp = 100.0 * n_bad_c / n_val_c if n_val_c > 0 else 0.0
+            cat_copertura = 100.0 * n_val_c / n_righe_m if n_righe_m > 0 else 0.0
+
     return (
         EvalMetrics(
             configurazione=nome,
@@ -1011,6 +1347,16 @@ def _aggrega_valutazioni(
             pct_tax=round(pct_tax, 1),
             pct_fallback=round(pct_fallback, 1),
             has_naming=has_naming,
+            singleton_row_rate=round(singleton_row_rate, 1),
+            cluster_seed_coverage=round(cluster_seed_coverage, 1),
+            mean_seeds_per_cluster=round(mean_seeds_per_cluster, 1),
+            named_cluster_rate=round(named_cluster_rate, 1),
+            has_qualita=has_qualita,
+            badp_exact=round(badp_exact, 1),
+            badp_copertura=round(badp_copertura, 1),
+            cat_badp=round(cat_badp, 1),
+            cat_copertura=round(cat_copertura, 1),
+            has_metro=has_metro,
         ),
         per_caso,
     )
@@ -1019,7 +1365,7 @@ def _aggrega_valutazioni(
 def _stampa_tabella(titolo: str, righe: Sequence[EvalMetrics]) -> None:
     print(f"\n=== {titolo} ===", flush=True)
     hdr = (
-        "%-30s | %6s | %17s | %6s | %6s | %6s | %5s | %6s | %5s | %5s | %5s | %5s | %5s | %8s | %5s | %4s"
+        "%-30s | %6s | %17s | %6s | %6s | %6s | %5s | %6s | %5s | %5s | %5s | %5s | %5s | %8s | %5s | %4s | %5s | %6s | %5s | %5s | %5s"
         % (
             "configurazione",
             "rec320",
@@ -1037,6 +1383,11 @@ def _stampa_tabella(titolo: str, righe: Sequence[EvalMetrics]) -> None:
             "kw/tx/fb",
             "righe",
             "sg90",
+            "sing%",
+            "cov%/semi",
+            "nom%",
+            "catBP",
+            "catCov",
         )
     )
     print(hdr, flush=True)
@@ -1048,8 +1399,16 @@ def _stampa_tabella(titolo: str, righe: Sequence[EvalMetrics]) -> None:
             if m.has_naming
             else "   -    "
         )
+        sing_str = f"{m.singleton_row_rate:4.1f}%" if m.has_qualita else "  -  "
+        cov_str = (
+            f"{m.cluster_seed_coverage:4.1f}%/{m.mean_seeds_per_cluster:3.1f}" if m.has_qualita else "     -      "
+        )
+        nom_str = f"{m.named_cluster_rate:4.1f}%" if m.has_qualita else "  -  "
+        bp_str = f"{m.badp_exact:4.1f}%" if m.has_metro else "  -  "
+        cat_str = f"{m.cat_badp:4.1f}%" if m.has_metro else "  -  "
+        catcov_str = f"{m.cat_copertura:4.1f}%" if m.has_metro else "  -  "
         print(
-            "%-30s | %5.2f%% | %5.2f%%(+%3.0f/%4.2f) | %5.2f%% | %6.4f | %6.4f | %4.1f%% | %6.4f | %4.1f%% | %5.3f | %4.1f%% | %5.3f | %5s | %8s | %5.1f | %4.0f"
+            "%-30s | %5.2f%% | %5.2f%%(+%3.0f/%4.2f) | %5.2f%% | %6.4f | %6.4f | %4.1f%% | %6.4f | %4.1f%% | %5.3f | %5s | %5.3f | %5s | %8s | %5.1f | %4.0f | %5s | %9s | %5s | %5s | %5s"
             % (
                 m.configurazione[:30],
                 m.recall_320,
@@ -1063,15 +1422,25 @@ def _stampa_tabella(titolo: str, righe: Sequence[EvalMetrics]) -> None:
                 m.pop_jsd,
                 m.redundancy,
                 m.mean_cohesion,
-                m.worst_pair_frac,
+                bp_str,
                 m.ilsc_8,
                 dup_str,
                 split_str,
                 m.n_shelves,
                 m.saga_max_p90,
+                sing_str,
+                cov_str,
+                nom_str,
+                cat_str,
+                catcov_str,
             ),
             flush=True,
         )
+    print(
+        "  badP = % di righe BAD sul test di permutazione esatto (coppie dei membri, livello 0,05); "
+        "catBP = stessa regola sulla coerenza di CATALOGO; catCov = % righe con coppie di catalogo.",
+        flush=True,
+    )
 
 
 def _esegui_sezione(
@@ -1115,17 +1484,9 @@ def _esegui_sezione(
         casi_run = list(casi)
         excl_run = list(esclusi_per_caso) if esclusi_per_caso is not None else None
 
-    risultati_raw: list[
-        tuple[
-            tuple,
-            list[list[list[int]]],
-            list[list[tuple[float, float]]],
-            list[list[int]],
-            list[dict[str, float]],
-        ]
-    ] = []
+    risultati_raw: list[dict[str, Any]] = []
     for cfg in griglia:
-        items_u, cohs_u, sizes_u, namings_u = _esegui_ricetta(
+        items_u, cohs_u, sizes_u, namings_u, membri_u, qualita_u = _esegui_ricetta(
             eng,
             W,
             keys,
@@ -1140,20 +1501,37 @@ def _esegui_sezione(
             righe_cap,
             per_riga,
         )
-        risultati_raw.append((cfg, items_u, cohs_u, sizes_u, namings_u))
+        risultati_raw.append(
+            {
+                "cfg": cfg,
+                "items": items_u,
+                "cohs": cohs_u,
+                "sizes": sizes_u,
+                "namings": namings_u,
+                "membri": membri_u,
+                "qualita": qualita_u,
+                "metro": None,
+            }
+        )
 
     # Riferimento per controlli negativi e watchlist sim: ricetta di produzione
     ref_idx = len(risultati_raw) - 1
-    for i, (cfg, _, _, _, _) in enumerate(risultati_raw):
+    for i, voce in enumerate(risultati_raw):
+        cfg = voce["cfg"]
         if abs(cfg[0] - 0.50) < 1e-6 and cfg[4]:
             ref_idx = i
             break
-    ref_cfg, ref_items, ref_cohs, ref_sizes, ref_namings = risultati_raw[ref_idx]
+    ref_voce = risultati_raw[ref_idx]
+    ref_cfg = ref_voce["cfg"]
+    ref_items = ref_voce["items"]
+    ref_cohs = ref_voce["cohs"]
+    ref_sizes = ref_voce["sizes"]
+    ref_namings = ref_voce["namings"]
 
-    wl_entry: tuple[str, list[list[list[int]]], list[list[tuple[float, float]]], list[dict[str, float]]] | None = None
+    wl_voce: dict[str, Any] | None = None
     if watchlist_sim:
-        pools = pool_popolari_by_med or _pool_popolari_per_medium(keys, VOT, is_tv, fasce)
-        wl_items, wl_cohs, _, wl_namings = _esegui_ricetta(
+        pools_pop = pool_popolari_by_med or _pool_popolari_per_medium(keys, VOT, is_tv, fasce)
+        wl_items, wl_cohs, _, wl_namings, wl_membri, wl_qualita = _esegui_ricetta(
             eng,
             W,
             keys,
@@ -1168,13 +1546,21 @@ def _esegui_sezione(
             righe_cap,
             per_riga,
             simula_watchlist=True,
-            pool_popolari_by_med=pools,
+            pool_popolari_by_med=pools_pop,
         )
-        wl_entry = (f"wl-sim ({ref_cfg[5][:19]})", wl_items, wl_cohs, wl_namings)
+        wl_voce = {
+            "nome": f"wl-sim ({ref_cfg[5][:19]})",
+            "items": wl_items,
+            "cohs": wl_cohs,
+            "namings": wl_namings,
+            "membri": wl_membri,
+            "qualita": wl_qualita,
+            "metro": None,
+        }
 
     # Controlli negativi obbligatori
     pop_items, pop_cohs = _controllo_pop_only(VOT, is_tv, casi_run, excl_run, righe_cap, per_riga, posti)
-    rand_items, rand_cohs = _controllo_rand_clust(
+    rand_items, rand_cohs, rand_membri = _controllo_rand_clust(
         eng,
         W,
         keys,
@@ -1189,13 +1575,13 @@ def _esegui_sezione(
         ref_cfg[4],
         per_riga,
     )
-    shuf_items, shuf_cohs = _controllo_shuffled_slots(ref_items, ref_cohs)
+    shuf_items, shuf_cohs, shuf_membri = _controllo_shuffled_slots(ref_items, ref_cohs, ref_voce["membri"])
 
     # Budget dinamico: massimo comune dei posti effettivamente serviti tra le ricette confrontate
     n_casi = len(casi_run)
-    recipe_items_lists = [items_u for _, items_u, _, _, _ in risultati_raw]
-    if wl_entry is not None:
-        recipe_items_lists.append(wl_entry[1])
+    recipe_items_lists = [voce["items"] for voce in risultati_raw]
+    if wl_voce is not None:
+        recipe_items_lists.append(wl_voce["items"])
     common_slots = []
     for i in range(n_casi):
         counts = [
@@ -1204,35 +1590,73 @@ def _esegui_sezione(
         ]
         common_slots.append(min(counts) if counts else 0)
 
-    voci_da_valutare: list[
-        tuple[
-            str,
-            list[list[list[int]]],
-            list[list[tuple[float, float]]],
-            list[dict[str, float]] | None,
-        ]
-    ] = [
-        (cfg[5], items_u, cohs_u, namings_u)
-        for cfg, items_u, cohs_u, _, namings_u in risultati_raw
+    voci_da_valutare: list[dict[str, Any]] = [
+        {
+            "nome": voce["cfg"][5],
+            "items": voce["items"],
+            "cohs": voce["cohs"],
+            "namings": voce["namings"],
+            "membri": voce["membri"],
+            "qualita": voce["qualita"],
+            "metro": None,
+        }
+        for voce in risultati_raw
     ]
-    if wl_entry is not None:
-        voci_da_valutare.append(wl_entry)
+    if wl_voce is not None:
+        voci_da_valutare.append(wl_voce)
     voci_da_valutare.extend(
         [
-            ("POP-ONLY", pop_items, pop_cohs, None),
-            ("RAND-CLUST", rand_items, rand_cohs, None),
-            ("SHUFFLED-SLOTS", shuf_items, shuf_cohs, ref_namings),
+            {
+                "nome": "POP-ONLY",
+                "items": pop_items,
+                "cohs": pop_cohs,
+                "namings": None,
+                "membri": None,
+                "qualita": None,
+                "metro": None,
+            },
+            {
+                "nome": "RAND-CLUST",
+                "items": rand_items,
+                "cohs": rand_cohs,
+                "namings": None,
+                "membri": rand_membri,
+                "qualita": None,
+                "metro": None,
+            },
+            {
+                "nome": "SHUFFLED-SLOTS",
+                "items": shuf_items,
+                "cohs": shuf_cohs,
+                "namings": ref_namings,
+                "membri": shuf_membri,
+                "qualita": None,
+                "metro": None,
+            },
         ]
     )
 
+    # ------------------------------------------------------------------------------------------
+    # CRUSCOTTO + METRO (fase 1): i quattro indici di qualita' sono gia' per-caso; qui si aggiungono
+    # i giudizi del METRO (`badP` a permutazione esatta e `catBadP` di catalogo) sui MEMBRI di ogni
+    # riga. Il pool di riferimento e' costruito UNA volta per sezione, sulla stessa matrice che ha
+    # deciso le righe (`CLUSTERING_METRICA` attiva), cosi' il metro misura la metrica giusta.
+    # ------------------------------------------------------------------------------------------
+    S_per_caso, pool_rif = _prepara_metro(casi_run, W)
+    cat_per_caso, pool_cat = _prepara_metro_catalogo(casi_run)
+    for voce in voci_da_valutare:
+        if voce["membri"] is None:
+            continue
+        voce["metro"] = _giudizi_metro(voce["membri"], S_per_caso, cat_per_caso, pool_rif, pool_cat)
+
     metriche: list[EvalMetrics] = []
     per_caso_map: dict[str, list[dict[str, float]]] = {}
-    for nome, items_u, cohs_u, namings_u in voci_da_valutare:
+    for voce in voci_da_valutare:
         m, pc = _aggrega_valutazioni(
-            nome,
+            voce["nome"],
             casi_run,
-            items_u,
-            cohs_u,
+            voce["items"],
+            voce["cohs"],
             fasce,
             si_age,
             COLL,
@@ -1241,10 +1665,12 @@ def _esegui_sezione(
             posti,
             common_slots=common_slots,
             X_kw_norm=X_kw_norm,
-            naming_per_caso=namings_u,
+            naming_per_caso=voce["namings"],
+            qualita_per_caso=voce["qualita"],
+            metro_per_caso=voce["metro"],
         )
         metriche.append(m)
-        per_caso_map[nome] = pc
+        per_caso_map[voce["nome"]] = pc
 
     _stampa_tabella(f"{titolo} (globale · {n_casi} casi)", metriche)
 
@@ -1261,12 +1687,12 @@ def _esegui_sezione(
             slices_out[slice_name] = []
             continue
         slice_metrics: list[EvalMetrics] = []
-        for nome, items_u, cohs_u, namings_u in voci_da_valutare:
+        for voce in voci_da_valutare:
             m_sl, _ = _aggrega_valutazioni(
-                nome,
+                voce["nome"],
                 casi_run,
-                items_u,
-                cohs_u,
+                voce["items"],
+                voce["cohs"],
                 fasce,
                 si_age,
                 COLL,
@@ -1276,7 +1702,9 @@ def _esegui_sezione(
                 common_slots=common_slots,
                 indices=slice_idx,
                 X_kw_norm=X_kw_norm,
-                naming_per_caso=namings_u,
+                naming_per_caso=voce["namings"],
+                qualita_per_caso=voce["qualita"],
+                metro_per_caso=voce["metro"],
             )
             slice_metrics.append(m_sl)
         _stampa_tabella(f"{titolo} · slice {slice_name} ({len(slice_idx)} casi)", slice_metrics)
@@ -1288,7 +1716,7 @@ def _esegui_sezione(
     test_idx = [i for i, c in enumerate(casi_run) if c.split == "test"]
     dev_idx = [i for i, c in enumerate(casi_run) if c.split == "dev"]
 
-    confronti = [nome for nome, _, _, _ in voci_da_valutare if nome != ref_name]
+    confronti = [voce["nome"] for voce in voci_da_valutare if voce["nome"] != ref_name]
     if split_mode == "all" and dev_idx and test_idx:
         for split_label, idx_list in (("DEV", dev_idx), ("TEST", test_idx)):
             ci_summary[split_label] = {}
@@ -1703,6 +2131,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--blind-ab-out", default=os.environ.get("BLIND_AB_OUT", ""), help="Percorso Markdown per blind A/B")
     parser.add_argument("--blind-ab-salt", default=os.environ.get("BLIND_AB_SALT", "exp-2026-12-10"))
     parser.add_argument("--real-profile", default=REAL_PROFILE_DEFAULT)
+    parser.add_argument(
+        "--metrica",
+        default=os.environ.get("CLUSTERING_METRICA", ""),
+        help="metrica di clustering da misurare: borsa|grafo|diffusione|ppr-rarita|antihub "
+        "(default: CLUSTERING_METRICA dei parametri)",
+    )
     parser.add_argument("--out", default=os.environ.get("BENCH_OUT", ""))
     args = parser.parse_args(argv)
 
@@ -1717,6 +2151,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     fasce = K.fasce(VOT)
     griglia = _seleziona_griglia(args.griglia)
+
+    # LA METRICA SI SCEGLIE QUI. `CLUSTERING_METRICA` e' un attributo di modulo (non una variabile
+    # letta da `_param`), quindi va scritto: senza questo il banco misurava sempre 'grafo' e le
+    # configurazioni A/B della fase 2 non sarebbero confrontabili con la produzione.
+    if args.metrica:
+        P.CLUSTERING_METRICA = str(args.metrica)
+    print(f"metrica di clustering in misura: {P.CLUSTERING_METRICA}", flush=True)
 
     if args.blind_ab_only:
         ctrl_cfg = griglia[0]

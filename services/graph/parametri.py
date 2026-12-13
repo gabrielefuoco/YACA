@@ -673,7 +673,49 @@ SCHEDA = [
      "non e' stata ancora esplorata, e finche' non lo e' vale come ipotesi.",
      "non ancora misurata"),
 
-    ("CLUSTERING_METRICA", "grafo", "MISURATO",
+    ("CLUSTERING_ORFANI_FUZZY", False, "MISURATO",
+     "Un seme fuori da ogni cluster non contribuisce a niente. Con questo attivo entra nell'avvio PPR dei "
+     "primi 2 cluster piu' simili, con peso = peso_segnale * similarita' di CATALOGO * cap. Il catalogo e' "
+     "obbligatorio: per un orfano la similarita' di grafo e' ~0 per definizione. I `library` sono esclusi.",
+     "brainstorm 12/12/2026. MISURATO E SPENTO: con i tre modi (media, max, profilo di cluster) le righe non "
+     "cambiano di una virgola. Le similarita\' di catalogo fra orfano e cluster stanno a 0,005-0,19 (mediana "
+     "~0,03): sotto soglia 7 volte su 8, e l\'unico che passa entra con peso 0,014 contro 1 dei membri. Gli "
+     "orfani non sono quasi-agganciati: sono lontani anche nel catalogo.",
+     "profilo reale 70 semi, 12/12/2026"),
+
+    ("CLUSTERING_ORFANI_SOGLIA", 0.15, "INVENTATO",
+     "Similarita' di catalogo sotto la quale un orfano non vota: sotto, non c'entra.",
+     "non misurata"),
+
+    ("CLUSTERING_PROVA_CATALOGO", True, "DICHIARATO",
+     "Se due semi non condividono NESSUNA keyword, l'unica prova del legame e' l'arco del grafo: la "
+     "similarita' viene allora pesata con min(1, w / CLUSTERING_PROVA_GRAFO_MIN). Non e' un veto: un "
+     "legame forte resta intatto, uno debole senza nessuna parola in comune scende sotto theta.",
+     "coppie del profilo reale, 12/12/2026"),
+
+    ("CLUSTERING_PROVA_GRAFO_MIN", 1.0, "INVENTATO",
+     "Peso di grafo sotto il quale un legame senza keyword condivise viene ridotto in proporzione. "
+     "Tarato a occhio sulle coppie note: Avatar 3,77 e Scrubs 3,35 restano intatti; Oppenheimer+Avengers "
+     "a 0,45 scende da 0,216 a ~0,10, sotto theta 0,14. Da esplorare sul banco.",
+     "non ancora misurata sul banco"),
+
+    ("CLUSTERING_ANCORE_TAU", 0.16, "DICHIARATO",
+     "Raggio della 'riga per ancora': un seme forte assorbe i fratelli con similarita' >= tau. Con la "
+     "metrica 'ancore' non servono MILP, premerge, staple-diet ne' guardia: chi resta senza fratelli e' "
+     "un singleton onesto (loved/liked) o non produce riga (library isolata).",
+     "previsione su profilo reale, handoff senior 12/12/2026"),
+
+    ("CLUSTERING_LUCCHETTO_FREDDI", True, "DICHIARATO",
+     "Il catalogo aggancia al massimo i semi FREDDI (anno >= 2025) a cluster gia' esistenti, e solo se la "
+     "similarita' keyword e' sopra soglia. Non crea mai cluster e non fonde: il one-shot che lo lasciava "
+     "agire sui titoli caldi uni' Oppenheimer con Avengers.",
+     "one-shot del 12/12/2026"),
+
+    ("CLUSTERING_LUCCHETTO_SOGLIA", 0.20, "INVENTATO",
+     "Coseno keyword medio fra seme freddo e membri del cluster ospite. Da tarare.",
+     "non misurata"),
+
+    ("CLUSTERING_METRICA", "antihub", "MISURATO",
      "'borsa' = coseno fra le borse dei top-100 vicini (comportamento storico). 'grafo' = pesi veri "
      "degli archi, simmetrizzati con max e riportati su [0,1] col 99o percentile. Serve a provare il "
      "clustering sui legami reali: con 'borsa' due film della stessa saga escono a 0,18 (margine +0,04 "
@@ -700,6 +742,63 @@ SCHEDA = [
      "Si applica solo ai film perche' `COLL` esiste solo sui film (11,9% del canone; sulle serie non "
      "esiste un campo equivalente e non si usano euristiche sul titolo). Se l'unione supera "
      "CLUSTERING_STAPLE_MAX_SEMI scatta comunque lo split a theta alzato.",
+     "services/graph/interessi.py"),
+
+    # ------------------------------------------------- fase 2: similarita' e partizionatore alternativi
+    # Tutto SPENTO per default: main resta con 'grafo' + Correlation Clustering + guardia di
+    # coesione. Le configurazioni A/B si accendono scrivendo l'attributo (o CLUSTERING_METRICA).
+    ("CLUSTERING_PPR_PASSI", 2, "SCELTO",
+     "Passi di propagazione della similarita' PPR-rarita (approccio A): 2 passi, come la diffusione, "
+     "perche' ogni passo in piu' moltiplica il numero di non-zeri per ~100 (nnz^passi) e il budget di "
+     "latenza e' 1,5 s per l'intera generazione.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_PPR_DAMPING", 0.85, "SCELTO",
+     "Damping del restart nella propagazione PPR-rarita: 0,85 e' il valore classico di PageRank (la "
+     "massa decade di 1/7 per passo) e tiene la similarita' locale invece di colorare tutto il grafo.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_PPR_TOP", 200, "SCELTO",
+     "Quanti nodi di massa MAGGIORE per seme restano nell'impronta PPR-rarita: senza il taglio il "
+     "coseno e' fra vettori sparsi su ~10^4 nodi (la coda di due passi) e vale 0,02-0,05 per tutti. "
+     "E' la stessa idea della borsa dei 100 vicini, applicata alla massa invece che al grado.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_ANTIHUB_TOP_K", 20, "SCELTO",
+     "Top-k vicini per nodo su cui si cercano i PONTI dell'approccio B: il ponte e' la ragione per cui "
+     "esiste la metrica, e 20 e' il ventaglio minimo che contiene un intermediario di nicchia.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_ANTIHUB_BRIDGE", 0.7, "SCELTO",
+     "Peso del ponte a un intermediario non-hub (Adamic-Adar) nell'approccio B: un legame a un passo "
+     "vale il 70% di un legame diretto, e la penalizzazione sul grado toglie il ponte agli hub.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_PARTIZIONATORE", "correlation", "SCELTO",
+     "'correlation' = Correlation Clustering storico (MILP <= 16, greedy+LS sopra); 'leiden-cpm' = "
+     "comunita' di Leiden con partizione CPM. Leiden assegna OGNI nodo a una comunita', quindi i semi "
+     "isolati spariscono per costruzione; CPM e non RB perche' in RB il termine di risoluzione dipende "
+     "dalla densita' del grafo e due profili diversi non sarebbero confrontabili.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_LEIDEN_GAMMA", 0.14, "SCELTO",
+     "Risoluzione di CPM = la stessa soglia di pareggio del Correlation Clustering (0,14): con CPM "
+     "l'arco di peso w entra nella funzione obiettivo come w - gamma, quindi gamma = theta significa "
+     "'un legame piu' forte di theta giustifica stare insieme'. Cosi' i due partizionatori chiedono "
+     "la STESSA cosa e sono confrontabili; con gamma <= 0 si torna alla ricerca per bisezione del "
+     "numero target di comunita'.",
+     "services/graph/interessi.py, .scratch/diagnosi-orfani/misura_config.py"),
+    ("CLUSTERING_LEIDEN_SEED", 42, "DICHIARATO",
+     "Seme di Leiden: due esecuzioni sulla stessa matrice danno la stessa partizione (nessun "
+     "campionamento casuale lasciato al caso: il seme e' fisso e verificato da un test).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_LEIDEN_PER_CLUSTER", 6, "SCELTO",
+     "Semi medi per comunita' usato per calcolare il numero target di comunita' di Leiden (in Home si "
+     "servono al massimo ~14 righe): e' 'quanti semi stanno in una riga', non 'quante righe voglio'.",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_AMMISSIONE_POTA", False, "SCELTO",
+     "SPENTO di default. Se acceso, `ammetti_e_pota_cluster` sostituisce `_cluster_ammesso`: scarta le "
+     "comunita' con un nodo a grado interno 0 e quelle con conduttanza sopra soglia, e i membri "
+     "scartati TORNANO nel pool degli isolati (il bug spento in produzione il 12/12 li faceva sparire).",
+     "services/graph/interessi.py"),
+    ("CLUSTERING_POTA_CONDUCTANCE", 0.90, "SCELTO",
+     "Soglia di conduttanza oltre la quale una comunita' viene scartata: conduttanza ~0 = gruppo chiuso "
+     "su di se', ~1 = tutto verso fuori. 0,90 lascia passare solo i gruppi che hanno quasi tutto il "
+     "loro volume all'interno.",
      "services/graph/interessi.py"),
 
     # ---------------------------------------------------------------- accorpamento RBO (Ticket 08)

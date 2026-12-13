@@ -91,7 +91,7 @@ def titoli():
     return keys, row_of, len(keys), is_tv
 
 
-def storia_trakt(utente, ordine="cronologico"):
+def storia_trakt(utente, ordine="cronologico", adesso=None):
     """LA STORIA DI UN UTENTE TRAKT IN CACHE — una funzione sola, per tutti.
 
     Prima ognuno la leggeva per conto suo — dieci copie, e **non tutte uguali**: `motore.da_trakt` non
@@ -108,10 +108,19 @@ def storia_trakt(utente, ordine="cronologico"):
     `ordine`: "cronologico" = il piu' VECCHIO per primo (il passato semina, il futuro e' l'oro) — e' il
     default, ed e' quello che serve a uno split temporale; "recente" = il piu' nuovo per primo (gli
     «ultimi 15» del prodotto); `None` = l'ordine del file, come sta su Trakt.
+
+    `adesso`: istante di riferimento per l'eta'. Default `None` = l'orologio (`pd.Timestamp.now`).
+    ESISTE PERCHE' L'OROLOGIO RENDEVA IL BANCO NONDETERMINISTICO: `eta` e' in GIORNI interi, quindi
+    ogni titolo cambia eta' quando l'orologio attraversa la sua ora del giorno. Due esecuzioni dello
+    stesso banco a due minuti di distanza ordinavano i semi in modo diverso (uno scambio di posto fra
+    due titoli con eta' 1400 e 1401), il che sposta le POSIZIONI dei semi e quindi i cluster che il
+    partizionatore vede. `bench_scaffali_v2` passa un istante fissato al giorno (`BENCH_ADESSO`),
+    cosi' due run sono identiche e la produzione resta sull'orologio vero.
     """
     _, row_of, _, _ = titoli()
     chiavi, righe, plays, eta = [], [], [], []
-    adesso = pd.Timestamp.now(tz="UTC")            # una volta sola, non dentro il ciclo per riga
+    # una volta sola, non dentro il ciclo per riga; `adesso` iniettabile per la riproducibilita'
+    adesso = pd.Timestamp.now(tz="UTC") if adesso is None else pd.Timestamp(adesso)
     for tipo in ("movie", "show"):
         p = TK / f"{tipo}-{utente}.json"
         if not p.exists():
