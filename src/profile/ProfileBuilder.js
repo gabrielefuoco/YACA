@@ -3,6 +3,7 @@ const {
     trovaCronologiaPerIds,
     scriviBatchCronologia
 } = require('../library');
+const { leggiStatoStremio, eVisioneCompletata } = require('../library/stremioState');
 const AddonConfig = require('../models/AddonConfig');
 const { accountDi } = require('../configurazione');
 
@@ -64,9 +65,7 @@ function segnaleDaItemLibreriaStremio(item) {
         else if (rawRating > 0) ratingSignal = 'negative';
     }
 
-    const timesWatched = Number(state.timesWatched ?? item?.timesWatched);
-    const flaggedWatched = Number(state.flaggedWatched ?? item?.flaggedWatched);
-    const isWatched = (Number.isFinite(timesWatched) && timesWatched > 0) || flaggedWatched === 1;
+    const isWatched = eVisioneCompletata(item);
 
     if (ratingSignal === 'loved' || ratingSignal === 'liked') {
         return ratingSignal;
@@ -353,20 +352,16 @@ class ProfileBuilder {
      * precedente li ignorava e scriveva `new Date()` e `+1` a ogni sync: da lì sono nate
      * cronologie con 30360 «visioni» e titoli «visti oggi». Qui si legge, non si inventa.
      *
+     * La lettura sta in `library/stremioState` — la stessa che usano i semi: se Stremio
+     * cambia posto ai suoi campi, si corregge lì una volta sola (con fallback ai campi di
+     * primo livello dei documenti vecchi).
+     *
      * @param {object} item elemento della libreria Stremio
      * @returns {{ultima: Date|null, conteggio: number|null}}
      */
     static datiVisioneDaStremio(item) {
-        const stato = item && typeof item.state === 'object' && item.state !== null ? item.state : {};
-        const candidata = stato.lastWatched || item?.lastWatched || null;
-        const data = candidata ? new Date(candidata) : null;
-        const ultima = data && !Number.isNaN(data.getTime()) ? data : null;
-
-        const grezzo = stato.timesWatched ?? item?.timesWatched;
-        const numero = Number(grezzo);
-        const conteggio = Number.isFinite(numero) && numero >= 0 ? numero : null;
-
-        return { ultima, conteggio };
+        const stato = leggiStatoStremio(item);
+        return { ultima: stato.lastWatched, conteggio: stato.timesWatched };
     }
 
     /**
