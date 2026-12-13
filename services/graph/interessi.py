@@ -1848,6 +1848,14 @@ def premerge_saghe_senza_coesione(
     return out_valid, out_isolated, saga_merged_idx
 
 
+def _tipo_segnale(spec: Any) -> str:
+    """Tipo di segnale normalizzato per i pesi: loved, liked, watched o library."""
+    _tf = _tipo_forte(spec)
+    if _tf:
+        return _tf
+    return "library" if _seme_solo_library(spec) else "watched"
+
+
 def _seme_solo_library(spec: Any) -> bool:
     """True se il seme ha esclusivamente segnale `library` (nessun watched/liked/loved)."""
     if spec is None or isinstance(spec, (int, float)):
@@ -3676,6 +3684,76 @@ def scaffali(
                     sh.nome_display = f"{sh.nome_display} ({_etichetta})"
     else:
         all_served = all_served[:MAX_SCAFFALI_SERVITI]
+
+    # FUSIONE DI CONTENUTO FRA RIGHE (impronta sul grafo, non RBO sui risultati).
+    # Due righe sono la stessa cosa se, proiettate sulla top-100, convergono: la RBO sulle uscite non lo
+    # vede (Dark fantasy vs Mushishi: RBO 0,20 ma impronta 0,66) perche' i cap anti-saga e la
+    # diversificazione rendono diversi i top-20 di righe che insistono sulla stessa zona.
+    # Soglia 0,20 misurata sul profilo reale: prende Dark fantasy+Mushishi (0,66) e Magia+Isekai (0,24)
+    # e LASCIA FUORI Medical+Sitcom (0,16), che e' l'unica fusione sbagliata osservata.
+    # Un solo round, senza transitivita', tetto di semi sulla riga risultante.
+    if bool(_param("FUSIONE_IMPRONTA", True)) and len(all_served) > 1:
+        try:
+            _sog_f = float(_param("FUSIONE_IMPRONTA_SOGLIA", 0.20))
+            _max_s = int(_param("FUSIONE_IMPRONTA_MAX_SEMI", 8))
+            _pesi_t = {"loved": 1.0, "liked": 0.8, "watched": 0.5, "library": 0.2}
+
+            def _impronta(sh) -> np.ndarray | None:
+                v = np.zeros(W_aff.shape[0], dtype=np.float32)
+                for _i in (getattr(sh, "seeds_indices", []) or []):
+                    if 0 <= int(_i) < len(chiavi) and chiavi[int(_i)] in engine.row_of:
+                        _r = engine.row_of[chiavi[int(_i)]]
+                        _s, _e = W_aff.indptr[_r], W_aff.indptr[_r + 1]
+                        np.add.at(v, W_aff.indices[_s:_e],
+                                  W_aff.data[_s:_e] * _pesi_t.get(_tipo_segnale(spec_validi[int(_i)]), 0.3))
+                _n = float(np.linalg.norm(v))
+                return (v / _n) if _n > 0 else None
+
+            _impr = [_impronta(sh) for sh in all_served]
+            _coppie = []
+            for _a in range(len(all_served)):
+                if _impr[_a] is None:
+                    continue
+                for _b in range(_a + 1, len(all_served)):
+                    if _impr[_b] is None or all_served[_a].medium != all_served[_b].medium:
+                        continue
+                    # il formato conta: una riga di film anime non si fonde con una live-action (e' la
+                    # stessa separazione che fa lo split per formato: fondersi le disferebbe)
+                    if bool(getattr(all_served[_a], "anime", False)) != bool(getattr(all_served[_b], "anime", False)):
+                        continue
+                    _c = float(np.dot(_impr[_a], _impr[_b]))
+                    if _c >= _sog_f:
+                        _unione = set(int(x) for x in all_served[_a].seeds_indices) | set(int(x) for x in all_served[_b].seeds_indices)
+                        if len(_unione) <= _max_s:
+                            _coppie.append((_c, _a, _b))
+            _coppie.sort(reverse=True)
+            _usati: set[int] = set()
+            _fuse = 0
+            for _c, _a, _b in _coppie:
+                if _a in _usati or _b in _usati:
+                    continue
+                _usati.update({_a, _b})
+                _sa, _sb = all_served[_a], all_served[_b]
+                _semi_u = list(dict.fromkeys(list(_sa.seeds_indices) + list(_sb.seeds_indices)))
+                _recs = engine.raccomanda_multi(
+                    [_semi_riga(_semi_u)], cap=60, medium=_sa.medium,
+                    esclusi=[chiavi[int(i)] for i in _semi_u if 0 <= int(i) < len(chiavi)],
+                )
+                _tit = _diversifica_titoli(engine, _recs[0], lunghezza_riga, titoli_testo=titles)
+                if not _tit:
+                    continue
+                _sa.seeds_indices = _semi_u
+                _sa.titoli = _tit
+                _sa.top20_keys = _top20_keys(_sa.titoli)
+                _sa.top10_cands = set(_sa.top20_keys[:10])
+                _sa.size = len(_semi_u)
+                all_served[_b] = None
+                _fuse += 1
+            if _fuse:
+                all_served = [sh for sh in all_served if sh is not None]
+                _debug_cluster("fusione-impronta", fuse=_fuse, soglia=_sog_f, righe=len(all_served))
+        except Exception as _e:
+            _debug_cluster("fusione-impronta-errore", messaggio=str(_e)[:90])
 
     for slot_idx, sh in enumerate(all_served, 1):
         sh.slot_position = slot_idx

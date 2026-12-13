@@ -741,6 +741,55 @@ SCHEDA = [
      "restavano in due righe perche' sulla borsa la coppia vale 0,1821 (margine +0,042 su theta) e il "
      "Correlation Clustering la scambiava via; sui pesi veri vale 3,77 su 3,77."),
 
+    ("CLUSTERING_ORFANI_SECONDO_PASSO", True, "DICHIARATO",
+     "I semi rimasti orfani vengono ri-clusterizzati FRA LORO su similarita' di catalogo, con soglia molto "
+     "piu' bassa, ed entrano come righe NUOVE esenti dalla guardia di coesione (che si misura sul grafo, "
+     "dove valgono zero). Non tocca i cluster del grafo.",
+     "profilo reale 70 semi, 12/12/2026: 6 gruppi formati (es. Chien 51 + Cyrano, 'Intelligenza artificiale')"),
+
+    ("CLUSTERING_ORFANI_SECONDO_THETA", 0.06, "MISURATO",
+     "Soglia di correlazione sul catalogo per il secondo passaggio. I coseni keyword fra orfani hanno "
+     "mediana 0,03: 0,06 raccoglie le coppie con un tema visibile. Sweep 0,06/0,04/0,03 dava risultati "
+     "identici, quindi il limite non e' la soglia ma la selezione.",
+     "profilo reale, sweep 12/12/2026"),
+
+    ("CLUSTERING_ORFANI_SECONDO_GUARDIA", 0.05, "INVENTATO",
+     "Guardia minima di coppia per il secondo passaggio: piu' bassa della principale perche' qui si "
+     "raccolgono gli avanzi e una riga debole e' meglio di un seme perso.",
+     "non misurata"),
+
+    ("FUSIONE_IMPRONTA", True, "MISURATO",
+     "Fusione di CONTENUTO fra due righe quando le loro impronte sul grafo (top-100 proiettata sui semi, "
+     "pesata per tipo di segnale) superano la soglia. Non e' la RBO sulle uscite: Dark fantasy vs Mushishi "
+     "ha RBO 0,20 ma impronta 0,66, perche' i cap anti-saga rendono diversi i top-20 di righe che insistono "
+     "sulla stessa zona. La riga fusa viene RIGENERATA dai semi uniti, non concatenata.",
+     "profilo reale 70 semi, 12/12/2026"),
+
+    ("FUSIONE_IMPRONTA_SOGLIA", 0.20, "MISURATO",
+     "Soglia di impronta. A 0,20 si fondono Dark fantasy+Mushishi (0,66) e Magia+Isekai (0,24), e resta "
+     "FUORI Medical drama+Sitcom (0,16), l'unica fusione sbagliata osservata. A 0,25 gli isekai restano "
+     "separati; a 0,15 entra anche Medical+Sitcom.",
+     "sweep sul profilo reale 12/12/2026"),
+
+    ("FUSIONE_IMPRONTA_MAX_SEMI", 8, "INVENTATO",
+     "Tetto di semi della riga risultante: una fusione non puo' creare un blocco ingestibile. Con 8 la "
+     "fusione degli isekai sta esattamente al limite, quindi nuovi semi isekai non verrebbero assorbiti.",
+     "non misurato"),
+
+    ("ORDINA_ETA_TAU_GIORNI", 45.0, "INVENTATO",
+     "Costante di decadimento della recenza: exp(-eta_mediana/tau). Si usa la MEDIANA delle eta' dei semi, "
+     "non la minima: una riga con un solo seme fresco su quattro non e' 'recente'. I semi senza data "
+     "(watchlist) non entrano nella mediana.",
+     "profilo reale, 12/12/2026"),
+
+    ("ORDINA_BOOST_RECENZA", 0.8, "MISURATO",
+     "Fattore della recenza MOLTIPLICATIVA: U = (0,40 segnale + 0,30 coesione + 0,10 nominata) * (1 + k*recency). "
+     "Additiva non spostava nulla (una posizione). Misurato sul profilo reale: a k=0,8 Sitcom (semi a 1 e 14 "
+     "giorni) passa dal 4o al 1o posto, a k=4 sale anche Isekai; Dark fantasy (260-277 giorni) resta servita "
+     "in tutti i casi. Il taglio a MAX_SCAFFALI_SERVITI usa u_base SENZA boost, quindi la recenza non puo' "
+     "eliminare righe storiche.",
+     "profilo reale, 12/12/2026"),
+
     ("CLUSTERING_STAPLE_MAX_SEMI", 25, "DICHIARATO",
      "Valvola staple-diet split (abbassata da > 40 a > 25 semi): oltre questa soglia il cluster "
      "viene ri-partizionato tramite Correlation Clustering con theta alzato (Ticket 03, §A.5).",
