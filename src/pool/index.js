@@ -475,7 +475,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
             || ctx.userConfig?.activeProfileSettings?.graphOptions
             || ctx.userConfig?.graphOptions
             || undefined;
-        const cap = ctx.cap || 60;
+        const cap = ctx.cap || 100;
 
         const itemsDi = (lista) => (lista?.titoli || []).map((t) => ensurePoolItem({
             id: t.key || `tmdb:${t.tmdbId}`,
