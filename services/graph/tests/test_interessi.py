@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 import pytest
 import scipy.sparse as sp
+from scipy.stats import binom
 
 from graph.tassonomia import TASSONOMIA_36, TaxonomyEntry, valuta_cluster, assegna_etichetta_cluster
 from graph.interessi import (
@@ -1932,6 +1933,132 @@ def test_naming_stabile_lift_ancoraggio_e_strutturali():
     assert ("heist", "movie", 0) in bg_calc
     assert bg_calc[("heist", "movie", 0)] == pytest.approx(3.0 / 4.0)
     assert all(k[0] != "sequel" for k in bg_calc)
+
+
+def test_naming_titoli_serviti_come_evidenza_primaria():
+    """E40: la Regola 1 giudica i TITOLI SERVIITI, e le due fonti (semi + titoli) si sommano.
+
+    Prima di E40 una keyword fuori dai semi pretendeva copertura >= 50% e lift >= 4.0, quindi una
+    riga tematica con keyword non presente nei semi restava «Perché hai visto X».
+    """
+    from graph.etichette_kw import NAMING_KW_COPERTURA_MIN, NAMING_KW_COPERTURA_TITOLI, nomina_da_keyword_stabile
+
+    assert NAMING_KW_COPERTURA_TITOLI == pytest.approx(0.40)
+    assert NAMING_KW_COPERTURA_TITOLI > NAMING_KW_COPERTURA_MIN
+    bg = {("heist", "movie", 0): 0.02, ("samurai", "series", 1): 0.01}
+
+    # 1. 5/8 = 62% dei titoli serviti senza nessun seme: la sola fonte «titoli» basta
+    nome, cov = nomina_da_keyword_stabile(
+        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
+        titoli_fasce=[0] * 8,
+        seed_kws=[set()],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome == "Colpi e rapine"
+    assert cov == pytest.approx(0.625)
+
+    # 2. 3/8 = 37.5% senza semi: sotto la soglia dei titoli serviti (40%) si astiene
+    nome_debole, _ = nomina_da_keyword_stabile(
+        titoli_kws=[{"heist"}] * 3 + [set()] * 5,
+        titoli_fasce=[0] * 8,
+        seed_kws=[set()],
+        medium="movie",
+        bg_per_fascia=bg,
+    )
+    assert nome_debole is None
+
+    # 3. L'evidenza da DUE fonti vince su una copertura maggiore ma da una fonte sola
+    nome_doppio, cov_doppio = nomina_da_keyword_stabile(
+        titoli_kws=[{"samurai", "heist"}] * 3 + [{"heist"}] + [set()] * 4,
+        titoli_fasce=[1] * 8,
+        seed_kws=[{"samurai"}],
+        medium="series",
+        bg_per_fascia=bg,
+    )
+    assert nome_doppio.startswith("Samurai"), nome_doppio
+    assert cov_doppio == pytest.approx(0.375)
+
+    # 4. Deduplica: un nome già usato in un'altra riga non si ripete (e senza alternative si astiene)
+    nome_dup, _ = nomina_da_keyword_stabile(
+        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
+        titoli_fasce=[0] * 8,
+        seed_kws=[set()],
+        medium="movie",
+        bg_per_fascia=bg,
+        nomi_gia_usati={"Colpi e rapine"},
+    )
+    assert nome_dup is None
+
+    # 5. Il nome composto non supera NAMING_MAX_CHARS: resta la sola etichetta migliore
+    mappa = {"kw uno": "Documentari naturalistici", "kw due": "Documentari sportivi"}
+    nome_lungo, _ = nomina_da_keyword_stabile(
+        titoli_kws=[{"kw uno", "kw due"}] * 4 + [{"kw uno"}] * 2 + [set()] * 2,
+        titoli_fasce=[1] * 8,
+        seed_kws=[{"kw uno", "kw due"}],
+        medium="series",
+        bg_per_fascia={("kw uno", "series", 1): 0.01, ("kw due", "series", 1): 0.01},
+        mappa=mappa,
+        max_chars=32,
+    )
+    assert nome_lungo == "Documentari naturalistici", nome_lungo
+    assert len(nome_lungo) <= 32
+
+
+def test_regola2_usa_anche_i_titoli_serviti():
+    """E40: la binomiale della Regola 2 si calcola sui titoli serviti oltre che sui semi (Fisher).
+
+    Una riga i cui SEMI non portano nessuna keyword della voce, ma i cui TITOLI SERVIITI sì, deve
+    ricevere il nome: e' il caso di una riga tematica che il clustering ha agganciato dal lato
+    sbagliato. La stessa riga senza gli 8 titoli resta sull'astensione (prova che e' l'evidenza
+    nuova a decidere, non un allentamento delle soglie).
+    """
+    from graph.tassonomia import TaxonomyEntry, nomina_cluster_calibrato
+
+    voce = TaxonomyEntry(
+        nome="Voci Chiarissime",
+        tema="Test",
+        priorita=50,
+        derived_from_data=True,
+        data_note="voce di prova: una sola keyword, usata per il test della doppia fonte",
+        keywords=frozenset({"chiarissimo"}),
+    )
+    ev = {
+        "size": 2,
+        "medium": "movie",
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": [{"altro"}, {"ancora altro"}],
+        "languages": {"en": 2},
+        "kw_counts": {},
+    }
+    priors = {("Voci Chiarissime", "movie"): 0.01}
+    idf = {"chiarissimo": 3.0}
+    titoli = [{"chiarissimo"}] * 6 + [set()] * 2
+
+    entry, conf, pval = nomina_cluster_calibrato(
+        ev, [voce], priors=priors, kw_idf=idf, titoli_kws=titoli
+    )
+    assert entry is voce and conf >= 0.80 and pval < 0.001
+
+    # Senza i titoli serviti l'evidenza non basta: astensione
+    entry_solo_semi, conf_solo, _ = nomina_cluster_calibrato(
+        ev, [voce], priors=priors, kw_idf=idf
+    )
+    assert entry_solo_semi is None and conf_solo == 0.0
+
+    # Le due fonti si sommano: il p combinato (Fisher) e' piu' piccolo di ciascuno dei due
+    ev_doppio = dict(ev, member_kws=[{"chiarissimo"}, {"chiarissimo"}])
+    diag: dict = {}
+    entry2, conf2, pval2 = nomina_cluster_calibrato(
+        ev_doppio, [voce], priors=priors, kw_idf=idf, titoli_kws=titoli, diag=diag
+    )
+    assert entry2 is voce
+    assert diag["fonti"] == "semi+titoli"
+    p_semi = float(binom.sf(1, 2, 0.01))
+    p_tit = float(binom.sf(5, 8, 0.01))
+    assert pval2 < min(p_semi, p_tit)
+    assert conf2 >= 0.80
 
 
 def test_deduplica_post_naming_zero_duplicati(monkeypatch):

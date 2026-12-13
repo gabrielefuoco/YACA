@@ -5,12 +5,12 @@ Le euristiche legacy generavano nomi fragili basati su percentuali numeriche («
 sulla sola copertura maggioritaria dei semi, che su cluster piccoli produceva falsi positivi
 (es. {House of the Dragon, Wonder Man} -> «Sitcom animate»).
 Questo modulo orchestra il naming deterministico a tre regole in ordine, con astensione onesta:
-1. Regola 1 (keyword condivise): ispeziona i primi 20 titoli serviti della riga e compone il nome
-   da 1-2 keyword condivise (>= 30%, min 3 titoli) ordinate per copertura * IDF tramite la mappa
-   curata in `etichette_kw.py`;
+1. Regola 1 (keyword condivise): ispeziona i primi 8 titoli serviti della riga e compone il nome
+   da 1-2 keyword condivise (>= 30% con evidenza dai semi, >= 40% con sola evidenza dai titoli,
+   min 3 titoli) ordinate per copertura, IDF e brevità tramite la mappa curata in `etichette_kw.py`;
 2. Regola 2 (tassonomia calibrata, §E.16 / §E.17): se la Regola 1 si astiene, valuta `TASSONOMIA_36`
-   sui semi del cluster con test binomiale esatto, correzione di Bonferroni, margine >= 1.20 e
-   confidenza >= 0.80;
+   sui SEMI del cluster e sui TITOLI SERVIITI della riga (p-value combinati con Fisher) con test
+   binomiale esatto, correzione di Bonferroni, margine >= 1.20 e confidenza >= 0.80;
 3. Regola 3 (astensione): fallback trasparente «Perché hai visto <2-3 titoli>».
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
-from scipy.stats import binom
+from scipy.stats import binom, chi2
 
 from graph.etichette_kw import (
     ETICHETTE_KW,
@@ -694,14 +694,30 @@ def nomina_cluster_calibrato(
     min_margin: float | None = None,
     min_conf: float | None = None,
     nomi_gia_usati: set[str] | None = None,
+    titoli_kws: Sequence[Iterable[str]] | None = None,
+    diag: dict[str, object] | None = None,
 ) -> tuple[TaxonomyEntry | None, float, float]:
     """Regola 2 (§E.16 / §E.17): test binomiale con Bonferroni, IDF, margine e confidenza >= 0.80.
+
+    LE DUE FONTI SI SOMMANO (E40). Il test si fa sui SEMI del cluster (n = membri) **e** sui
+    TITOLI SERVIITI della riga (n = titoli valutati): i titoli sono quello che l'utente vede e
+    dicono molto piu' chiaramente di cosa parla la riga. I due p-value si combinano con il metodo
+    di Fisher (X = -2*(ln p_semi + ln p_titoli), 4 gradi di liberta'), che non e' ne' un "vince il
+    piu' piccolo" ne' una media: due evidenze moderate valgono piu' di una sola. Una voce con
+    evidenza da ENTRAMBE le fonti sta in un gradino superiore dell'ordinamento rispetto a una con
+    evidenza da una sola. Soglie invariate: Bonferroni su alpha, margine >= 1.20, confidenza >= 0.80.
 
     Returns:
         (TaxonomyEntry | None, confidenza_calibrata, p_value)
     """
     m = int(cluster_evidence.get("size", 0))
     if m < int(TASSONOMIA_MIN_MEMBRI) or m < 2:
+        m = 0  # fonte «semi» non disponibile (riga senza semi utili)
+    titoli = [set(kws) for kws in (titoli_kws or ())]
+    t = len(titoli)
+    if t < int(TASSONOMIA_MIN_MEMBRI):
+        t = 0
+    if m == 0 and t == 0:
         return None, 0.0, 1.0
 
     entries_list = list(entries)
@@ -716,41 +732,77 @@ def nomina_cluster_calibrato(
     priors_map = priors or {}
     idf_map = kw_idf or {}
 
-    scored: list[tuple[float, float, TaxonomyEntry]] = []
+    # Evidenza dai titoli serviti: stessi filtri strutturali dei semi (medium, anime, adult,
+    # lingue), ma cardinalita' e member_kws sono quelli dei titoli.
+    ev_titoli = dict(cluster_evidence)
+    ev_titoli["size"] = t
+    ev_titoli["member_kws"] = titoli
+    ev_titoli.pop("kw_counts", None)
+
+    scored: list[tuple[int, float, float, TaxonomyEntry, str]] = []
     for entry in entries_list:
-        ok_struct, _ = valuta_cluster(cluster_evidence, entry)
-        if not ok_struct:
+        ok_seeds = m > 0 and valuta_cluster(cluster_evidence, entry)[0]
+        ok_titoli = t > 0 and valuta_cluster(ev_titoli, entry)[0]
+        if not (ok_seeds or ok_titoli):
             continue
 
         if entry.keywords:
             e_kws = set(entry.keywords)
+            p0 = float(priors_map.get((entry.nome, medium), _DEFAULT_PRIOR_FALLBACK))
+            pvals: list[float] = []
+            idf_eff = 0.0
+            fonti: list[str] = []
+
+            # --- fonte 1: semi del cluster ---
             matched_members = 0
             idf_mass = 0.0
-            if member_kws:
-                for kws in member_kws:
+            if m > 0:
+                if member_kws:
+                    for kws in member_kws:
+                        inter = kws & e_kws
+                        if inter:
+                            matched_members += 1
+                            idf_mass += max(float(idf_map.get(k, 1.0)) for k in inter)
+                else:
+                    kw_counts: dict[str, int] = cluster_evidence.get("kw_counts", {})
+                    hits = [(k, kw_counts[k]) for k in e_kws if kw_counts.get(k, 0) > 0]
+                    if hits:
+                        best_k, matched_members = max(hits, key=lambda x: x[1])
+                        idf_mass = matched_members * float(idf_map.get(best_k, 1.0))
+                cov = matched_members / float(m)
+                if matched_members >= 2 and cov >= entry.min_confidence:
+                    pvals.append(float(binom.sf(matched_members - 1, m, p0)))
+                    idf_eff = max(idf_eff, idf_mass / float(m))
+                    fonti.append("semi")
+
+            # --- fonte 2: titoli serviti della riga ---
+            matched_tit = 0
+            idf_mass_t = 0.0
+            if t > 0:
+                for kws in titoli:
                     inter = kws & e_kws
                     if inter:
-                        matched_members += 1
-                        idf_mass += max(float(idf_map.get(k, 1.0)) for k in inter)
-            else:
-                kw_counts: dict[str, int] = cluster_evidence.get("kw_counts", {})
-                hits = [(k, kw_counts[k]) for k in e_kws if kw_counts.get(k, 0) > 0]
-                if hits:
-                    best_k, matched_members = max(hits, key=lambda x: x[1])
-                    idf_mass = matched_members * float(idf_map.get(best_k, 1.0))
+                        matched_tit += 1
+                        idf_mass_t += max(float(idf_map.get(k, 1.0)) for k in inter)
+                cov_t = matched_tit / float(t)
+                if matched_tit >= 2 and cov_t >= entry.min_confidence:
+                    pvals.append(float(binom.sf(matched_tit - 1, t, p0)))
+                    idf_eff = max(idf_eff, idf_mass_t / float(t))
+                    fonti.append("titoli")
 
-            cov = matched_members / float(m)
-            if cov < entry.min_confidence or matched_members < 2:
-                # Con m=2 richiede k=2 (100%): 1 solo membro su 2 non e' mai un pattern di gruppo
+            if not pvals:
                 continue
-
-            p0 = float(priors_map.get((entry.nome, medium), _DEFAULT_PRIOR_FALLBACK))
-            pval = float(binom.sf(matched_members - 1, m, p0))
+            if len(pvals) == 2:
+                # Fisher: due fonti indipendenti si sommano in un solo test a 4 gradi di liberta'
+                stat = -2.0 * (math.log(max(pvals[0], 1e-300)) + math.log(max(pvals[1], 1e-300)))
+                pval = float(chi2.sf(stat, 4))
+            else:
+                pval = pvals[0]
             if pval > p_thresh:
                 continue
 
-            score = (-math.log10(max(pval, 1e-12))) * (idf_mass / float(m))
-            scored.append((score, pval, entry))
+            score = (-math.log10(max(pval, 1e-12))) * idf_eff
+            scored.append((len(pvals), score, pval, entry, "+".join(fonti)))
         elif entry.languages:
             # Voci basate sulla lingua (es. Cinema indiano): test binomiale sul numero di membri nella lingua
             langs: dict[str, int] = cluster_evidence.get("languages", {})
@@ -762,25 +814,36 @@ def nomina_cluster_calibrato(
             if pval > p_thresh:
                 continue
             score = (-math.log10(max(pval, 1e-12))) * 4.0
-            scored.append((score, pval, entry))
+            scored.append((1, score, pval, entry, "lingua"))
 
     if nomi_gia_usati:
-        scored = [s for s in scored if s[2].nome not in nomi_gia_usati]
+        scored = [s for s in scored if s[3].nome not in nomi_gia_usati]
 
     if not scored:
         return None, 0.0, 1.0
 
-    scored.sort(key=lambda x: (-x[0], -x[2].priorita, x[2].nome))
-    best_score, best_pval, best_entry = scored[0]
+    # Prima le voci con evidenza da ENTRAMBE le fonti, poi lo score statistico.
+    scored.sort(key=lambda x: (-x[0], -x[1], -x[3].priorita, x[3].nome))
+    best_tier, best_score, best_pval, best_entry, best_fonti = scored[0]
 
-    if len(scored) >= 2 and scored[1][0] > 0.0:
-        if (best_score / scored[1][0]) < margin_req:
+    if len(scored) >= 2 and scored[1][1] > 0.0:
+        if (best_score / scored[1][1]) < margin_req:
             return None, 0.0, best_pval
 
     conf = float(1.0 - min(1.0, best_pval * float(n_tests)))
     if conf < conf_req:
         return None, 0.0, best_pval
 
+    if diag is not None:
+        diag.update(
+            {
+                "regola": "tassonomia",
+                "voce": best_entry.nome,
+                "fonti": best_fonti,
+                "n_fonti": best_tier,
+                "p_val": best_pval,
+            }
+        )
     return best_entry, round(conf, 3), best_pval
 
 
@@ -791,13 +854,16 @@ def assegna_etichetta_cluster(
     priors: Mapping[tuple[str, str], float] | None = None,
     bg_per_fascia: Mapping[tuple[str, str, int], float] | None = None,
     nomi_gia_usati: set[str] | None = None,
+    diag: dict[str, object] | None = None,
 ) -> tuple[str, str, float, TaxonomyEntry | None]:
-    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07 + v3).
+    """Assegna l'etichetta al cluster con tre regole dichiarate in ordine (Ticket 07 + v3 + E40).
 
-    1. Regola 1 (`keyword`): keyword condivise (>= 30%, min 3 titoli) sui primi 8 titoli serviti,
-       calibrate con lift stratificato per fascia di popolarità e ancoraggio ai semi.
+    1. Regola 1 (`keyword`): keyword condivise (>= 30% con evidenza dai semi, 40% con sola
+       evidenza dai titoli serviti, min 3 titoli) sui primi 8 titoli serviti, calibrate con lift
+       stratificato per fascia di popolarità.
     2. Regola 2 (`tassonomia`): se la Regola 1 si astiene, `TASSONOMIA_36` con test binomiale
-       calibrato, correzione di Bonferroni, margine >= 1.20 e confidenza >= 0.80.
+       calibrato su SEMI e TITOLI SERVIITI (p-value combinati con Fisher), correzione di
+       Bonferroni, margine >= 1.20 e confidenza >= 0.80.
     3. Regola 3 (`perche_hai_visto`): astensione onesta con fallback trasparente sui semi
        («Dalla tua lista: ...» quando tutti i semi propri sono `library`).
 
@@ -838,7 +904,7 @@ def assegna_etichetta_cluster(
         if bg_map is None:
             bg_map = canon_bg
 
-    # REGOLA 1 (prioritaria) — keyword condivise sui primi 8 titoli serviti
+    # REGOLA 1 (prioritaria) — keyword condivise sui primi 8 titoli serviti, con evidenza dai semi
     titoli_kws = cluster_evidence.get("titoli_kws")
     if titoli_kws:
         nome_kw, conf_kw = nomina_da_keyword_stabile(
@@ -849,21 +915,30 @@ def assegna_etichetta_cluster(
             bg_per_fascia=bg_map,
             nomi_gia_usati=nomi_gia_usati,
             kw_idf=idf_map,
+            diag=diag,
         )
         if nome_kw is not None:
             return nome_kw, "keyword", conf_kw, None
 
-    # REGOLA 2 — tassonomia curata con test binomiale calibrato (§E.16 / §E.17)
-    if int(cluster_evidence.get("size", 0)) >= int(TASSONOMIA_MIN_MEMBRI):
+    # REGOLA 2 — tassonomia curata con test binomiale calibrato sui SEMI e sui TITOLI SERVIITI
+    n_titoli_ev = len(cluster_evidence.get("titoli_kws") or ())
+    if int(cluster_evidence.get("size", 0)) >= int(TASSONOMIA_MIN_MEMBRI) or (
+        n_titoli_ev >= int(TASSONOMIA_MIN_MEMBRI)
+    ):
         best_entry, conf_tax, _ = nomina_cluster_calibrato(
             cluster_evidence,
             entries_list,
             priors=priors_map,
             kw_idf=idf_map,
             nomi_gia_usati=nomi_gia_usati,
+            titoli_kws=cluster_evidence.get("titoli_kws"),
+            diag=diag,
         )
         if best_entry is not None:
             return best_entry.nome, "tassonomia", conf_tax, best_entry
 
     # REGOLA 3 — astensione: fallback trasparente
+    if diag is not None:
+        diag.clear()
+        diag["regola"] = "fallback"
     return format_phv(), "perche_hai_visto", 0.0, None

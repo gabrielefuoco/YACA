@@ -1,9 +1,10 @@
 """etichette_kw.py — Mappa curata di etichette italiane per il naming dalle keyword (Ticket 07).
 
 PERCHÉ ESISTE.
-La Regola 1 del naming ispeziona le keyword dei primi 20 titoli serviti in una riga
-(dalla matrice `kw-tfidf` del canone) e compone un nome solo quando trova una keyword
-condivisa da almeno il 30% dei titoli (minimo 3) e presente in questa mappa.
+La Regola 1 del naming ispeziona le keyword dei primi 8 titoli SERVIITI in una riga (dalla matrice
+`kw-tfidf` del canone) e compone un nome solo quando trova una keyword condivisa da almeno il 30%
+dei titoli (minimo 3) e presente in questa mappa — 40% se la keyword non compare in nessuno dei
+semi della riga (E40: l'evidenza da una sola fonte paga una soglia più alta).
 
 VINCOLO DI QUALITÀ.
 Una keyword senza etichetta in `ETICHETTE_KW` NON si usa mai: meglio astenersi e lasciare
@@ -22,9 +23,11 @@ from scipy.stats import binom
 
 from graph.parametri import (
     NAMING_KW_COPERTURA_MIN,
+    NAMING_KW_COPERTURA_TITOLI,
     NAMING_KW_SECONDA_RAPPORTO,
     NAMING_KW_TITOLI_MIN,
     NAMING_KW_TOP_TITOLI,
+    NAMING_MAX_CHARS,
 )
 
 # ==============================================================================
@@ -246,13 +249,32 @@ def nomina_da_keyword_stabile(
     rapporto_seconda: float | None = None,
     nomi_gia_usati: set[str] | None = None,
     kw_idf: Mapping[str, float] | None = None,
+    min_copertura_titoli: float | None = None,
+    max_chars: int | None = None,
+    diag: dict[str, object] | None = None,
 ) -> tuple[str | None, float]:
-    """Regola 1 stabile: lift stratificato per fascia di popolarità + ancoraggio ai semi."""
+    """Regola 1 stabile: lift stratificato per fascia + evidenza dai TITOLI SERVIITI e dai SEMI.
+
+    LE DUE FONTI SI SOMMANO (E40). I titoli serviti sono l'evidenza principale (sono quello che
+    l'utente vede), i semi aggiungono un'informazione indipendente: una keyword presente in
+    ENTRAMBE le fonti e' un nome piu' solido di una presente in una sola, e per questo
+    (a) paga una soglia di copertura piu' bassa (`min_copertura`, dai semi) contro
+    `min_copertura_titoli` (solo titoli serviti, 40%) e (b) sta in un gradino superiore
+    dell'ordinamento (`extra_tier`), che viene prima dello score statistico.
+
+    Scelta del nome, in ordine: piu' titoli coperti > keyword piu' specifica (IDF piu' alto) >
+    piu' corta. `max_chars` tiene il nome leggibile su Stremio; il nome composto "A · B" si usa
+    solo se ci sta tutto, altrimenti resta la sola etichetta migliore.
+    """
     mappa_eff = ETICHETTE_KW if mappa is None else mappa
     cov_min = NAMING_KW_COPERTURA_MIN if min_copertura is None else float(min_copertura)
     tit_min = NAMING_KW_TITOLI_MIN if min_titoli is None else int(min_titoli)
     n_top = NAMING_KW_TOP_TITOLI if top_titoli is None else int(top_titoli)
     sec_ratio = NAMING_KW_SECONDA_RAPPORTO if rapporto_seconda is None else float(rapporto_seconda)
+    cov_tit = (
+        NAMING_KW_COPERTURA_TITOLI if min_copertura_titoli is None else float(min_copertura_titoli)
+    )
+    max_len = int(NAMING_MAX_CHARS if max_chars is None else max_chars)
     bg_map = bg_per_fascia or {}
     idf_map = kw_idf or {}
 
@@ -272,12 +294,14 @@ def nomina_da_keyword_stabile(
             if kw in mappa_eff and kw not in STRUCTURAL_KEYWORDS:
                 counts[kw] += 1
 
-    scored: list[tuple[float, float, float, str, str]] = []
+    # (tier, copertura, idf, score, pval, kw, label): il tier dice quante fonti portano l'evidenza
+    scored: list[tuple[int, float, float, float, float, str, str]] = []
     for kw, cnt in counts.items():
         if cnt < tit_min:
             continue
         cov = cnt / float(n_tit)
-        if cov < cov_min:
+        in_seeds = kw in seed_union
+        if cov < (cov_min if in_seeds else cov_tit):
             continue
 
         # Conteggio atteso data la fascia di popolarità dei titoli in testa
@@ -299,40 +323,56 @@ def nomina_da_keyword_stabile(
         if lift < min_lift or pval > max_pval:
             continue
 
-        # Ancoraggio ai semi: se la keyword non compare in nessun seme, pretende evidenza forte
-        in_seeds = kw in seed_union
-        if not in_seeds and (cov < 0.50 or lift < 4.0):
-            continue
-
-        # Score: sorpresa statistica * log(lift) * bonus ancoraggio
+        # Score: sorpresa statistica * log(lift) * bonus ancoraggio (usato solo a parita' di
+        # copertura e di IDF: la preferenza dichiarata e' copertura > specificita' > brevita').
         score = (-math.log10(max(pval, 1e-12))) * math.log1p(lift) * (1.25 if in_seeds else 1.0)
-        scored.append((score, cov, pval, kw, mappa_eff[kw]))
+        scored.append((1 if in_seeds else 0, cov, float(idf_map.get(kw, 1.0)), score, pval, kw, mappa_eff[kw]))
 
     if not scored:
         return None, 0.0
 
-    scored.sort(key=lambda x: (-x[0], -x[1], x[3]))
+    # Piu' fonti prima, poi piu' titoli coperti, poi keyword piu' specifica, poi piu' corta.
+    scored = [c for c in scored if len(c[6]) <= max_len]
+    if not scored:
+        return None, 0.0
+    scored.sort(
+        key=lambda x: (-x[0], -x[1], -x[2], len(x[6]), -x[3], x[5])
+    )
     usati = nomi_gia_usati or set()
 
     # Scegli la prima etichetta non già assegnata a un'altra riga
     best_idx = -1
     for idx_c, cand in enumerate(scored):
-        if cand[4] not in usati:
+        if cand[6] not in usati:
             best_idx = idx_c
             break
     if best_idx < 0:
         return None, 0.0
 
-    best_score, best_cov, _, _, best_label = scored[best_idx]
+    best_score, best_cov = scored[best_idx][3], scored[best_idx][1]
+    best_label = scored[best_idx][6]
     second_label: str | None = None
-    for score2, _, _, _, label2 in scored[best_idx + 1:]:
+    for cand2 in scored[best_idx + 1:]:
+        label2, score2 = cand2[6], cand2[3]
         if label2 == best_label or label2 in usati:
             continue
         if score2 >= sec_ratio * best_score:
             composto = f"{best_label} · {label2}"
-            if composto not in usati:
+            if composto not in usati and len(composto) <= max_len:
                 second_label = label2
                 break
 
     nome = f"{best_label} · {second_label}" if second_label else best_label
+    if diag is not None:
+        diag.update(
+            {
+                "regola": "keyword",
+                "keyword": scored[best_idx][5],
+                "etichetta": best_label,
+                "copertura": round(best_cov, 3),
+                "n_titoli": n_tit,
+                "fonti": "semi+titoli" if scored[best_idx][0] else "titoli",
+                "idf": round(float(scored[best_idx][2]), 3),
+            }
+        )
     return nome, round(best_cov, 3)
