@@ -1,0 +1,27 @@
+GOAL
+Valutare, come farebbe una persona, le righe di raccomandazione che YACA propone a 8 profili. NON scrivere codice, NON modificare file, NON eseguire comandi oltre alla lettura dei file elencati: il tuo unico output e' il report.
+
+COSA LEGGERE (8 file, tutti qui sotto)
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_17_misto.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_18_misto.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_19_misto.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_20_misto.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_21_random.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_22_random.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_23_random.md
+- C:/Users/gabri/APP/YACA/.scratch/valutazione_sintetica/dopo7/profilo_24_random.md
+
+Ogni file contiene una cronologia inventata di 180 titoli (divisi in amati / piaciuti / in lista / visti) e poi le righe che gli proponiamo (129 righe nei tuoi 8 profili). Per ogni riga trovi: il nome fra virgolette, la fonte (tema / tassonomia / saga / perche_hai_visto), i semi su cui e' costruita, e i primi 12 titoli che contiene.
+
+COME GIUDICARE (per ogni profilo, per ogni riga)
+1. Il nome descrive il contenuto? (guarda i primi 12 titoli: se il nome dice una cosa e i titoli ne dicono un'altra, il nome e' SBAGLIATO)
+2. La riga e' coerente? (i 12 titoli sono un interesse unico o un minestrone?)
+3. Ci sono righe che dicono la stessa cosa (duplicati)?
+4. Il nome e' chiaro e utile a chi guarda? (immagina di vederlo come titolo di una fila di poster, senza altre spiegazioni)
+5. La riga c'entra con la cronologia di quel profilo? (guarda i 180 titoli in testa al file)
+Classifica ogni riga come BUONA / VAGA / SBAGLIATA con una riga di motivo. Le righe con nome-frase («Perche' hai visto X», «Altri come X», «Dalla tua lista: X») non possono essere BUONE: al massimo VAGHE se il contenuto e' coerente.
+
+COSA RESTITUIRE (report markdown, max 70 righe)
+- Per ognuno degli 8 profili: una riga con numero di righe e conteggio BUONE/VAGHE/SBAGLIATE, poi 1-3 righe di commento solo se c'e' qualcosa da segnalare.
+- Sintesi finale: percentuali complessive; i 3-4 difetti ricorrenti con 2-3 esempi concreti (profilo, nome della riga, perche'); e un giudizio secco: le righe di questi profili sono migliori, uguali o peggiori di quelle che ti aspetteresti da una home personale.
+- Sii concreto e severo.

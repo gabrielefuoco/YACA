@@ -1,0 +1,16 @@
+{
+ "byte": 466186,
+ "file": "kw-sinonimi.json",
+ "fonte": "src/data/hierarchical_graph.json (kw_to_L1 + L1)",
+ "fonte_sha256": "542474732a4ade88e6ba7f8155f9fe18839f355ceb58182bd077151ddac556d9",
+ "generato_da": "services/graph/upstream/kw-sinonimi.py",
+ "n_cluster": 1381,
+ "n_con_sinonimi": 6104,
+ "n_coppie": 25214,
+ "n_vocabolario": 16944,
+ "n_vuoti": 4,
+ "note": "Sinonimi = membri dello stesso micro-cluster L1 del grafo gerarchico, filtrati sul nostro vocabolario kw-tfidf, esclusa la keyword stessa. Deterministico e ordinato. Nessuno strato di co-occorrenza sul canone (dichiarato nel report del giro 14).",
+ "sha256": "590570caf43b50b61461421da8c85eb938e3323d4760806b20f9e86f60847db8",
+ "versione": 1,
+ "vocab_sha256": "87471100449efdb1343df4a323fd131d79e15a1c935e7a239393d45f4ac654e2"
+}

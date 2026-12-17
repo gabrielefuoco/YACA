@@ -143,38 +143,88 @@ senza nome dopo), così un'etichetta scavalcava una riga più forte e più recen
 quelli dichiarati e sono rinormalizzati a somma 1 dopo la rimozione del quarto termine, per non cambiare il
 confronto con la penalità di ridondanza. Le mini-righe restano in coda.
 
-**8. Nomi: quattro fonti e una sola classifica** (`tassonomia.assegna_etichetta_cluster`). Le fonti non
-hanno più un ordine fisso: si confrontano su `(copertura dei titoli in testa, specificità, confidenza)`.
-Prima una keyword al 37% batteva una voce tassonomica all'87% solo perché stava più in alto nel codice.
-- **Regola `saga`**: la collezione TMDB del franchise, se almeno `SAGA_SEMI_MIN` (2) semi stanno nella
-  stessa collezione per ≥ `SAGA_QUOTA_SEMI` (60%) **e** almeno un titolo servito è della stessa saga. Il
-  nome si ricava dalla testa comune dei titoli (`Saw III - …` / `Saw II - …` → `Saw`) perché
-  `collection_name` non è negli artefatti. La copertura in testa **non** può essere il criterio: il cap
-  anti-saga lascia per costruzione un solo titolo per collezione in testa, quindi ogni riga misura 1/8.
-- **Regola 1 — keyword condivise**: sui **primi `NAMING_KW_TOP_TITOLI` (8) titoli** della riga, le keyword
-  presenti in ≥ `NAMING_KW_COPERTURA_MIN` (30%, minimo 3 titoli), ordinate per copertura pesata per IDF, rese
-  con la mappa curata `services/graph/etichette_kw.py` (61 voci italiane). Una keyword **senza etichetta non
-  si usa**: meglio tacere che scrivere `aftercreditsstinger`. La finestra è la **testa** perché l'utente vede
-  5-8 locandine: contando 20 titoli il nome descriveva la coda (`Marvel · Dal fumetto` su una riga che
-  comincia con *Il Trono di Spade*).
-- **Regola 2 — tassonomia significativa**: le voci curate con **test binomiale** (`TASSONOMIA_ALPHA_FWER`
-  corretto per il numero di voci, margine `TASSONOMIA_MARGINE_MIN`, confidenza `≥ TASSONOMIA_CONF_MIN`). Il
-  prior `p_e` è calcolato sul canone per voce e medium. Tre guardie nuove (13/12/2026):
-  - il nome deve descrivere **quello che l'utente vede**: se i titoli serviti ci sono e non toccano la voce,
-    l'evidenza dei soli semi vale al massimo una confidenza 0,70 e serve comunque una parola rara
-    (`TASSONOMIA_IDF_SEMI_SOLI = 6,5`);
-  - servono **due keyword distinte** (o una con IDF ≥ `TASSONOMIA_IDF_SINGOLA`, o metà dei titoli in testa):
-    `detective` da solo faceva vincere «Poliziesco britannico» su *Better Call Saul* e *Chernobyl*;
-  - **`firma`**: le voci che affermano qualcosa che il resto del sacco non garantisce dichiarano la keyword
-    necessaria (`Cyberpunk` → `cyberpunk`/`cyborg`/`transhumanism`; `Animazione per adulti` → `adult
-    animation`; `Poliziesco britannico` → `scotland yard`, più il filtro `countries = {GB}`).
-- **Regola 3 — astensione**: fallback «Perché hai visto X» / «Altri come X», scelto da un CRC32 dei semi
-  (varietà **deterministica**, la stessa riga prende sempre la stessa formula), tagliato a
-  `NAMING_FALLBACK_MAX_CHARS` scendendo da 3 a 1 titolo. Prima la riga *Saw* usciva con **76 caratteri**.
-- **Stile unico**: italiano, iniziale maiuscola, separatore unico `NAMING_SEPARATORE` (` · `), niente `&`,
-  ≤ `NAMING_MAX_CHARS`. Le 19 voci con `&` o in inglese sono state riscritte (`Spy thriller` → `Thriller di
-  spionaggio`, `Action comedy & Avventura` → `Commedia d'azione`, `Western contemporaneo & Frontiera` →
-  `Western contemporaneo`).
+**8. Nomi: il nome è il TEMA della riga, e la testa lo conferma** (`tassonomia.assegna_etichetta_cluster`,
+ticket 04/07/08/11 di `tema-prima`). L'ordine è una **priorità**, non una classifica: una riga di un cluster
+esce solo se il tema che le dà il nome si vede nei titoli che mostra.
+
+- **Cos'è il tema** (`interessi.tema_riga`): le keyword **condivise da almeno metà dei semi** della riga
+  **nel suo medium** (minimo 2) che hanno un'**etichetta in `ETICHETTE_KW`** — 365 voci italiane in
+  `services/graph/etichette_kw.py` — e, per il nome, che compaiono in **almeno uno dei primi 5 titoli
+  serviti**. L'ordine dei candidati è: più semi la portano, poi più rara (IDF), poi la parola. Il primo è il
+  **tema principale**. La stessa funzione governa il veto sulle coppie, il nome, la guardia e il riordino
+  dei titoli: prima erano tre definizioni diverse di «tema», ed è il motivo per cui una riga di sole serie
+  poteva chiamarsi «Internet» per colpa dei due film del suo cluster.
+- **Regola `saga`** (prima di tutto, ed esente dalla verifica perché è un fatto): la collezione TMDB del
+  franchise, se almeno `SAGA_SEMI_MIN` (2) semi stanno nella stessa collezione per ≥ `SAGA_QUOTA_SEMI` (60%)
+  **e** almeno `SAGA_RIGA_MIN_TITOLI` (6) dei primi 12 titoli serviti sono di quella collezione (ticket 14).
+  Il nome è il **nome secco** del franchise (`Saw`), ricavato dalla testa comune dei titoli
+  (`Saw III - …` / `Saw II - …` → `Saw`) perché `collection_name` non è negli artefatti;
+  `NAMING_SAGA_PREFISSO` (vuoto) tiene la decisione come parametro. Con la sola quota sui semi 34 righe su
+  40 si chiamavano col nome del franchise e ne mostravano 0-1 titoli: il canone ha 3.894 collezioni, mediana
+  **2** titoli, e solo il 4% ne ha 6 o più. La riga che è davvero una saga è anche esente da
+  `DIVERSITA_SAGA_MAX` (il cap per **quella** collezione sale a `min(len(collezione), cap)`, via
+  `_coll_esente`): un nome che promette la collezione deve poterla mostrare.
+- **Il nome è il tema**, tradotto dalla mappa; con due temi si forma il composto `A · B` (` · `, ordine
+  alfabetico) solo se il secondo copre ≥ 2 semi, le due etichette non dicono la stessa cosa
+  (`etichette_troppo_vicine`), il nome ci sta in `NAMING_MAX_CHARS` (32) **e la testa conferma anche la
+  seconda parte** (≥ `RIGA_TESTA_MIN` dei primi 5 titoli): un composto è vero solo se lo sono entrambe le
+  parti. La deduplica `nomi_gia_usati` scende al tema successivo invece di ripetere un nome, e solo fra le
+  etichette che la testa conferma: se nessuna lo è, la riga non ha nome (e non viene servita, salvo
+  ripescaggio).
+- **Il formato è un prefisso, non un concorrente** (ticket 16): le keyword di `ROLE_FORMATO` (`anime`, `dal
+  manga`, `dalle light novel`, `animazione 3D`, `documentario`…) non partecipano alla gara dei nomi — sono
+  vere su tutta la riga e con IDF 2,97 battevano sempre un tema di contenuto. Se la testa è anime per ≥
+  `FORMATO_PREFISSO_QUOTA` (80%), il formato torna come prefisso `Anime · <Tema>` (via
+  `nome_con_prefisso_formato`), mai in modo anime, mai sopra i 32 caratteri, mai se il tema dichiara già
+  l'origine (`Isekai`, `Shōnen`, `Mecha` — `ANIME_IMPLICITO`).
+- **Righe a un seme** (ticket 17): `tema_riga(min_seed_hits=1)` ammette il concetto del seme (keyword in
+  mappa, non di formato, il più specifico per IDF) e la guardia lo verifica come tutti gli altri: se non è
+  in ≥ 3 dei primi 5 titoli, la riga resta senza nome. Prima una riga a un seme non poteva avere un tema per
+  costruzione («Léon» → «Altri come Léon»); oggi → *Neo-noir*.
+- **Arricchimento tassonomico**: una voce di `TASSONOMIA_36` che passa il suo test calibrato **e** la cui
+  `keywords`/`firma` contiene il tema può sostituire l'etichetta («Anime shōnen» invece di «Shōnen»). Se non
+  contiene il tema, non concorre: la tassonomia non nomina più una riga da sola.
+- **La firma strutturale** (ticket 21): una voce di `TASSONOMIA_36` può portare `directors` (TMDB person id,
+  come `DIR` nel canone) e `companies` (id del sidecar `graph/data/tmdb-studi.json`), e il predicato diventa
+  una **disgiunzione tipizzata**: struttura obbligatoria (medium/anime/adulto/lingua/paese) **e** almeno una
+  prova fra keyword/`firma` (≥ `min_confidence`), regista in lista, studio in lista. Serve perché TMDB non
+  tagga i film Ghibli come `hand drawn animation`: *Animazione d'autore* non era verificabile su
+  Totoro/Mononoke/Airone, e la riga si chiamava «Anime». `conferme_strutturali` conta il fatto sulla testa
+  con la stessa maggioranza (`confermato`, 3 su 5) e lo stesso predicato ternario del canale keyword, e la
+  nomina usa la stessa precedenza della guardia: il fatto prende il comando solo se il nome che resta è un
+  **formato** o non c'è, mai sopra un tema di contenuto confermato. Le voci con una prova strutturale sono
+  **due**, e sono quelle con copertura misurata (`Animazione d'autore`, `Blockbuster d'azione`): la lista è
+  corta perché è misurata (`.scratch/tema-prima/copertura_strutturale.py`), non per prudenza.
+- **La guardia a gradini**: una riga esce solo se **il nome che userà** (la keyword che dà l'etichetta, o
+  entrambe le parti del composto) è in ≥ `RIGA_TESTA_MIN` (3) dei primi `RIGA_TESTA_N` (5) titoli. Prima la
+  maschera copriva tutte le keyword del tema e il nome ne usava una: «Videogiochi» passava perché `anime`
+  stava in 5/5. La verifica gira **dopo** la nomina finale (ticket 08), e le righe che non la passano non si
+  buttano: se il profilo resta sotto `RIGHE_PAVIMENTO` (12) si riammettono in ordine di conferme decrescenti,
+  prima 2 su 5 e poi 1 su 5, **fino al pavimento** — meglio una riga debole che un buco. Sono l'unica
+  eccezione dichiarata al contratto del nome, e la misura le conta a parte (`--dettaglio` dell'audit).
+- **Il metodo di misura è un contratto, non una funzione interna** (ticket 20):
+  `.scratch/tema-prima/audit.py` prende il **testo del nome** come lo legge l'utente, lo spezza in parti, e
+  per ognuna risolve il predicato sui **metadati grezzi** (keyword della matrice, collezione TMDB) usando una
+  tabella congelata (`audit-predicati.json`, generata da `--congela`). Mai `sh.tema`, mai il contrario di
+  `ETICHETTE_KW`. Il predicato è **ternario** (`TRUE`/`UNKNOWN`/`FALSE`: un titolo senza keyword non è una
+  negazione, e max 2 UNKNOWN nei primi 5), il composto vale il **minimo** fra le parti, e i due numeri
+  storici sono stampati entrambi («unione delle keyword» = 91,3% e «la keyword che dà il nome» = 79,0% sul
+  dump del giro 2).
+- **Le due regole della tassonomia** (invariate): test binomiale (`TASSONOMIA_ALPHA_FWER` corretto per il
+  numero di voci, margine `TASSONOMIA_MARGINE_MIN`, confidenza `≥ TASSONOMIA_CONF_MIN`), prior `p_e` calcolato
+  per voce e medium; i titoli serviti sono evidenza (Fisher con i semi) e le voci che affermano qualcosa di
+  specifico dichiarano la loro `firma` (`Cyberpunk` → `cyberpunk`/`cyborg`/`transhumanism`; `Animazione per
+  adulti` → `adult animation`; `Poliziesco britannico` → `scotland yard`, più `countries = {GB}`).
+- **Regola 1 ritirata** (ticket 04/12): non c'è più una «keyword condivisa» che nomina da sola — il tema la
+  sostituisce. `nomina_da_keyword_stabile`, `nomina_da_keyword`, `precalcola_bg_keyword_per_fascia` e i
+  cinque `NAMING_KW_*` sono stati rimossi (nessun chiamante di produzione).
+- **Astensione e stile**: fallback «Perché hai visto X» / «Altri come X» (formula scelta da un CRC32 dei
+  semi, `NAMING_FALLBACK_MAX_CHARS` 48, scendendo da 3 a 1 titolo) **solo** per le righe senza tema, che non
+  vengono servite. Italiano, iniziale maiuscola, separatore unico `NAMING_SEPARATORE` (` · `), niente `&`,
+  ≤ `NAMING_MAX_CHARS`.
+- **La leva di rollback** (ticket 09): `RIGHE_DA_TEMA = False` spegne **veto e guardia**, mai il diritto al
+  nome. Le righe tornano a essere quelle del solo grafo + moltiplicatore, e si chiamano col tema dove il tema
+  c'è, altrimenti «Perché hai visto X». `CLUSTERING_PROVA_TEMA` resta un alias deprecato per una release.
 
 **9. Punteggio.** Per ogni candidato (`runtime/engine.py`, `_applica_modulazione`):
 
@@ -301,6 +351,7 @@ Sostituisce il vecchio uso di `POST /raccomanda` per la ricerca *«simile a»*. 
 | **Blacklist bambini** | `data/keyword-bambini/blacklist.json` ([`servizio.py:287`](../services/graph/servizio.py#L287)) | 400 keyword | vettore `kids_ok` (76.497 bool) | modulo [`kids.py`](../services/graph/kids.py) |
 | **Metadati canone** | `data/metadati-canone.npz` ([`parametri.py:226`](../services/graph/parametri.py#L226)) | n.d. (non annotato) | caricato con `canon` / `Engine` | schema v2 (`VOT, VAVE, POP, ANNO, NEP, COZY, IMP, COLL, DIR`) |
 | **Sidecar collocatore** | `data/collocatore/collocati.json` ([`docker-compose.yml:55`](../docker-compose.yml#L55)) | JSON compatto | letto da **`yaca-app`** (`semiNuovi.js`) | `collocatore` su titoli nuovi fuori canone |
+| **Studi (case di produzione) per titolo** | `data/tmdb-studi.json` ([`interessi.py:_build_cluster_evidence`](../services/graph/interessi.py), [`canon.py:studi`](../services/graph/canon.py)) | ~2,25 MB (76.433 voci) | ~20 MB (dict Python, una volta) | `PYTHONPATH=services py -3 services/graph/upstream/estrai-studi.py` |
 | **Lingua e paese per titolo** | `data/tmdb-lingue.json` ([`interessi.py:_carica_tmdb_extra`](../services/graph/interessi.py)) | ~1,9 MB | ~8 MB (dict Python) | `PYTHONPATH=services py -3 services/graph/upstream/estrai-lingue-paesi.py` |
 
 > [!NOTE]

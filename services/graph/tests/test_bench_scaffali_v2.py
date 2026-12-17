@@ -128,7 +128,16 @@ def test_metriche_naming_split_e_duplicati():
 
     no_dup = shelves[:2] + [shelves[3]]
     assert B.metriche_naming(no_dup)["has_dup_name"] == 0.0
-    assert B.metriche_naming([]) == {"pct_kw": 0.0, "pct_tax": 0.0, "pct_fallback": 0.0, "has_dup_name": 0.0}
+    # ticket 11, D4: `pct_tema` e' entrato nella diagnostica (dal ticket 04 la fonte piu'
+    # frequente e' `tema`, e le due vecchie chiavi misuravano 0% in produzione).
+    assert B.metriche_naming([]) == {
+        "pct_tema": 0.0, "pct_kw": 0.0, "pct_tax": 0.0, "pct_fallback": 0.0, "has_dup_name": 0.0,
+    }
+    # una riga nominata dal tema NON e' un fallback (era il difetto: `pct_fallback` = 100%)
+    tema = [SimpleNamespace(nome="Anime", nome_display="Anime", nome_fonte="tema")]
+    res_tema = B.metriche_naming(tema)
+    assert res_tema["pct_tema"] == 1.0
+    assert res_tema["pct_fallback"] == 0.0
 
 
 def test_simula_watchlist_su_semi():

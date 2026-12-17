@@ -553,6 +553,22 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                         assigned[shelf.catalog_id] = itemsDi(shelf);
                     }
                 }
+                // TICKET 30 — IL POOL INTERO IN `assigned`.
+                // Con `board_giorno` il grafo risponde con DUE liste: `scaffali` (la board 6+6 di
+                // oggi, quella che il manifest dichiara) e `pool` (l'intero pool verificato del
+                // profilo, ~18-24 righe). Il client Stremio tiene il manifest in cache per giorni:
+                // se `assigned` avesse solo le 6 righe di oggi, i `catalog_id` di ieri resterebbero
+                // senza titoli (`metas: []`). Qui si indicizza TUTTO il pool; il manifest continua a
+                // leggere solo `scaffali` (`sharedState.shelves`).
+                const pool = Array.isArray(resScaffali.pool) ? resScaffali.pool : [];
+                for (const shelf of pool) {
+                    if (shelf.catalog_id && !assigned[shelf.catalog_id]) {
+                        assigned[shelf.catalog_id] = itemsDi(shelf);
+                    }
+                }
+                if (pool.length > 0) {
+                    console.log(`[Scaffali] ${ctx.mediaType}: pool di ${pool.length} righe indicizzato in assigned (board ${scaffali.length})`);
+                }
                 // INVARIANTE (ticket 26): uno scaffale senza titoli NON si dichiara. Il grafo già
                 // omette gli scaffali vuoti, ma l'assegnazione del pool è esclusiva: un titolo
                 // finisce in una riga sola, e una riga può restare senza. Dichiararla comunque

@@ -1,3 +1,10 @@
+/** Le fonti di nome che il motore puo' produrre (ticket 11, D3).
+ *
+ * Prima il tipo era `'tassonomia' | 'perche_hai_visto' | string`, che e' come dire `string`: il
+ * badge del popup mostrava la stringa grezza del codice. `tema` e' la fonte piu' frequente dal
+ * ticket 04 di `tema-prima` (il nome di una riga e' il tema condiviso dai suoi semi). */
+export type NomeFonte = 'tema' | 'tassonomia' | 'saga' | 'keyword' | 'perche_hai_visto';
+
 /**
  * Selettori di tipo del profilo.
  *
@@ -113,7 +120,7 @@ export interface CatalogCardData {
   fonte?: 'grafo' | 'watchlist' | 'creazione' | 'preset';
   attivo?: boolean;
   ordine?: number | null;
-  nomeFonte?: 'tassonomia' | 'perche_hai_visto' | string | null;
+  nomeFonte?: NomeFonte | string | null;
   nome_fonte?: string | null;
   confidenza?: number | null;
   semiMembri?: ShelfMemberSeed[];
@@ -147,7 +154,7 @@ export interface CatalogoEsploraVoce {
   ordine: number | null;
   emoji?: string;
   description?: string;
-  nomeFonte?: 'tassonomia' | 'perche_hai_visto' | string | null;
+  nomeFonte?: NomeFonte | string | null;
   nome_fonte?: string | null;
   confidenza?: number | null;
   semiMembri?: ShelfMemberSeed[];

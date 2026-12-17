@@ -224,7 +224,87 @@ def ppr(Tr, seme, pesi=None, alpha=None, iters=None, normalizza=False, tol=None)
     return R[:, 0]
 
 
-def ppr_multi(Tr, E, alpha=None, iters=None, normalizza=False, tol=None, TrT=None):
+def _blocchi_riga(TrT, nth: int):
+    """Partizione per RIGHE di `TrT` in `nth` blocchi CSR (cache di processo).
+
+    PERCHE' PER RIGHE E NON PER COLONNE (ticket 37). La colonna di una camminata batched e'
+    indipendente, ma partizionando per colonne ogni thread rilegge TUTTA la matrice (7,6M
+    non-zeri): la banda di memoria si satura. Partizionando per righe ogni thread legge solo il
+    proprio blocco di `TrT` e scrive le proprie righe di uscita; il risultato e' identico bit per
+    bit (ogni riga fa le stesse somme nello stesso ordine) e misurato 4-5x piu' veloce.
+    """
+    import scipy.sparse as sp
+    n_righe = int(TrT.shape[0])
+    limiti = np.linspace(0, n_righe, nth + 1, dtype=int)
+    ip = TrT.indptr
+    blocchi = []
+    for k in range(nth):
+        a, b = int(limiti[k]), int(limiti[k + 1])
+        if b <= a:
+            continue
+        p0, p1 = int(ip[a]), int(ip[b])
+        blocco = sp.csr_matrix(
+            (TrT.data[p0:p1], TrT.indices[p0:p1], ip[a:b + 1] - p0),
+            shape=(b - a, TrT.shape[1]), copy=False,
+        )
+        blocchi.append((a, b, blocco))
+    return blocchi
+
+
+# Cache dei blocchi per riga: la costruzione copia i 7,6M di non-zeri (~10 ms) e la stessa
+# `TrT` serve tutte le chiamate dello stesso motore. La voce tiene un RIFERIMENTO a `TrT`.
+_BLOCCHI_RIGA_CACHE: dict[tuple[int, int], tuple[object, list[tuple[int, int, object]]]] = {}
+
+
+def _blocchi_in_cache(TrT, nth: int):
+    chiave = (id(TrT), int(nth))
+    voce = _BLOCCHI_RIGA_CACHE.get(chiave)
+    if voce is not None and voce[0] is TrT:
+        return voce[1]
+    blocchi = _blocchi_riga(TrT, nth)
+    if len(_BLOCCHI_RIGA_CACHE) >= 4:
+        _BLOCCHI_RIGA_CACHE.clear()
+    _BLOCCHI_RIGA_CACHE[chiave] = (TrT, blocchi)
+    return blocchi
+
+
+# ---------------------------------------------------------------------------------------------
+# TICKET 44 (G11-3) — IL POOL DI THREAD E' UN SINGLETON DI PROCESSO
+# ---------------------------------------------------------------------------------------------
+# PERCHE' ESISTE. `ppr_multi` creava e distruggeva un `ThreadPoolExecutor(max_workers=8)` a OGNI
+# chiamata: su 80 chiamate consecutive del banco sono 80 pool, ~640 thread creati e distrutti, e
+# l'oscillazione di latenza che il giro 9 ha misurato (921 ms contro 1.984 ms nella stessa
+# sessione) veniva anche da li'. I worker di un pool non hanno stato fra una chiamata e l'altra:
+# si riusano, e si chiudono con `atexit`.
+import atexit as _atexit
+
+_PPR_POOLS: dict[int, object] = {}
+
+
+def get_ppr_pool(n_workers: int):
+    """Il `ThreadPoolExecutor` condiviso con `n_workers` thread (creato una volta per processo)."""
+    from concurrent.futures import ThreadPoolExecutor
+    n = max(1, int(n_workers))
+    pool = _PPR_POOLS.get(n)
+    if pool is None:
+        pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="yaca-ppr")
+        _PPR_POOLS[n] = pool
+    return pool
+
+
+@_atexit.register
+def chiudi_ppr_pools() -> None:
+    """Chiude i pool condivisi all'uscita del processo (registrata una volta sola da `atexit`)."""
+    for pool in list(_PPR_POOLS.values()):
+        try:
+            pool.shutdown(wait=False)
+        except Exception:
+            pass
+    _PPR_POOLS.clear()
+
+
+def ppr_multi(Tr, E, alpha=None, iters=None, normalizza=False, tol=None, TrT=None,
+              threads=None):
     """PageRank personalizzato batched per B vettori di riavvio (colonne della matrice densa E).
 
     Args:
@@ -235,6 +315,9 @@ def ppr_multi(Tr, E, alpha=None, iters=None, normalizza=False, tol=None, TrT=Non
         normalizza: Se True, normalizza ciascuna colonna a somma 1 in uscita.
         tol: Tolleranza di convergenza L1 (default P.PPR_TOL). Se <= 0, esegue tutte le iterazioni.
         TrT: Matrice trasposta CSR opzionale precalcolata per efficienza del kernel (Tr.T.tocsr()).
+        threads: Numero di thread per il prodotto sparso-denso (default P.PPR_THREADS; solo
+            sopra P.PPR_THREADS_MIN_B colonne). Ogni colonna e' indipendente e i valori restano
+            identici bit per bit al prodotto a un thread.
 
     Returns:
         Matrice densa R di dimensione (n, B) con le distribuzioni stazionarie per colonna.
@@ -260,29 +343,70 @@ def ppr_multi(Tr, E, alpha=None, iters=None, normalizza=False, tol=None, TrT=Non
     beta_val = dtype.type(1.0 - alpha)
     alpha_E = alpha_val * E
 
+    # TICKET 37: il prodotto sparso-denso `TrT @ R` e' la voce di costo della chiamata (una
+    # camminata per colonna). Le colonne sono indipendenti e le righe della matrice anche: si
+    # partiziona `TrT` per RIGHE su piu' thread (ogni thread legge solo il suo blocco e scrive le
+    # sue righe di uscita). Il risultato e' identico bit per bit alla versione a un thread.
+    nth = int(getattr(P, "PPR_THREADS", 0) if threads is None else threads)
+    min_b = int(getattr(P, "PPR_THREADS_MIN_B", 1))
+    import os as _os
+    cpu_n = _os.cpu_count() or 1
+    usa_thread = (nth > 1 and cpu_n > 1 and B >= min_b
+                  and int(getattr(TrT, "nnz", 0)) >= 100_000
+                  and int(TrT.shape[0]) >= 2 * nth)
+    pool = None
+    blocchi_riga: list[tuple[int, int, Any]] = []
+    if usa_thread:
+        nth = min(nth, cpu_n)
+        blocchi_riga = _blocchi_in_cache(TrT, nth)
+        if len(blocchi_riga) <= 1:
+            usa_thread = False
+        else:
+            pool = get_ppr_pool(len(blocchi_riga))     # TICKET 44: singleton, non uno per chiamata
+
+    def _matvec_thread(R_in: np.ndarray) -> np.ndarray:
+        out = np.empty_like(R_in)
+
+        def _righe_blocco(item: tuple[int, int, Any]) -> None:
+            a, b, M = item
+            out[a:b, :] = M @ R_in
+
+        list(pool.map(_righe_blocco, blocchi_riga))
+        return out
+
     R = E.copy()
-    if tol_val > 0.0:
-        active = np.ones(B, dtype=bool)
-        diff = np.empty_like(R)
-        for _ in range(max_iters):
-            R_next = TrT @ R
-            R_next *= beta_val
-            R_next += alpha_E
+    try:
+        if tol_val > 0.0:
+            active = np.ones(B, dtype=bool)
+            diff = np.empty_like(R)
+            for _ in range(max_iters):
+                if usa_thread:
+                    R_next = _matvec_thread(R)
+                else:
+                    R_next = TrT @ R
+                R_next *= beta_val
+                R_next += alpha_E
 
-            np.subtract(R_next, R, out=diff)
-            np.abs(diff, out=diff)
-            deltas = np.sum(diff, axis=0)
+                np.subtract(R_next, R, out=diff)
+                np.abs(diff, out=diff)
+                deltas = np.sum(diff, axis=0)
 
-            R[:, active] = R_next[:, active]
-            active[active] = deltas[active] >= tol_val
-            if not active.any():
-                break
-    else:
-        for _ in range(max_iters):
-            R_next = TrT @ R
-            R_next *= beta_val
-            R_next += alpha_E
-            R = R_next
+                R[:, active] = R_next[:, active]
+                active[active] = deltas[active] >= tol_val
+                if not active.any():
+                    break
+        else:
+            for _ in range(max_iters):
+                if usa_thread:
+                    R_next = _matvec_thread(R)
+                else:
+                    R_next = TrT @ R
+                R_next *= beta_val
+                R_next += alpha_E
+                R = R_next
+    finally:
+        # TICKET 44: il pool e' condiviso e NON si chiude qui (lo chiude `atexit`).
+        pool = None
 
     if normalizza:
         col_sums = np.sum(R, axis=0, dtype=np.float64)

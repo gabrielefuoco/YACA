@@ -4,6 +4,311 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Novembre – Dicembre 2026]
 
+### Il nome è un predicato a firma: i giri 8-13 di «tema-prima» (16/12/2026)
+
+La sequenza «tema-prima» porta il banco di prova (40 profili sintetici da 180 semi, più il profilo
+reale `REOZrGNRr3`) dal **26,2% di righe sbagliate** del giro 0 al **1,7%** del giro 13, con le
+buone dal 16,4% al **71,4%** (591 righe, 5 valutatori in cieco, verdetti riga per riga).
+Fermi restando il grafo `W`, `engine.raccomanda_multi` e `U(r)` (non toccati), offline, CPU,
+deterministici.
+
+**Il predicato a firma (CNF).** Ogni parola del nome è un predicato sulle *firme* del titolo
+(`tassonomia.prova_del_nome` → `conferme_del_nome`): generi (`GENRE_MASK`, 27 generi TMDB in un
+uint32 in `metadati-canone.npz`), keyword (`kw-tfidf`), anno, tono, `PAESE`/lingua (`almeno uno` /
+`nessuno`), `ANIME`, adulto, regista/studio. Un titolo che viola una clausola `forbid_*` è FALSE
+hard. Il **cancello è a 4/5** in testa (`RIGA_TESTA_MIN=4`, +1 ignoto ammesso), finestra 12 con ≥8
+TRUE e ≤4 ignoti, `RIGA_LEN_MIN=8`; la coda oltre `L*` entra solo se TRUE (0 FALSE su tutta la
+lista servita).
+
+**Generazione per concetto.** Il correlation clustering è una partizione disgiunta (un seme → un
+gruppo): i **blueprint** per concetto la rompono — 28 concetti strutturali (`strutturali.py`,
+`x-struct.npz`: generi, keyword, paesi, lingue, anime, studio) più i blueprint keyword dalla
+tassonomia, con PPR **proiettata** sui titoli conformi (1,0/0,75/0,35/0 per i keyword; 0/1 per i
+concetti strutturali) e gate di massa (`MASSA_PPR_MIN=0.08`). La proiezione di un concetto
+strutturale non propaga ai vicini non conformi: `T_struct` è esaustiva (+90 righe, purezza
+invariata).
+
+**Il nome.** Una definizione unica di tema (`tema_riga`), il verificatore unico
+(`conferme_del_nome`), lift di quartiere come gate del nome (`lift-etichette.json`: contenuto ≥5,
+ambientazione ≥15), `broad` non esce nudo (`broad-specific.json` + `conflict-map.json` + Width
+Index `width-index.json`), famiglie semantiche (un nome per famiglia, un nome per profilo), ordine
+canonico dei composti, nomi ≤32 caratteri. Niente faccette temporali (`FACCETTE_ERA_ATTIVE=False`),
+niente `TitleCoer` (`TITLECOER_ATTIVO=False`, AUC 0,615 in hold-out), niente Profile Lift
+(`PROFILE_LIFT_ATTIVO=False`, non conferma in 6/91 righe): tutti e tre misurati e spenti.
+
+**Il giro 11 e il ticket 46.** I concetti strutturali nuovi (paesi, lingue, anime) non vedevano le
+proprie clausole in testa: 398 violazioni indipendenti, 63,5% B / 10,4% S. Il ticket 46 le rende
+obbligatorie su ogni titolo della testa (`anime`, `languages`, `forbid_languages`, `countries`,
+`forbid_countries`, `req_genres`, `forbid_genres`, `req_keywords`, `forbid_keywords`) e aggiunge
+`anime=True` a *Anime sportivi*: 0 violazioni, 37/37 sbagliate chiuse, 671 righe, 72,6% B / 3,0% S.
+
+**Il giro 13 (47-50).** I paesi di produzione completi nel sidecar (`tmdb-lingue.json`:
+`[lingua, [paesi…]]`, prima ne perdeva uno per costruzione: `forbid_countries={US}` non poteva
+scattare sulle coproduzioni GB/US); clausole strette su *Boys' Love (BL)* (lingue asiatiche),
+*Documentari sportivi*, *Fantasmi*, *Clown*, *Commedie natalizie*; sync delle patch g11 sul ramo
+`tema` (spente `based on manga`, `shounen`, `seinen`, `shoujo`, `nazi`, `nazi occupation`);
+famiglie semantiche; `min_semi` adattivo sul bacino (2/3/4) e semi dello stesso medium;
+`medical_drama` allargato a 16 keyword + due concetti nuovi (*Fantascienza e avventura*,
+*Intelligenza artificiale*); Stadio A «struttura ok + ≥4 vicini nei primi 12» (il tag mancante non
+è una violazione). Risultato: **71,4% B / 26,9% V / 1,7% S** su 591 righe, 0 violazioni
+indipendenti, 0 FALSE su 18.848 titoli serviti, latenza media ~0,9-1,1 s.
+
+**Tentativi misurati e RESPINTI (documentati, non nel codice).** L'espansione delle keyword coi
+sinonimi del grafo gerarchico (`src/data/hierarchical_graph.json`, 6.104/16.944 keyword):
+V1 sulla generazione (513 righe, −78, righe fuse), V2 anche nel gate (4.350 FALSE, rumore 50% su un
+campione di 30 titoli ammessi solo per sinonimo), V3 ristretta ai semi orfani (580 righe, −0,8 pt
+di copertura, 1 solo orfano assorbito su 29 e con un sinonimo sbagliato: `seinen` → `isekai`).
+I flag `KW_SINONIMI_*` non esistono più; gli script e i report stanno in
+`.scratch/tema-prima/` (`tentativi-sinonimi/`). Dallo scontro è uscito un fix vero e tenuto:
+`sh.anime` si rilegge dalla testa servita dentro `_filtra_riga_12` (era stantio dopo una fusione:
+33 FALSE su una riga nel giro 14).
+
+### La finestra 12, i decenni esatti e il pool in `assigned` (giro 7, 15/12/2026)
+
+Settimo giro di «tema-prima» (ticket 28, 29, 30). Il cancello guardava **5** titoli mentre i
+valutatori ne vedono **12**: le posizioni 6-12 si riempivano di titoli che il nome li smentiva.
+
+**Finestra 12 (M1).** Dopo la nomina ogni riga servita passa un filtro hard
+(`interessi.filtra_finestra_12`, funzione pura): nei primi 20 titoli i FALSE espliciti — quelli che
+non portano il nome — si **tolgono** (non si riordinano), i titoli senza metadati restano (UNKNOWN,
+esclusi dal denominatore), e sui primi 12 servono `FINESTRA_12_MIN_TRUE` (8) TRUE, al massimo 4
+UNKNOWN, **0 FALSE**. Sotto `RIGA_LEN_MIN` (8) titoli la riga muore invece di riempirsi di coda. Il
+filtro si ripete dopo la fusione per impronta, che riscrive i titoli. Le righe ripescate (ticket 08)
+sono l'eccezione dichiarata. Misurato sul banco dei 40 profili: `Purity@12` media **100%** (min
+91,7%), `tail_leak` 1 riga su 552.
+
+**Decenni esatti (M3).** `QUALIFICATORI` non ha più `anni 2000 = 2000-2014` né un solo `anni '80-'90`
+(vent'anni): sono cinque decenni di calendario esatti (`anni '80`, `'90`, `2000`, `2010`, `recenti`
+≥ 2020). Audit sul banco: **0** titoli fuori decennio su 145 righe qualificate.
+
+**Doppioni e conflitti (M4).** La dedup del pool guarda anche la **finestra 12**
+(`POOL_MAX_CONDIVISI_12` = 2, board `BOARD_MAX_CONDIVISI_12` = 1) e i blueprint in conflitto
+(containment ≥ 0,40 dall'artefatto del ticket 28) non pagano due colonne PPR.
+
+**`broad` non esce nudo (M5).** Un concetto `broad` nello strato (prevalenza > 7%, coerenza interna
+sotto il 30° percentile, o ruolo demografico) non può essere il nome di una riga senza qualificatore:
+restano le faccette (`· anni '80`, `· cupi`) e i composti.
+
+**Latenza (M6).** La faccetta **riusa il vettore PPR del padre** (una colonna per camminata, non per
+riga) e `BLUEPRINT_MAX` scende da 64 a 32: da **3.040 ms** a **1.801 ms** per chiamata sul banco
+(80 chiamate, 40 profili × 2 medium).
+
+**Artefatti offline (28).** `services/graph/upstream/titlecoer-conflict-broad.py` produce
+`x-concept-clean.npz` (stessa forma di `kw-tfidf`), `conflict-map.json` (604+321+902+436 coppie in
+conflitto nei quattro strati) e `broad-specific.json` (223/114/203/126 concetti `broad`), più
+`titlecoer-manifest.json` con i sha256. **`TitleCoer` è spento per default** (`TITLECOER_ATTIVO =
+False`): l'hold-out da 200 coppie etichettate a mano non lo promuove (AUC 0,615; il punto operativo
+che tiene le vere perse sotto il 10% rimuove il 6% delle incidentali contro il 70% chiesto). Il
+**guardrail di forma** resta, ma si appoggia a un tag keyword (`documentary`) e non a un campo
+genere: è dichiarato come **proxy** e non si conta fra i guadagni.
+
+**Superficie (30).** `POST /scaffali` con `board_giorno` restituisce **due chiavi**: `scaffali` (la
+board 6+6 di oggi, quella che il manifest dichiara) e `pool` (l'intero pool verificato). Il client
+Node (`src/pool/index.js`, `righeDelGrafo`) indicizza **tutto il pool** in `assigned[catalog_id]`,
+così un manifest in cache da 2-5 giorni trova ogni `catalog_id` popolato. Protocollo di misura
+doppio (board + pool) in `docs/PROTOCOLLO_DOPPIO_GIRO7.md`. **La cache delle liste è fredda**:
+`parametri.impronta()` cambia (nuovi parametri del giro 7).
+
+### La firma strutturale: il regista e lo studio come prova del nome (14/12/2026)
+
+Quarto giro di «tema-prima» (ticket 21). Il problema non era la regola, erano i dati: TMDB **non**
+tagga i film Ghibli come `hand drawn animation`, quindi sulla riga di *Totoro*, *Mononoke* e *Il
+ragazzo e l'airone* il nome *Animazione d'autore* non era verificabile con l'evidenza disponibile, e
+la riga si chiamava **«Anime»** — il formato al posto del concetto. Ma il **regista** (`DIR`, già nel
+canone) e lo **studio** (`production_companies`, solo nei Parquet grezzi) sono fatti esatti: la voce
+ora si prova con uno dei due.
+
+**`TaxonomyEntry` ha `directors` e `companies` (id TMDB), e il predicato è una disgiunzione
+tipizzata.** La struttura (medium/anime/adulto/lingua/paese) resta obbligatoria; poi serve **almeno
+una prova** fra keyword/`firma` (≥ `min_confidence`), regista in lista, studio in lista. La `firma`
+non è più un rifiuto definitivo: è la prova del canale keyword. Un solo film Ghibli in mezzo a
+cinque non fa una riga «Animazione d'autore»: la soglia strutturale è la stessa `min_confidence`
+(0,50) dei membri.
+
+**Il sidecar `graph/data/tmdb-studi.json` (2,25 MB, sha256 `79c353ed…`).** Prodotto da
+`services/graph/upstream/estrai-studi.py` dai Parquet (76.433 voci delle 76.497 del canone, 72.456
+con almeno uno studio, 45.813 studi distinti), formato `{"manifest": {versione, sha256 del payload,
+conteggi}, "studi": {"movie:129": [company_id, …]}}`, letto da `canon.studi()` **per riga** del
+canone. Stesso patto di `tmdb-lingue.json`: è un artefatto del modulo (esiste anche nel container) e
+se manca lo si dichiara una volta, senza proxy inventati. **I registi non hanno un sidecar**: `DIR`
+è già nel canone, un artefatto in più sarebbe una seconda verità da tenere allineata.
+
+**La verifica del nome accetta il fatto (ticket 20 esteso).** `conferme_strutturali` conta i titoli
+della testa con la **stessa regola di maggioranza** (`confermato`: 3 su 5) e lo **stesso predicato
+ternario** (un titolo senza keyword né regista né studi è un'ignoranza, non un no), e conta solo i
+primi `RIGA_TESTA_N` (5) titoli: un fatto che si vede all'ottavo titolo non conferma un nome che
+l'utente legge sopra i primi cinque. `assegna_etichetta_cluster` e la guardia usano la stessa
+precedenza: se il nome che resta è un **formato** (`Anime`, `Dal manga`) o non c'è, il fatto prende
+il comando; **non scavalca un tema di contenuto confermato**. La tabella congelata dell'audit è alla
+versione 2 e porta `direttori`/`studi` come dato: il verdetto si risolve sui metadati grezzi, mai su
+`sh.tema`.
+
+**La lista curata sono DUE voci, e il numero dice perché.** Entrano quelle con un'evidenza misurata
+(`.scratch/tema-prima/copertura_strutturale.py`): *Animazione d'autore* (Miyazaki 608, Takahata 628,
+Kon 40333, Dudok de Wit 935705, Moore 96676, Twomey 96677, Ghibli 10342 — sul banco il fatto c'è su
+5 righe/5 profili e **dà il nome a 4** con conferme 5/5, 5/5, 3/5) e *Blockbuster d'azione* (Cameron
+2710, Nolan 525, Scott 578, Spielberg 488, Villeneuve 137427; 20th Century Studios 127928, Legendary
+923, Lightstorm 574, Syncopy 9996 — sul profilo vero dà il nome alla riga «Avatar», 5/5). Respinte
+col numero che le respinge: *Classici d'autore* (14 registi classici, **0 righe** sul banco: il nome
+esce già dalle keyword) e *Autore contemporaneo* (21 registi, fatto disponibile su **1 riga su 506**
+e non dà mai il nome, perché vince un tema di contenuto). **`20th Century Fox` (25) è fuori dai
+`companies` di *Blockbuster d'azione***: nei dati è anche lo studio di *Mamma, ho perso l'aereo* e
+delle commedie di Natale — con quell'id una riga di commedie risultava «provata» 5/5. La riga vera
+resta 4/5 senza, la riga di commedie scende a 0/5. Gli id si leggono dal canone e dai Parquet
+(`.scratch/tema-prima/risolvi.py`), non a memoria: Shinkai e Hosoda, per esempio, **non sono nel
+canone** (nessun titolo con `DIR` = loro), quindi non possono stare in lista.
+
+**Profilo vero, film: 3 righe nominate su 6 (erano 2).** La riga dei film d'animazione si chiama
+**Animazione d'autore**, confermata **5/5** col canale strutturale; la riga «Avatar» (due film,
+nessuna keyword condivisa) prima **spariva** perché una riga senza tema non ha nome, ora si chiama
+*Blockbuster d'azione* e la sua testa la conferma **5/5** (Avatar · Predator: Badlands · Dune ·
+Aliens - Scontro finale · Alien: Romulus). Le serie restano 10 righe, 7 nominate, invariate.
+
+**Banco (40 profili, stesso dump del giro 3).** Righe servite **714** (erano 714), righe di cluster
+con un nome 506/506, `HeadPrecision@5` del nome a ≥3/5 col minimo fra le parti **92,1%** (era 92,1%),
+minima stretta 82,1%, 97,0% escludendo le ripescate, sotto 3/5 **39** (erano 39); nomi oltre 32
+caratteri 0, righe-saga con <6 capitoli in testa 0/15, `semi_membri` incoerenti 0; tempo medio per
+chiamata 1,97 s; determinismo verificato (due `PYTHONHASHSEED` diversi, dump identico). Il canale
+nuovo cambia **4 nomi su 506** righe di cluster del banco (`Animazione d'autore`) e due su sedici
+righe nel profilo vero. Suite: **233 verdi** (+6), 2 rossi preesistenti, 5 saltati.
+
+**Rischio dichiarato.** *Blockbuster d'azione* ha **1 profilo** di evidenza (quello vero), non i 3
+che il ticket chiede per una voce nuova: sul banco il fatto non copre nessuna riga. È l'unico modo
+onesto che ho trovato per far esistere la terza riga nominata dei film — e si toglie cancellando i
+suoi due campi, senza toccare nient'altro.
+
+### Il nome è un contratto, non un audit a posteriori (15/12/2026)
+
+Terzo giro di «tema-prima»: chiude i ticket 14-17 e mette in piedi lo strumento di misura del
+ticket 20. La frase che cambia è una: **una riga si chiama così solo se i titoli che mostra lo
+confermano, e se non lo confermano non si serve** — l'eccezione dichiarata è il ripescaggio del
+pavimento, che la misura conta a parte.
+
+**La saga si nomina solo se la collezione È la riga (ticket 14).** Due regole si contraddicevano:
+`DIVERSITA_SAGA_MAX = 1` toglieva dalla testa i capitoli della collezione, e
+`NAMING_SAGA_PREFISSO` la nominava lo stesso. Sul banco: 34 righe su 40 si chiamavano col nome del
+franchise e ne mostravano 0-1 titoli («Amityville» con Madea, «Nativity» con un solo Nativity —
+bocciate all'89% dai giudici in cieco). Ora la regola chiede `SAGA_RIGA_MIN_TITOLI` (6) titoli della
+collezione **nei primi 12**, e la riga che lo è davvero viene **esente** dal cap (`_coll_esente`, il
+cap per quella collezione sale a `min(len(collezione), cap)`). Sul banco le righe-saga passano da 40
+a 15, tutte con ≥ 6 capitoli in testa; sul profilo del proprietario «Avatar» (collezione da 2 film)
+smette di essere una saga.
+
+**La fusione non può invalidare il nome (ticket 15).** `FUSIONE_IMPRONTA` girava dopo la guardia e
+dopo la nomina e riscriveva `titoli` senza toccare `tema`, `nome`, `_conferme`, `semi_membri`: 2
+righe su 720 avevano un nome che nessun titolo portava, 51/510 un nome sotto 3/5, 80/720 una lista
+di semi sbagliata nel popup. Ora la fusione (`_fonde_due_righe`) rifiuta temi disgiunti, ricalcola
+tema e nome sui titoli nuovi, riverifica la testa e **non fonde** se il nome non è confermato;
+`semi_membri` è aggiornato. Sul banco: `semi_membri` incoerenti **0** (erano 80).
+
+**Il formato è un prefisso, non un concorrente (ticket 16).** `ROLE_FORMATO` toglie dalla gara dei
+nomi le keyword che dicono *come* è fatto un titolo (`anime` idf 2,97, `dal manga`, `dalle light
+novel`, `animazione 3D`, `documentario`…): erano vere su tutta la riga e battevano sempre il tema di
+contenuto (idf 6,00). Se la testa è anime ≥ `FORMATO_PREFISSO_QUOTA` (80%) il formato torna come
+prefisso `Anime · <Tema>` (`nome_con_prefisso_formato`), mai in modo anime, mai sopra i 32
+caratteri, mai se il tema dichiara già l'origine (`Isekai`, `Shōnen`, `Mecha`).
+
+**Righe a un seme: nome dal concetto del seme (ticket 17).** `tema_riga(min_seed_hits=1)` ammette il
+concetto di un seme solo (keyword in mappa, non di formato, il più specifico) e la guardia lo
+verifica come tutti gli altri: «Léon» torna a chiamarsi **Neo-noir** invece di «Altri come Léon»
+(regressione misurata contro HEAD), «Gremlins» prende un concetto confermato 3/5. Se il concetto non
+è confermato la riga resta senza nome.
+
+**La metrica che non si può barare (ticket 20).** `.scratch/tema-prima/audit.py` prende il **testo
+del nome** come lo legge l'utente, lo spezza in parti e risolve il predicato sui **metadati grezzi**
+(keyword del canone, collezione TMDB) con una tabella **congelata** (`audit-predicati.json`): mai
+`sh.tema`, mai il contrario della mappa. Predicato ternario (`TRUE`/`UNKNOWN`/`FALSE`: un titolo
+senza keyword non è una negazione, max 2 UNKNOWN nei primi 5), composto = **minimo** fra le parti, e i
+due numeri stampati insieme (`unione` e `stretta`). Sul dump del giro 2 ricostruisce **79,4%** con la
+definizione stretta (il report del giro 2 diceva 79,0%) e 88,2% con l'unione contro il 91,3%
+dichiarato — la differenza è dichiarata, non nascosta. Il 96,5% del giro 2 era la maschera larga
+della guardia, non il nome: **ora la guardia e la nomina usano la stessa keyword** (`keyword_del_nome`).
+
+**Misura (40 profili sintetici, `pota100-lineare`, `n=16`, `cap=100`).** Righe servite 714 (17,9 per
+profilo), righe di cluster con un nome **100%**, `HeadPrecision@5` del nome a ≥ 3/5: **92,1%** con la
+regola del minimo (era 70,9% sul dump del giro 2) e **97,0%** se si escludono le 31 righe ripescate;
+con la definizione storica (una parte che regge) 93,1%. Nomi oltre 32 caratteri 0; righe saga con
+< 6 capitoli in testa 0; `semi_membri` incoerenti 0. Tempo medio per chiamata **1,15 s** e **1,96 s** in due run dello stesso codice (macchina condivisa;
+giro 2: 1,97 s) — dentro il budget, nessuna regressione. Mini-righe 5,2 per profilo (erano 4,3): è il prezzo del contratto — le righe che non sanno
+più nominarsi tornano mini. Sul profilo del proprietario **15 righe (9 nominate)**: *Anime*,
+*Animazione per famiglie*, *Anime · Dal manga*, *Sitcom*, *Anime · Magia e stregoneria*, *Mondo
+fantastico*, *Isekai · Reincarnazione*, *Fantascienza post-apocalittica*, *Magia* — con
+`HeadPrecision@5` per parte ≥ 3/5 su tutte e nove. Test: **227 verdi, 2 rossi preesistenti**, 5
+saltati (+7 nuovi).
+
+**Non fatto, e dichiarato**: i ticket **18** (ontologia unica dei concetti + estensione precalcolata
++ lift di coerenza) e **19** (PPR proiettata sul concetto + set cover) non sono stati toccati. La
+misura del ticket 20 li rende falsificabili, ma il gate B (hold-out `Precision@3 ≥ 0,70`) e il gate C
+(head precision ≥ 90% sul testo del nome) vanno progettati e misurati in un giro dedicato.
+
+### Il nome di una riga è il suo tema, e il tema è una cosa sola (14/12/2026)
+
+Chiude i sette difetti che la code review del 13/12 aveva trovato nel giro «tema-prima». Il più
+importante è il primo: **«tema» voleva dire tre cose diverse** — la keyword rara (idf ≥ 5) che
+ammetteva una coppia nel clustering, il tema dell'*intero* cluster che dava il nome, «uno qualunque
+dei temi» in 3 dei primi 5 titoli per la guardia. Tre definizioni, tre punti del codice, tre
+comportamenti: sul profilo del proprietario `aftercreditsstinger` (idf 5,01) formava un cluster e
+`anime`/`based on manga`/`magic` (idf 2,97-4,3) no, e una riga di sole serie si chiamava «Internet»
+per colpa dei due film del suo cluster.
+
+**Una definizione, una funzione, un posto: `interessi.tema_riga`.** Il tema di una riga è la keyword
+condivisa da **almeno metà dei suoi semi nel suo medium** che ha un'**etichetta nella mappa**
+(`etichette_kw.ETICHETTE_KW`, 365 voci) e, per il nome, che compare in **almeno uno dei primi 5
+titoli serviti**. La stessa funzione governa il veto sulle coppie, il nome, la guardia e il riordino
+dei titoli. La soglia di idf non è più il criterio di ammissione — la spazzatura strutturale
+(`aftercreditsstinger`, `sequel`, `based on novel or book`) non è nominabile, quindi non forma righe
+— e resta solo per **ordinare** i temi (più raro = più principale).
+
+**La verifica dopo la nomina, e il pavimento (ticket 08).** La guardia sulla testa gira **dopo** la
+nomina finale, così una riga non può uscire con «Perché hai visto X» sopra un tema noto. E non è più
+un veto: se dopo la selezione il profilo resta sotto `RIGHE_PAVIMENTO` (12; `min(6, …)` per una
+chiamata di un solo medium) le righe rientrano in ordine di conferme decrescenti — prima 2 su 5, poi
+1 su 5 — **fino al pavimento, non fino a `n`**. Nel giro precedente la guardia scartava e nessuno
+riempiva il budget: 13 profili su 40 servivano meno di 12 righe, minimo 4.
+
+**Una leva di rollback vera (ticket 09).** `RIGHE_DA_TEMA = False` spegne **veto e guardia**, mai il
+diritto al nome: le righe tornano a essere quelle del solo grafo + moltiplicatore, e si chiamano col
+tema dove il tema c'è, altrimenti «Perché hai visto X». Prima `CLUSTERING_PROVA_TEMA = False`
+**azzera i nomi** (24 righe servite, 0 nominate): non era un ritorno indietro, era la fine del naming.
+`CLUSTERING_PROVA_TEMA` resta come alias deprecato per una release.
+
+**La mappa torna pulita (ticket 10).** 8 chiavi non esistevano fra le 16.944 keyword del canone
+(`yaoi`, `e-sports`, `k-drama`, `romantic comedy`, `artificial intelligence`, `dystopian`,
+`adult comedy`, `disney`): mai matchabili, e dal ticket 04 una voce morta è una riga che sparisce.
+Corrette dove la forma vera esiste (`artificial intelligence (a.i.)`, `dystopia`, `esports`),
+cancellate le altre. Togliati i 3 doppioni (`mecha`, `magic`, `slasher`), corretti i 10 token di
+`firma` fuori vocabolario che spegnevano la prova distintiva di *Animazione d'autore*, *Wrestling*,
+*Cucina*, *Giallo classico*, *Space opera*, *Animazione per famiglie* e *Poliziesco britannico*. Al
+posto della soglia numerica («300-450 voci») ci sono invarianti veri: ogni chiave esiste nel
+vocabolario, nessun doppione, ogni valore ≤ 32 caratteri, senza `&`, con l'iniziale maiuscola — e la
+stessa proprietà vale per i token della tassonomia.
+
+**Superficie (ticket 11).** I nomi di saga sono il **nome secco del franchise** («Saw»): «Altri come
+X» era esattamente la forma dell'astensione, e il prefisso di 12 caratteri sfondava i 32 su 5 nomi su
+15 (`NAMING_SAGA_PREFISSO` = "" tiene la decisione come parametro). Il badge del popup non mostra più
+la stringa di codice `tema` (→ «Argomento»), `bench_scaffali_v2` conta `FONTI_NOMINATE` e stampa
+`pct_tema` (prima `named_cluster_rate` → 0% e `pct_fallback` → 100% in produzione), i 5 script di
+misura non impostano più `CLUSTERING_PROVA_PONTE` (era un no-op silenzioso: `bench_ponte.py
+true/false` misurava due volte la stessa cosa).
+
+**Codice morto e parametri appesi (ticket 12).** Via `nomina_da_keyword_stabile` (≈150 righe, nessun
+chiamante di produzione, e il report che diceva il contrario sbagliava), `nomina_da_keyword`,
+`precalcola_bg_keyword_per_fascia`, `_copertura_e_specificita`, `bg_per_fascia`, i 5 `NAMING_KW_*` e
+il doppione di `_IDF_KW_CACHE`. Promossi a parametri `NAMING_VICINE_PREFISSO`,
+`NAMING_VICINE_MIN_LEN`, `MINIRIGHE_MARGINE_CAMMINATA`, `RIGHE_PAVIMENTO`, `NAMING_SAGA_PREFISSO`, e
+`etichette_troppo_vicine` non blocca più «Mitologia giapponese · Mitologia greca» (185 coppie
+bloccate su 64.620, molte informative). La cache della maschera delle keyword tiene un riferimento
+alla matrice invece del solo `id()`.
+
+**Misura (40 profili sintetici, `pota100-lineare`, `n=16`, `cap=100`).** Righe servite 942 (base) →
+562 (giro 1) → **711**; 17,8 righe per profilo (base 23,6); righe di cluster con un nome **100%**;
+tema principale in ≥ 3 dei primi 5 titoli **97,4%**; righe col nome diverso dal tema **0**; tempo
+medio per chiamata **1,35 s** (base 2,77 s, giro 1 1,80 s). Sul profilo del proprietario: 12 righe
+nominate su 21 film + 39 serie — *Anime*, *Avatar*, *Animazione per famiglie* nei film; *Anime ·
+Shōnen*, *Sitcom*, *Anime shōnen*, *Medical drama*, *Isekai · Reincarnazione*, *Magia · Mondo
+fantastico*, *Fantascienza post-apocalittica*, *Mondo fantastico*, *Realtà virtuale* nelle serie.
+Test: **220 verdi, 2 rossi preesistenti**, 5 saltati.
+
 ### Naming: nomi veri, e il motore 7-8× più veloce (13/12/2026)
 
 Due lavori, misurati sul profilo reale (476 semi) e dentro il container di produzione.

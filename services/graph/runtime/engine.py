@@ -301,14 +301,29 @@ def _applica_modulazione(
         return cand
     mod = cand
     if usa_r:
-        mod = mod * np.power(rarita, g)
+        mod = mod * _potenza_in_cache("r", rarita, g)
     if usa_q:
-        mod = mod * np.power(qualita, d)
+        mod = mod * _potenza_in_cache("q", qualita, d)
     if esenti is not None:
         idx = np.asarray(esenti, dtype=np.int64)
         if idx.size:
             mod[idx] = cand[idx]
     return mod
+
+
+# TICKET 37: `rarita**gamma` e `qualita**delta` sono lo stesso vettore per tutte le B colonne di
+# una chiamata (e per tutte le chiamate dello stesso motore): ricalcolare `np.power` 76.497
+# volte per colonna era ~0,12 s per chiamata. La cache tiene un RIFERIMENTO all'array (l'id da
+# solo puo' essere riusato dal GC) e la coppia potenza/esponente.
+_POTENZE_CACHE: dict[str, tuple[object, float, np.ndarray]] = {}
+
+def _potenza_in_cache(chiave: str, arr: np.ndarray, esp: float) -> np.ndarray:
+    voce = _POTENZE_CACHE.get(chiave)
+    if voce is not None and voce[0] is arr and float(voce[1]) == float(esp):
+        return voce[2]
+    pot = np.power(arr, esp)
+    _POTENZE_CACHE[chiave] = (arr, float(esp), pot)
+    return pot
 
 
 
@@ -1012,23 +1027,43 @@ class Engine:
             rel = np.zeros(g, dtype=np.float64)
 
         bands_gate = fasce[gate_idx]
-        counts_L = np.zeros(3, dtype=np.float64)
+        bands_list = [int(x) for x in bands_gate.tolist()]
+        counts_L = [0.0, 0.0, 0.0]
         available = np.ones(g, dtype=bool)
         chosen_gate = np.empty(n_pick, dtype=np.int64)
         js_b = np.empty(3, dtype=np.float64)
+        # TICKET 37: `_js_divergenza` su 3 fasce chiamata 3 volte per posizione (36.960 chiamate
+        # sul solo banco di sviluppo, ~10,6 ms per selezione) diventa uno scalare in Python puro.
+        # La formula e' la stessa (base 2, m = (p+q)/2, termini solo su p>0 / q>0).
+        import math as _math
+        _p0, _p1, _p2 = (float(p_star[0]), float(p_star[1]), float(p_star[2]))
+        _log2 = _math.log2
+
+        def _js3(pl: tuple[float, float, float],
+                 ql: tuple[float, float, float]) -> float:
+            kl_p = 0.0
+            kl_q = 0.0
+            for pi, qi in zip(pl, ql):
+                mi = 0.5 * (pi + qi)
+                if pi > 0.0:
+                    kl_p += pi * _log2(pi / mi)
+                if qi > 0.0:
+                    kl_q += qi * _log2(qi / mi)
+            return 0.5 * (kl_p + kl_q)
 
         for t in range(n_pick):
             denom = float(t + 1)
-            for b in (0, 1, 2):
-                q = counts_L.copy()
-                q[b] += 1.0
-                q /= denom
-                js_b[b] = _js_divergenza(p_star, q)
+            q0 = counts_L[0] / denom
+            q1 = counts_L[1] / denom
+            q2 = counts_L[2] / denom
+            js_b[0] = _js3((_p0, _p1, _p2), ((counts_L[0] + 1.0) / denom, q1, q2))
+            js_b[1] = _js3((_p0, _p1, _p2), (q0, (counts_L[1] + 1.0) / denom, q2))
+            js_b[2] = _js3((_p0, _p1, _p2), (q0, q1, (counts_L[2] + 1.0) / denom))
             obj = (1.0 - lam) * rel - lam * js_b[bands_gate]
             obj[~available] = -np.inf
             best_pos = int(np.argmax(obj))
             available[best_pos] = False
-            counts_L[bands_gate[best_pos]] += 1.0
+            counts_L[bands_list[best_pos]] += 1.0
             chosen_gate[t] = gate_idx[best_pos]
 
         if len(tail_idx) > 0:

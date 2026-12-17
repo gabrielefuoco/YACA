@@ -47,6 +47,38 @@ function filtraScaffaliPerModo(shelves, userConfig) {
     return shelves.filter(s => !s?.anime);
 }
 
+/**
+ * LA FINESTRA DEL POOL (ticket 27, punto 7).
+ *
+ * Stremio mette in cache il manifest finche' `configVersion` non cambia o il client non ricarica
+ * l'addon. Se il backend ruota le righe giorno per giorno (`board_giorno` di `/scaffali`: vedi
+ * `services/graph/servizio.py` e `interessi.board_del_giorno`) il manifest di IERI chiede dei
+ * `catalog_id` che oggi non sono piu' fra le 6 righe servite: senza il pool resterebbero vuoti.
+ *
+ * Qui sta la regola, in una funzione pura: il POOL risolvibile e' l'unione delle righe servite
+ * negli ultimi `giorni` giorni (7), per `catalog_id`. Chi tiene la cache delle righe per profilo
+ * deve conservare questa finestra, non solo la vista di oggi.
+ *
+ * @param {Array<{giorno: string, scaffali: Array<object>}>} storia
+ * @param {number} [giorni=7]
+ * @returns {Array<object>} scaffali unici (per catalog_id) della finestra, nell'ordine di arrivo
+ */
+function poolFinestra(storia = [], giorni = 7) {
+    const out = [];
+    const visti = new Set();
+    const lista = Array.isArray(storia) ? storia : [];
+    const ordinate = [...lista].sort((a, b) => String(b?.giorno || '').localeCompare(String(a?.giorno || '')));
+    for (const voce of ordinate.slice(0, Math.max(0, Number(giorni) || 7))) {
+        for (const sh of (voce?.scaffali || [])) {
+            const cid = sh?.catalog_id || sh?.id;
+            if (!cid || visti.has(cid)) continue;
+            visti.add(cid);
+            out.push(sh);
+        }
+    }
+    return out;
+}
+
 function mergeShelves(movieList = [], seriesList = []) {
     const merged = [];
     const seen = new Set();
@@ -215,6 +247,10 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
                 ? await eseguiScaffali()
                 : await shelvesCache.getOrFetch(chiaveScaffali, eseguiScaffali);
 
+            // TICKET 30: al MANIFEST va solo `scaffali` (la board 6+6 di oggi). L'intero `pool`
+            // che `/scaffali` restituisce accanto alla board NON finisce qui: serve a
+            // `src/pool/index.js` (`righeDelGrafo`) che lo indicizza in `assigned[catalog_id]`,
+            // cosi' un manifest in cache da 2-5 giorni trova comunque i suoi titoli.
             if (resScaffali && Array.isArray(resScaffali.scaffali)) {
                 return resScaffali.scaffali.map(s => ({
                     catalog_id: s.catalog_id,
@@ -280,5 +316,6 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
 }
 
 module.exports = {
-    resolveProfileShelves
+    resolveProfileShelves,
+    poolFinestra
 };

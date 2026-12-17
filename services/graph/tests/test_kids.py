@@ -174,7 +174,11 @@ def test_kids_filter_zero_blacklisted_titles_on_adult_profile(carverclan_seeds):
     total_titles_checked = 0
     for sh in res["scaffali"]:
         titoli = sh["titoli"]
-        assert len(titoli) >= 20, f"Lo scaffale {sh['nome']} ha solo {len(titoli)} titoli (< 20)"
+        # DAL TICKET 29 (M1, giro 7) il filtro hard della finestra 12 TOGLIE i titoli che non
+        # portano il nome: il minimo di una riga servita e' `RIGA_LEN_MIN` (8), non piu' 20.
+        from graph import parametri as _P
+        _len_min = int(getattr(_P, "RIGA_LEN_MIN", 20))
+        assert len(titoli) >= _len_min, f"Lo scaffale {sh['nome']} ha solo {len(titoli)} titoli (< {_len_min})"
         for t in titoli:
             k = t["key"]
             r = engine.row_of[k]

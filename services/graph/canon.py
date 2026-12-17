@@ -929,6 +929,55 @@ def metadati(path_npz=None, path_txt=None):
 def reset_metadati_cache() -> None:
     """Svuota la cache dei metadati (artefatto rigenerato a caldo, oppure test)."""
     _METADATI_CACHE.clear()
+    _STUDI_CACHE.clear()
+
+
+# ---------------------------------------------------------------- le case di produzione
+# TICKET 21: gli STUDI (production companies) sono un fatto strutturale come la collezione e il
+# regista, ma non stanno nel canone: stanno nel sidecar `graph/data/tmdb-studi.json`, prodotto da
+# `upstream/estrai-studi.py` dai Parquet TMDB. Stesso patto di `tmdb-lingue.json`: e' un artefatto
+# del modulo (vive in `graph/data/`), quindi esiste anche nel container, e se manca lo si dichiara
+# invece di leggere `.cache/tmdb` con un percorso relativo alla cartella corrente.
+_STUDI_CACHE: dict[tuple[str, ...], dict[int, tuple[int, ...]]] = {}
+
+
+def studi(path: str | pathlib.Path | None = None) -> dict[int, tuple[int, ...]]:
+    """Le case di produzione TMDB per RIGA del canone: `{riga: (company_id, ...)}` (ticket 21).
+
+    Perche' per riga e non per chiave: chi la usa ha gia' gli indici del canone (`row_of`, gli
+    array dei metadati), e ricostruire le chiavi `movie:/tv:` a ogni confronto costerebbe una
+    stringa per titolo. Il sidecar resta leggibile a mano (`movie:129`), la mappa in memoria no.
+
+    Se il sidecar manca la funzione ritorna `{}` e lo dichiara **una volta**: senza studi la voce
+    `Animazione d'autore` non ha la sua prova e il naming degrada a quello di prima, che e' la
+    degradazione giusta (nessun proxy inventato, nessuna casa di produzione dedotta dal titolo).
+    """
+    p = pathlib.Path(path) if path else DATA / "tmdb-studi.json"
+    chiave = (str(p),)
+    if chiave in _STUDI_CACHE:
+        return _STUDI_CACHE[chiave]
+    out: dict[int, tuple[int, ...]] = {}
+    if not p.is_file():
+        print(f"  metadati-canone: {p.name} assente — nessuna prova studio (ticket 21); "
+              "si rigenera con `py -3 services/graph/upstream/estrai-studi.py`", flush=True)
+        _STUDI_CACHE[chiave] = out
+        return out
+    try:
+        grezzo = json.loads(p.read_text(encoding="utf-8"))
+        payload = grezzo.get("studi", grezzo) if isinstance(grezzo, dict) else {}
+        _keys, row_of, _n, _is_tv = titoli()
+        for k, v in payload.items():
+            if not v:
+                continue
+            r = row_of.get(str(k))
+            if r is not None:
+                out[int(r)] = tuple(int(c) for c in v)
+    except Exception as exc:
+        print(f"  metadati-canone: {p.name} illeggibile ({exc}) — nessuna prova studio (ticket 21)",
+              flush=True)
+        out = {}
+    _STUDI_CACHE[chiave] = out
+    return out
 
 
 def _costruisci_metadati(z: pathlib.Path, pt: pathlib.Path):
@@ -973,6 +1022,18 @@ def _costruisci_metadati(z: pathlib.Path, pt: pathlib.Path):
                         d[nome] = None
                         print(f"  metadati-canone: questo artefatto non ha {cosa} ({nome} assente, "
                               "i filtri a monte restano inerti)", flush=True)
+
+                # TICKET 31: i GENERI TMDB come bitmask uint32 (300 KB): il predicato a firma ha
+                # bisogno dei generi, che prima esistevano solo come impronta (`generi_sha`).
+                if "GENRE_MASK" in g:
+                    d["GENRE_MASK"] = g["GENRE_MASK"].astype(np.uint32)
+                    assert_lunghezza_canone(d["GENRE_MASK"], "GENRE_MASK",
+                                           atteso=len(d["VOT"]))
+                else:
+                    d["GENRE_MASK"] = None
+                    print("  metadati-canone: questo artefatto non ha i generi (GENRE_MASK assente, "
+                          "il predicato a firma resta a keyword; si rigenera con "
+                          "`py -3 services/graph/upstream/estrai-generi.py`)", flush=True)
 
                 # TICKET 18: Lettura di COLL e DIR con dichiarazione e tolleranza per artefatti vecchi
                 if "COLL" in g:
@@ -1315,14 +1376,31 @@ def _costruisci_metadati(z: pathlib.Path, pt: pathlib.Path):
     d["ANNO"] = np.nan_to_num(d["ANNO"])
     z.parent.mkdir(parents=True, exist_ok=True)
     pt.parent.mkdir(parents=True, exist_ok=True)
+    # TICKET 31: se l'artefatto precedente portava GENRE_MASK (estratto dai Parquet da
+    # `upstream/estrai-generi.py`), la ricostruzione lo conserva: i generi non dipendono da
+    # `ASSE_COZY_GENERI`, e perderli a ogni ricostruzione sarebbe una regressione silenziosa.
+    _gm = None
+    if z.exists():
+        try:
+            with np.load(z) as _gv:
+                if "GENRE_MASK" in _gv.files and len(_gv["GENRE_MASK"]) == len(d["VOT"]):
+                    _gm = _gv["GENRE_MASK"].astype(np.uint32)
+        except Exception:
+            _gm = None
+    _extra = {"GENRE_MASK": _gm} if _gm is not None else {}
     np.savez_compressed(z, generi_sha=np.array(sha_generi),
                         **{k: d[k] for k in ("VOT", "VAVE", "POP", "ANNO", "NEP", "COZY", "IMP", "COLL", "DIR",
-                                             "ANIME", "ADULTO")})
+                                             "ANIME", "ADULTO")}, **_extra)
+    if _gm is not None:
+        d["GENRE_MASK"] = _gm
     pt.write_text("\n".join(str(t).replace("\r", " ").replace("\n", " ") for t in titoli_str),
                   encoding="utf-8")
     print(f"  metadati-canone: costruiti e salvati ({z.stat().st_size/1e6:.1f} MB "
           f"+ {pt.stat().st_size/1e6:.1f} MB)", flush=True)
     d["TIT"] = titoli_str
+    if d.get("GENRE_MASK") is None:
+        print("  metadati-canone: GENRE_MASK assente dopo la ricostruzione "
+              "(rilanciare `py -3 services/graph/upstream/estrai-generi.py`)", flush=True)
     return d
 
 

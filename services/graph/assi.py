@@ -436,6 +436,25 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _generi_del_parquet(valore: object) -> frozenset[int]:
+    """Gli id TMDB dei generi di un titolo, dalla colonna `genres` del parquet (JSON).
+
+    Serve al fix del ticket 42: il tono di un titolo non puo' ignorare che quel titolo e' un horror.
+    Un valore illeggibile o assente da' l'insieme vuoto (nessuna dichiarazione, nessun effetto).
+    """
+    if not valore:
+        return frozenset()
+    try:
+        grezzo = json.loads(valore) if isinstance(valore, (str, bytes)) else valore
+        out = set()
+        for g in grezzo or ():
+            if isinstance(g, dict) and g.get("id") is not None:
+                out.add(int(g["id"]))
+        return frozenset(out)
+    except Exception:
+        return frozenset()
+
+
 def costruisci_assi(
     percorso_out: str | Path | None = None,
     p_movies: str | Path | None = None,
@@ -454,8 +473,8 @@ def costruisci_assi(
             f"File parquet mancanti per costruire gli assi: {path_m} o {path_tv}"
         )
 
-    cols_m = ["id", "title", "keywords", "overview", "runtime", "vote_average", "vote_count"]
-    cols_tv = ["id", "name", "keywords", "overview", "runtime", "vote_average", "vote_count", "number_of_episodes"]
+    cols_m = ["id", "title", "keywords", "genres", "overview", "runtime", "vote_average", "vote_count"]
+    cols_tv = ["id", "name", "keywords", "genres", "overview", "runtime", "vote_average", "vote_count", "number_of_episodes"]
 
     df_m = pd.read_parquet(path_m, columns=cols_m)
     df_tv = pd.read_parquet(path_tv, columns=cols_tv)
@@ -468,6 +487,7 @@ def costruisci_assi(
             kw_list = []
         m_data[int(row["id"])] = {
             "keywords": kw_list,
+            "generi": _generi_del_parquet(row["genres"]),
             "overview": str(row["overview"] or ""),
             "runtime": float(row["runtime"]) if pd.notna(row["runtime"]) else 100.0,
             "vote_average": float(row["vote_average"]) if pd.notna(row["vote_average"]) else 6.5,
@@ -481,6 +501,7 @@ def costruisci_assi(
             kw_list = []
         tv_data[int(row["id"])] = {
             "keywords": kw_list,
+            "generi": _generi_del_parquet(row["genres"]),
             "overview": str(row["overview"] or ""),
             "runtime": float(row["runtime"]) if pd.notna(row["runtime"]) else 45.0,
             "episodes": float(row["number_of_episodes"]) if pd.notna(row["number_of_episodes"]) else 10.0,
@@ -502,7 +523,18 @@ def costruisci_assi(
 
         # 1. TONO: keywords + overview polarity
         c_score = sum(TONO_CUPO_KEYWORDS.get(w, 0.0) for w in kws)
-        l_score = sum(TONO_LEGGERO_KEYWORDS.get(w, 0.0) for w in kws)
+        # TICKET 42 — IL BUG DI NATALE (`assi.py`). `_TONO_FESTE_E_VACANZE` assegnava fino a +3,0 di
+        # tono LEGGERO a `christmas`/`christmas eve`, che cancellava `horror` (+1,5 cupo): uno
+        # slasher natalizio usciva con `tono < -0,25` e passava la faccetta «leggeri». Un horror
+        # ambientato a Natale resta un horror: se il titolo ha il genere Horror (27) o una keyword
+        # di crudelta'/orrore, le keyword di festa NON si sommano al tono leggero.
+        _cupo_hard = (27 in item.get("generi", ())
+                      or bool(set(kws) & (set(_TONO_CRUDELTA_E_SANGUE) | set(_TONO_ORRORE_E_INCUBO))))
+        l_score = sum(
+            (0.0 if (_cupo_hard and w in _TONO_FESTE_E_VACANZE)
+             else TONO_LEGGERO_KEYWORDS.get(w, 0.0))
+            for w in kws
+        )
 
         # Scansione overview per radici ad altissima polarità emotiva
         if any(term in ov for term in ('suicid', 'depress', 'traged', 'lutto', 'tortur', 'mourn')):
@@ -553,6 +585,10 @@ def costruisci_assi(
         "n_comp_esigente": len(COMPLESSITA_ESIGENTE_KEYWORDS),
         "n_comp_lineare": len(COMPLESSITA_LINEARE_KEYWORDS),
         "scale": 3.0,
+        # TICKET 42: il fix «un horror a Natale resta cupo» cambia i NUMERI senza cambiare le
+        # tabelle. Senza questa chiave la provenienza sarebbe identica a prima e nessuno saprebbe
+        # che l'artefatto e' stato ricostruito: la cache si invalida per provenienza, non per fede.
+        "fix_g11_feste_cupo": True,
     }
 
     prov = {

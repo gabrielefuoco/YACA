@@ -1,0 +1,1122 @@
+{
+ "id": 30,
+ "gruppo": "random",
+ "etichetta": "cataloghi casuali",
+ "cataloghi": [
+  {
+   "nome": "Soap & telenovele",
+   "id": "preset_soap_operas"
+  },
+  {
+   "nome": "Epoca e costume (Film)",
+   "id": "preset_epoca_film"
+  },
+  {
+   "nome": "Anime: mistero",
+   "id": "preset_anime_mystery"
+  },
+  {
+   "nome": "Anime: drammatici",
+   "id": "preset_anime_drama"
+  },
+  {
+   "nome": "Western classici",
+   "id": "preset_classici_western"
+  },
+  {
+   "nome": "Kyoto Animation",
+   "id": "preset_studio_kyoani"
+  },
+  {
+   "nome": "Cinema spagnolo",
+   "id": "preset_cinema_spagnolo"
+  },
+  {
+   "nome": "Anime: horror",
+   "id": "preset_anime_horror"
+  }
+ ],
+ "bacino": 2292,
+ "semi": [
+  {
+   "key": "movie:104634",
+   "tipo": "watched",
+   "eta_giorni": 386.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:43631",
+   "tipo": "loved",
+   "eta_giorni": 416.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:995",
+   "tipo": "watched",
+   "eta_giorni": 124.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:74094",
+   "tipo": "liked",
+   "eta_giorni": 687.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:42719",
+   "tipo": "watched",
+   "eta_giorni": 225.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:325385",
+   "tipo": "watched",
+   "eta_giorni": 476.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:4335",
+   "tipo": "watched",
+   "eta_giorni": 881.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:130542",
+   "tipo": "library",
+   "eta_giorni": 438.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:21733",
+   "tipo": "watched",
+   "eta_giorni": 25.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1233066",
+   "tipo": "liked",
+   "eta_giorni": 629.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:45881",
+   "tipo": "loved",
+   "eta_giorni": 776.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:427214",
+   "tipo": "library",
+   "eta_giorni": 371.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:5459",
+   "tipo": "library",
+   "eta_giorni": 453.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:230059",
+   "tipo": "library",
+   "eta_giorni": 469.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:517829",
+   "tipo": "watched",
+   "eta_giorni": 348.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:988078",
+   "tipo": "watched",
+   "eta_giorni": 425.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:47886",
+   "tipo": "library",
+   "eta_giorni": 522.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:226411",
+   "tipo": "watched",
+   "eta_giorni": 680.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:208076",
+   "tipo": "watched",
+   "eta_giorni": 887.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:891584",
+   "tipo": "watched",
+   "eta_giorni": 662.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:115176",
+   "tipo": "liked",
+   "eta_giorni": 754.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:10935",
+   "tipo": "watched",
+   "eta_giorni": 384.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:9444",
+   "tipo": "watched",
+   "eta_giorni": 403.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:219553",
+   "tipo": "loved",
+   "eta_giorni": 144.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:63085",
+   "tipo": "watched",
+   "eta_giorni": 814.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:116983",
+   "tipo": "library",
+   "eta_giorni": 270.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:37100",
+   "tipo": "watched",
+   "eta_giorni": 783.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:35106",
+   "tipo": "loved",
+   "eta_giorni": 711.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:453278",
+   "tipo": "library",
+   "eta_giorni": 434.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:214761",
+   "tipo": "library",
+   "eta_giorni": 835.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:519010",
+   "tipo": "watched",
+   "eta_giorni": 223.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:119615",
+   "tipo": "library",
+   "eta_giorni": 382.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:776821",
+   "tipo": "library",
+   "eta_giorni": 489.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:59599",
+   "tipo": "library",
+   "eta_giorni": 651.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:61695",
+   "tipo": "library",
+   "eta_giorni": 582.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:25466",
+   "tipo": "liked",
+   "eta_giorni": 6.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:95160",
+   "tipo": "library",
+   "eta_giorni": 847.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:60659",
+   "tipo": "watched",
+   "eta_giorni": 409.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:64694",
+   "tipo": "watched",
+   "eta_giorni": 368.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:21732",
+   "tipo": "watched",
+   "eta_giorni": 663.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1175306",
+   "tipo": "watched",
+   "eta_giorni": 762.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:22356",
+   "tipo": "library",
+   "eta_giorni": 667.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:14117",
+   "tipo": "watched",
+   "eta_giorni": 315.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:16236",
+   "tipo": "library",
+   "eta_giorni": 845.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:40732",
+   "tipo": "watched",
+   "eta_giorni": 221.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:554590",
+   "tipo": "watched",
+   "eta_giorni": 472.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:173",
+   "tipo": "watched",
+   "eta_giorni": 540.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:38204",
+   "tipo": "watched",
+   "eta_giorni": 171.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:8741",
+   "tipo": "watched",
+   "eta_giorni": 514.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:766798",
+   "tipo": "watched",
+   "eta_giorni": 658.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:10380",
+   "tipo": "liked",
+   "eta_giorni": 89.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:32275",
+   "tipo": "loved",
+   "eta_giorni": 84.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:571391",
+   "tipo": "watched",
+   "eta_giorni": 493.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:18241",
+   "tipo": "library",
+   "eta_giorni": 678.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:259611",
+   "tipo": "watched",
+   "eta_giorni": 706.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:13674",
+   "tipo": "watched",
+   "eta_giorni": 375.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:43284",
+   "tipo": "watched",
+   "eta_giorni": 265.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:40858",
+   "tipo": "watched",
+   "eta_giorni": 698.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:31023",
+   "tipo": "watched",
+   "eta_giorni": 526.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:13945",
+   "tipo": "liked",
+   "eta_giorni": 775.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:843380",
+   "tipo": "library",
+   "eta_giorni": 428.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:618",
+   "tipo": "library",
+   "eta_giorni": 435.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:137698",
+   "tipo": "watched",
+   "eta_giorni": 792.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:18183",
+   "tipo": "watched",
+   "eta_giorni": 241.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:535692",
+   "tipo": "watched",
+   "eta_giorni": 111.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:893370",
+   "tipo": "watched",
+   "eta_giorni": 556.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:61861",
+   "tipo": "liked",
+   "eta_giorni": 523.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:214651",
+   "tipo": "watched",
+   "eta_giorni": 716.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:13041",
+   "tipo": "watched",
+   "eta_giorni": 291.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:492565",
+   "tipo": "watched",
+   "eta_giorni": 621.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:14881",
+   "tipo": "liked",
+   "eta_giorni": 794.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:91768",
+   "tipo": "watched",
+   "eta_giorni": 827.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:21731",
+   "tipo": "loved",
+   "eta_giorni": 319.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:4043",
+   "tipo": "library",
+   "eta_giorni": 110.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:16382",
+   "tipo": "loved",
+   "eta_giorni": 311.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:72026",
+   "tipo": "loved",
+   "eta_giorni": 672.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:114605",
+   "tipo": "watched",
+   "eta_giorni": 894.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:45952",
+   "tipo": "watched",
+   "eta_giorni": 771.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:82739",
+   "tipo": "watched",
+   "eta_giorni": 763.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:113808",
+   "tipo": "library",
+   "eta_giorni": 215.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:158916",
+   "tipo": "watched",
+   "eta_giorni": 329.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:42499",
+   "tipo": "library",
+   "eta_giorni": 367.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:42557",
+   "tipo": "watched",
+   "eta_giorni": 194.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:112615",
+   "tipo": "library",
+   "eta_giorni": 819.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:1021",
+   "tipo": "watched",
+   "eta_giorni": 352.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:718838",
+   "tipo": "watched",
+   "eta_giorni": 536.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:256057",
+   "tipo": "watched",
+   "eta_giorni": 396.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:43367",
+   "tipo": "liked",
+   "eta_giorni": 859.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:351809",
+   "tipo": "watched",
+   "eta_giorni": 737.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:3685",
+   "tipo": "liked",
+   "eta_giorni": 31.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:9343",
+   "tipo": "watched",
+   "eta_giorni": 94.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:46019",
+   "tipo": "watched",
+   "eta_giorni": 108.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:20223",
+   "tipo": "watched",
+   "eta_giorni": 131.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:152748",
+   "tipo": "watched",
+   "eta_giorni": 620.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:452773",
+   "tipo": "watched",
+   "eta_giorni": 239.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:975120",
+   "tipo": "loved",
+   "eta_giorni": 813.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:66579",
+   "tipo": "liked",
+   "eta_giorni": 695.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:2722",
+   "tipo": "watched",
+   "eta_giorni": 127.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:75768",
+   "tipo": "watched",
+   "eta_giorni": 125.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:247859",
+   "tipo": "loved",
+   "eta_giorni": 639.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:16660",
+   "tipo": "watched",
+   "eta_giorni": 871.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:61044",
+   "tipo": "watched",
+   "eta_giorni": 141.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:600881",
+   "tipo": "watched",
+   "eta_giorni": 389.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:18647",
+   "tipo": "watched",
+   "eta_giorni": 287.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:210258",
+   "tipo": "watched",
+   "eta_giorni": 69.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:88850",
+   "tipo": "watched",
+   "eta_giorni": 234.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:1419826",
+   "tipo": "library",
+   "eta_giorni": 515.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:46126",
+   "tipo": "watched",
+   "eta_giorni": 119.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:46121",
+   "tipo": "watched",
+   "eta_giorni": 899.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1422041",
+   "tipo": "loved",
+   "eta_giorni": 180.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:16120",
+   "tipo": "watched",
+   "eta_giorni": 78.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:28396",
+   "tipo": "liked",
+   "eta_giorni": 412.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:588009",
+   "tipo": "watched",
+   "eta_giorni": 267.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:308",
+   "tipo": "watched",
+   "eta_giorni": 729.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:103409",
+   "tipo": "watched",
+   "eta_giorni": 242.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:74097",
+   "tipo": "watched",
+   "eta_giorni": 463.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:351145",
+   "tipo": "watched",
+   "eta_giorni": 665.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:92599",
+   "tipo": "library",
+   "eta_giorni": 433.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:76121",
+   "tipo": "library",
+   "eta_giorni": 460.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:12584",
+   "tipo": "watched",
+   "eta_giorni": 644.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:980",
+   "tipo": "library",
+   "eta_giorni": 517.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:153450",
+   "tipo": "library",
+   "eta_giorni": 560.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:642538",
+   "tipo": "watched",
+   "eta_giorni": 217.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:31572",
+   "tipo": "watched",
+   "eta_giorni": 580.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:364615",
+   "tipo": "liked",
+   "eta_giorni": 173.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:32579",
+   "tipo": "library",
+   "eta_giorni": 293.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:232937",
+   "tipo": "library",
+   "eta_giorni": 512.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1418",
+   "tipo": "watched",
+   "eta_giorni": 860.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:206629",
+   "tipo": "watched",
+   "eta_giorni": 205.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:223485",
+   "tipo": "liked",
+   "eta_giorni": 686.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:281957",
+   "tipo": "loved",
+   "eta_giorni": 631.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:35837",
+   "tipo": "watched",
+   "eta_giorni": 482.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:352733",
+   "tipo": "watched",
+   "eta_giorni": 817.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:105203",
+   "tipo": "watched",
+   "eta_giorni": 816.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:58539",
+   "tipo": "watched",
+   "eta_giorni": 246.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:62602",
+   "tipo": "watched",
+   "eta_giorni": 576.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:9588",
+   "tipo": "watched",
+   "eta_giorni": 413.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1300607",
+   "tipo": "watched",
+   "eta_giorni": 784.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:44163",
+   "tipo": "watched",
+   "eta_giorni": 791.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:1175075",
+   "tipo": "watched",
+   "eta_giorni": 327.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:9410",
+   "tipo": "liked",
+   "eta_giorni": 864.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:6644",
+   "tipo": "watched",
+   "eta_giorni": 189.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:56387",
+   "tipo": "watched",
+   "eta_giorni": 82.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:299778",
+   "tipo": "library",
+   "eta_giorni": 573.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:79735",
+   "tipo": "watched",
+   "eta_giorni": 393.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:378112",
+   "tipo": "library",
+   "eta_giorni": 59.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:302463",
+   "tipo": "library",
+   "eta_giorni": 598.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:42233",
+   "tipo": "watched",
+   "eta_giorni": 692.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:39209",
+   "tipo": "library",
+   "eta_giorni": 249.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:208445",
+   "tipo": "liked",
+   "eta_giorni": 454.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:63663",
+   "tipo": "watched",
+   "eta_giorni": 294.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:115810",
+   "tipo": "watched",
+   "eta_giorni": 861.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:218493",
+   "tipo": "watched",
+   "eta_giorni": 411.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:68005",
+   "tipo": "watched",
+   "eta_giorni": 543.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:353989",
+   "tipo": "liked",
+   "eta_giorni": 112.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:889",
+   "tipo": "watched",
+   "eta_giorni": 677.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:117933",
+   "tipo": "watched",
+   "eta_giorni": 823.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:11721",
+   "tipo": "loved",
+   "eta_giorni": 719.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:156057",
+   "tipo": "watched",
+   "eta_giorni": 229.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:43417",
+   "tipo": "watched",
+   "eta_giorni": 619.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:630018",
+   "tipo": "loved",
+   "eta_giorni": 464.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:215379",
+   "tipo": "watched",
+   "eta_giorni": 575.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:116266",
+   "tipo": "liked",
+   "eta_giorni": 527.0,
+   "plays": 3.0
+  },
+  {
+   "key": "tv:42500",
+   "tipo": "watched",
+   "eta_giorni": 461.0,
+   "plays": 2.0
+  },
+  {
+   "key": "movie:84354",
+   "tipo": "watched",
+   "eta_giorni": 351.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:46374",
+   "tipo": "loved",
+   "eta_giorni": 623.0,
+   "plays": 2.0
+  },
+  {
+   "key": "tv:25114",
+   "tipo": "loved",
+   "eta_giorni": 705.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:37555",
+   "tipo": "watched",
+   "eta_giorni": 359.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:12614",
+   "tipo": "watched",
+   "eta_giorni": 855.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:1904",
+   "tipo": "library",
+   "eta_giorni": 770.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:4476",
+   "tipo": "loved",
+   "eta_giorni": 768.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:123250",
+   "tipo": "watched",
+   "eta_giorni": 387.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:40403",
+   "tipo": "watched",
+   "eta_giorni": 122.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:274634",
+   "tipo": "library",
+   "eta_giorni": 854.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:518880",
+   "tipo": "library",
+   "eta_giorni": 521.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:195053",
+   "tipo": "loved",
+   "eta_giorni": 496.0,
+   "plays": 3.0
+  },
+  {
+   "key": "movie:362045",
+   "tipo": "watched",
+   "eta_giorni": 896.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:42968",
+   "tipo": "watched",
+   "eta_giorni": 104.0,
+   "plays": 1.0
+  },
+  {
+   "key": "tv:131168",
+   "tipo": "watched",
+   "eta_giorni": 312.0,
+   "plays": 1.0
+  },
+  {
+   "key": "movie:336811",
+   "tipo": "watched",
+   "eta_giorni": 181.0,
+   "plays": 1.0
+  }
+ ]
+}

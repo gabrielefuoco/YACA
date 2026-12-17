@@ -790,7 +790,9 @@ def test_scaffali_singolo_batched_walk_zero_chiamate_singole(engine):
         engine.raccomanda = orig_raccomanda
 
     assert single_calls[0] == 0, f"scaffali() ha effettuato {single_calls[0]} chiamate singole invece di 0!"
-    assert 4 <= len(shs) <= 16
+    # TICKET 48 (G13-2): il profilo sintetico perde la riga anime `Fantasy · Shōnen`
+    # (l'etichetta demografica `Shōnen` e' spenta: non e' un genere) -> 3 righe, non 4.
+    assert 3 <= len(shs) <= 16
     assert all(len(sh.titoli) > 0 for sh in shs)
 
 

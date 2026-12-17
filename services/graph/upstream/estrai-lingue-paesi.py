@@ -13,7 +13,14 @@ Uso (dalla radice del repo, con i Parquet in `.cache/tmdb/`):
     py -3 services/graph/upstream/estrai-lingue-paesi.py
 
 Scrive solo le chiavi presenti nel canone (`data/spazi-trakt.npz`): ~76.500 titoli, ~1,4 MB.
-Il formato e' compatto, `{ "movie:603": ["en", "US"], ... }`, con `null` dove TMDB non dichiara.
+Il formato e' compatto, `{ "movie:603": ["en", ["US"]], ... }`, con `null` dove TMDB non dichiara
+la lingua e `[]` dove non dichiara i paesi.
+
+TICKET 47 (G13-1): il paese era UNO SOLO (`production_countries[0]`). TMDB da' `["GB", "US"]`
+a molte coproduzioni USA, quindi `forbid_countries={"US"}` non poteva scattare e *Commedie
+britanniche* serviva film americani. Ora si salvano TUTTI i paesi di produzione come lista
+(stesso file, stesso formato: `chiave -> [lingua, [paesi...]]`). Il lettore e' retrocompatibile:
+`strutturali.normalizza_paesi_sidecar` accetta sia `'GB'` (vecchio) sia `['GB', 'US']`.
 """
 from __future__ import annotations
 
@@ -30,20 +37,38 @@ RAW = ROOT / ".cache" / "tmdb"
 USCITA = DATA / "tmdb-lingue.json"
 
 
-def _paese(valore: object) -> str | None:
-    """Il primo paese di produzione, sia che TMDB dia una lista di codici sia una di oggetti."""
-    if valore is None:
-        return None
-    try:
-        lista = json.loads(valore) if isinstance(valore, str) else valore
-    except Exception:
-        return None
-    if not isinstance(lista, (list, tuple)) or not lista:
-        return None
-    primo = lista[0]
-    if isinstance(primo, dict):
-        return primo.get("iso_3166_1") or primo.get("code")
-    return str(primo) or None
+def _paesi_tutti(valore: object) -> list[str]:
+    """TUTTI i codici ISO-2 di `production_countries` (ordinati come in TMDB, unici).
+
+    Sia che TMDB dia una lista di codici (`["GB", "US"]`) sia una di oggetti
+    (`[{"iso_3166_1": "GB"}]`), o la stringa JSON che li contiene.
+    """
+    if not valore:
+        return []
+    grezzo: object = valore
+    if isinstance(valore, (str, bytes)):
+        s = (valore.decode("utf-8", errors="ignore") if isinstance(valore, bytes)
+             else valore).strip()
+        if not s or s in ("[]", "null", "None"):
+            return []
+        try:
+            grezzo = json.loads(s)
+        except Exception:
+            if len(s) == 2 and s.isalpha():
+                return [s.upper()]
+            return []
+    paesi: list[str] = []
+    items = grezzo if isinstance(grezzo, (list, tuple)) else [grezzo]
+    for x in items:
+        if isinstance(x, dict):
+            code = str(x.get("iso_3166_1") or x.get("code") or "").strip().upper()
+        elif isinstance(x, str):
+            code = x.strip().upper()
+        else:
+            code = ""
+        if len(code) == 2 and code.isalpha() and code not in paesi:
+            paesi.append(code)
+    return paesi
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             chiave = f"{prefisso}:{int(riga.id)}"
             if chiavi and chiave not in chiavi:
                 continue
-            out[chiave] = [riga.original_language or None, _paese(riga.production_countries)]
+            out[chiave] = [riga.original_language or None, _paesi_tutti(riga.production_countries)]
             letti += 1
         print(f"  {file}: {letti:,} titoli")
 

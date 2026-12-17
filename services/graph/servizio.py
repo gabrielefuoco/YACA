@@ -147,7 +147,11 @@ def risolvi_percorso_assi(path: str | Path | None = None) -> Path:
 
 
 def risolvi_percorso_kw_tfidf(path: str | Path | None = None) -> tuple[Path, Path]:
-    target = path or KW_TFIDF_PATH or os.environ.get("KW_TFIDF_DIR")
+    # LA VARIABILE D'AMBIENTE SI LEGGE A OGNI CHIAMATA, non solo all'import (ticket 11, D10).
+    # `KW_TFIDF_PATH` e' catturata all'import: con `KW_TFIDF_DIR` esportata (la ricetta di misura
+    # dei brief) qualunque cambio successivo — un test, un artefatto alternativo — restava senza
+    # effetto e `/health` continuava a dire `present: true` su un percorso che non esisteva.
+    target = path or os.environ.get("KW_TFIDF_DIR") or KW_TFIDF_PATH
     return I.percorso_kw_tfidf(target)
 
 
@@ -822,9 +826,42 @@ def esegui_scaffali(
             complessita=complessita,
             kids=kids,
             diagnostica=diagnostica,
+            modo_anime=(filtro_anime == "only"),
         )
     except Exception as exc:
         return 500, {"ok": False, "errore": f"errore durante la generazione degli scaffali: {exc}"}
+
+    # LA BOARD DI UN GIORNO (ticket 27): la rotazione e' una funzione PURA di (profilo, data,
+    # pool). Si attiva SOLO se il chiamante manda `board_giorno` (o `rotazione`): senza, il
+    # comportamento resta quello di sempre (tutte le righe, ordine Utility-MMR). Il pool e' la
+    # lista stessa delle righe servite — tutte verificate — non solo le 6 di oggi: cosi' un
+    # manifest in cache da ieri resta risolvibile.
+    _giorno_rot = dati.get("board_giorno", dati.get("rotazione"))
+    # TICKET 30: il POOL e' la lista COMPLETA delle righe verificate (18-24 righe), la BOARD e'
+    # la vista di oggi (6+6). Si conserva il pool PRIMA della rotazione: il client indicizza in
+    # `assigned` tutto il pool, cosi' un manifest in cache da ieri trova ogni `catalog_id`.
+    _pool_completo = list(shelves)
+    if _giorno_rot:
+        try:
+            import datetime as _dtm
+            _pool_rot = I.costruisci_pool([I.riga_pool_da_shelf(sh, indice=i)
+                                           for i, sh in enumerate(shelves)])
+            _d_rot = _giorno_rot if isinstance(_giorno_rot, str) else _dtm.date.today()
+            if isinstance(_d_rot, str):
+                _d_rot = _dtm.date.fromisoformat(_d_rot[:10])
+            _viste = I.ruota_pool(_pool_rot, str(dati.get("profilo") or "profilo"), _d_rot)
+            _per_id = {str(sh.catalog_id): sh for sh in shelves}
+            _nuove = []
+            for _v in _viste:
+                _sh = _per_id.get(str(_v["shelf_id"]))
+                if _sh is None:
+                    continue
+                _sh.nome_display = str(_v["nome"])
+                _nuove.append(_sh)
+            if _nuove:
+                shelves = _nuove
+        except Exception as exc:   # degradazione dichiarata: senza rotazione si serve il pool intero
+            print(f"WARNING [scaffali] rotazione non applicata: {exc}", file=sys.stderr, flush=True)
 
     scartati = list(diagnostica.get("semi_fuori_canone") or [])
     if scartati:
@@ -838,12 +875,8 @@ def esegui_scaffali(
             flush=True,
         )
 
-    scaffali_out = []
-    covered_seeds = set()
-    for sh in shelves:
-        # Le mini-righe sono righe di servizio per semi isolati, non interessi coperti dai cluster.
-        if not getattr(sh, "is_miniriga", False):
-            covered_seeds.update(sh.seeds_indices)
+    def _riga_out(sh) -> dict | None:
+        """Una riga servita diventa il JSON del contratto (titoli compresi), o `None` se vuota."""
         semi_rappresentativi_out = [
             {
                 "titolo": str(sr["titolo"]),
@@ -905,9 +938,8 @@ def esegui_scaffali(
         # Uno scaffale svuotato dai filtri (anime, bambini) non si dichiara: prometterlo
         # produceva cataloghi elencati e senza un titolo, indistinguibili da un guasto.
         if not titoli_out:
-            continue
-
-        scaffali_out.append({
+            return None
+        return {
             "catalog_id": str(sh.catalog_id),
             "nome": str(sh.nome),
             "nome_display": str(getattr(sh, "nome_display", sh.nome)),
@@ -920,7 +952,28 @@ def esegui_scaffali(
             "semi_rappresentativi": semi_rappresentativi_out,
             "semi_membri": semi_membri_out,
             "titoli": titoli_out,
-        })
+        }
+
+    def _serializza(righe: list) -> tuple[list[dict], set]:
+        """(righe JSON, semi coperti) di una lista di `Shelf`."""
+        _out: list[dict] = []
+        _coperti: set = set()
+        for _sh in righe:
+            # Le mini-righe sono righe di servizio per semi isolati, non interessi coperti dai cluster.
+            if not getattr(_sh, "is_miniriga", False):
+                _coperti.update(_sh.seeds_indices)
+            _riga = _riga_out(_sh)
+            if _riga is not None:
+                _out.append(_riga)
+        return _out, _coperti
+
+    scaffali_out, covered_seeds = _serializza(list(shelves))
+    # TICKET 30: con `board_giorno` attivo la risposta porta DUE chiavi distinte —
+    # `scaffali` (la board 6+6 di oggi, quella che il manifest dichiara) e `pool` (l'intero pool
+    # verificato, ~18-24 righe). Senza `board_giorno` resta la sola `scaffali`: contratto di prima.
+    pool_out: list[dict] | None = None
+    if _giorno_rot:
+        pool_out, _ = _serializza(list(_pool_completo))
 
     # Gli slot si rinumerano DOPO l'omissione. Prima restavano quelli calcolati a monte, quindi
     # un profilo a cui i filtri svuotavano le prime due righe riceveva «slot 3, 4, 5» senza 1 e 2:
@@ -950,6 +1003,9 @@ def esegui_scaffali(
             "righe": int(len(scaffali_out)),
         },
     }
+    if pool_out is not None:
+        risposta["pool"] = pool_out
+        risposta["statistiche"]["righe_pool"] = int(len(pool_out))
     # La diagnostica compare SOLO se c'e' qualcosa da dire: la chiave assente significa «nessun seme
     # scartato», che e' il caso normale. Cosi' il contratto non si allarga per un'informazione
     # operativa, e quando la chiave c'e' e' perche' un titolo fuori canone ha aperto un buco.

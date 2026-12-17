@@ -114,7 +114,7 @@ Alcune componenti del repository non sono né container permanenti né timer hos
 - **`services/keyword-graph`**: Costruttore offline del Grafo Gerarchico delle keyword TMDB ([`services/keyword-graph/build_graph.py`](../services/keyword-graph/build_graph.py), Python 3.10, clustering Leiden su embeddings `BAAI/bge-small-en-v1.5`, ~1 GB VRAM). Non è nel compose e non ha workflow CI/CD. Il file tracciato in git [`src/data/hierarchical_graph.json`](../src/data/hierarchical_graph.json) (`version: "2.3"`, ~1.0 MB) è letto da [`src/indice/HierarchicalGraph.js:18`](../src/indice/HierarchicalGraph.js#L18) e da [`services/graph/upstream/spazi-trakt.py:128`](../services/graph/upstream/spazi-trakt.py#L128). *(Nota verificata: `build_graph.py` commesso oggi emette schema `2.0` + `L1_adjacency` e usa percorsi relativi `../movies.parquet` e `../src/data/hierarchical_graph.json` non aggiornati dopo lo spostamento in `services/`; `graph_data.json` è stato eliminato nel commit `482fa3d`.)*
 - **`scripts/build-sorelle-affini.js`**: Costruttore offline che legge `catalog.duckdb` e `src/data/hierarchical_graph.json` per produrre l'artefatto tracciato [`src/data/sorelle-affini.json`](../src/data/sorelle-affini.json).
 - **`scripts/erdb-builder`**: Costruttore offline per la generazione delle liste JSONL (`dump-list.js`, `dump-list-anime.js`) e il prefill dei poster pre-composti (`build.js` → [`src/posters/erdb/build.js`](../src/posters/erdb/build.js)).
-- **Artefatti runtime del grafo ([`services/graph/runtime/prepara.py`](../services/graph/runtime/prepara.py), [`services/graph/assi.py`](../services/graph/assi.py))**: costruttori offline degli artefatti serviti dal container `graph` (`v46-transizione/transizione-pota16.npz`, `v46-vicini100/vicini-top100.npz`, `assi-canone.npz`, `kw-tfidf/`, `keyword-bambini/blacklist.json`) più `tmdb-lingue.json` (lingua originale e paese per titolo, prodotto da [`services/graph/upstream/estrai-lingue-paesi.py`](../services/graph/upstream/estrai-lingue-paesi.py), ~1,9 MB): senza quel file le voci tassonomiche geografiche del naming non possono vincere — il servizio lo dichiara nel log all'avvio invece di degradare in silenzio, montati in sola lettura da `/srv/yaca/services/graph/data`. *(Il vecchio costruttore V10 `uscite.py` per `uscite-collocate.npz` e l'albero `_archivio-v10/` sono stati archiviati/rimossi insieme al vecchio timer `yaca-grafo`.)*
+- **Artefatti runtime del grafo ([`services/graph/runtime/prepara.py`](../services/graph/runtime/prepara.py), [`services/graph/assi.py`](../services/graph/assi.py))**: costruttori offline degli artefatti serviti dal container `graph` (`v46-transizione/transizione-pota16.npz`, `v46-vicini100/vicini-top100.npz`, `assi-canone.npz`, `kw-tfidf/`, `keyword-bambini/blacklist.json`) più `tmdb-lingue.json` (lingua originale e paese per titolo, prodotto da [`services/graph/upstream/estrai-lingue-paesi.py`](../services/graph/upstream/estrai-lingue-paesi.py), ~1,9 MB) e `tmdb-studi.json` (case di produzione per titolo, prodotto da [`services/graph/upstream/estrai-studi.py`](../services/graph/upstream/estrai-studi.py), ~2,25 MB: è la prova strutturale delle voci con `directors`/`companies`, ticket 21): senza quel file le voci tassonomiche geografiche del naming non possono vincere — il servizio lo dichiara nel log all'avvio invece di degradare in silenzio, montati in sola lettura da `/srv/yaca/services/graph/data`. *(Il vecchio costruttore V10 `uscite.py` per `uscite-collocate.npz` e l'albero `_archivio-v10/` sono stati archiviati/rimossi insieme al vecchio timer `yaca-grafo`.)*
 
 ---
 
@@ -637,3 +637,31 @@ systemctl list-timers 'yaca-*'    # stato dei timer host
 df -h /                           # spazio libero (tenere ≥ 30 GB)
 docker system prune -f            # pulizia immagini e cache orfane
 ```
+
+## Giro 7 (ticket 28-30): artefatti offline nuovi e cache fredda
+
+Tre file nuovi in `services/graph/data/` — **fuori dal commit** (`.gitignore`), vanno copiati in
+`/srv/yaca/services/graph/data/`:
+
+| file | byte | sha256 (primi 16) |
+|---|---|---|
+| `x-concept-clean.npz` | 162481 | vedi `titlecoer-manifest.json` |
+| `conflict-map.json` | 783633 | vedi `titlecoer-manifest.json` |
+| `broad-specific.json` | 382890 | vedi `titlecoer-manifest.json` |
+| `titlecoer-manifest.json` | — | il manifest con i tre sha256 |
+
+Si rigenerano con:
+
+```bash
+py -3 services/graph/upstream/titlecoer-conflict-broad.py
+py -3 services/graph/upstream/titlecoer-conflict-broad.py --holdout   # numeri dell'hold-out
+```
+
+Se mancano, il servizio parte lo stesso: `interessi._mappe_giro7()` lo dichiara una volta e le due
+regole che leggono gli artefatti (`BROAD_NON_NUDO`, conflitto fra concetti) restano spente.
+
+**La cache delle liste è FREDDA**: `parametri.impronta()` cambia (12 parametri nuovi del giro 7) e
+`POST /scaffali` con `board_giorno` risponde con una chiave in più (`pool`). Il client Node
+(`src/pool/index.js`) indicizza tutto il pool in `assigned`; `shelvesResolver.js` espone al manifest
+solo `scaffali`. Dopo il deploy: svuotare `shelvesCache` (o aspettare il TTL) perché le liste
+costruite con la ricetta vecchia non contengono il pool.

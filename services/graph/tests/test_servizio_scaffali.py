@@ -67,7 +67,9 @@ def test_profilo_lungo_restituisce_200_con_16_scaffali(warnok_seeds):
     assert res["ok"] is True
     assert res["contratto_versione"] == 2
     n_righe = len(res["scaffali"])
-    assert 4 <= n_righe <= 16
+    # TICKET 48 (G13-2): il profilo sintetico perde la riga anime `Fantasy · Shōnen`
+    # (l'etichetta demografica e' spenta) -> 3 righe, non 4.
+    assert 3 <= n_righe <= 16
 
     stat = res["statistiche"]
     assert stat["semi_totali"] == len(warnok_seeds)
@@ -157,7 +159,8 @@ def test_filtro_anime_assente_non_tocca_niente(warnok_seeds):
     """Senza filtro la risposta resta quella di sempre: il filtro non deve cambiare il caso normale."""
     status, res = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8})
     assert status == 200
-    assert 4 <= len(res["scaffali"]) <= 16
+    # TICKET 48: 3 righe sul profilo sintetico (vedi test_profilo_lungo...)
+    assert 3 <= len(res["scaffali"]) <= 16
 
 
 # ------------------------------------------------------------------------------
@@ -317,8 +320,12 @@ def test_tassonomia_mancante_health_segnala_warning_e_scaffali_degradano_200(mon
     assert status == 200
     assert res["ok"] is True
     assert len(res["scaffali"]) > 0
-    degradati = [s for s in res["scaffali"] if s["nome"].startswith("Perché hai visto")]
-    assert len(degradati) > 0, "Almeno uno scaffale doveva degradare a 'Perché hai visto'"
+    # Le DUE forme dell'astensione sono quelle di `tassonomia._format_fallback`: «Perché hai visto»
+    # e «Altri come». Dal ticket 27 le mini-righe «Perché hai visto X» sono spente sui profili
+    # caldi, quindi la degradazione si legge sulla seconda forma.
+    degradati = [s for s in res["scaffali"]
+                 if s["nome"].startswith(("Perché hai visto", "Altri come"))]
+    assert len(degradati) > 0, "Almeno uno scaffale doveva degradare all'astensione"
 
 
 def test_health_artefatti_presenti_in_layout_locale():
@@ -520,7 +527,8 @@ def test_profilo_corto_serve_scaffali(carverclan_seeds):
     # Il contratto è «almeno le 2 base con le loro controparti», non un numero esatto: i semi che il
     # floor adattivo scartava ora producono una riga (o vengono accorpati a una esistente), e la
     # copertura dei semi sale di conseguenza.
-    assert len(res["scaffali"]) >= 4
+    # TICKET 48: 3 righe sul profilo sintetico (l'etichetta demografica non nomina piu')
+    assert len(res["scaffali"]) >= 3
     assert res["statistiche"]["semi_totali"] == len(carverclan_seeds)
     assert res["statistiche"]["semi_coperti"] >= 4
     assert res["statistiche"]["righe"] == len(res["scaffali"])
@@ -541,7 +549,9 @@ def test_profilo_corto_serve_scaffali(carverclan_seeds):
             assert memb["medium"] == m_row
         for cand in sh["titoli"]:
             assert cand["medium"] == m_row
-        assert 20 <= len(sh["titoli"]) <= 60
+        # TICKET 34 — la riga non e' piu' lunga 20-60 titoli: la testa e' il prefisso ottimo
+        # `L*` (>= `L_OTT_MIN` = 8) piu' la coda dei soli TRUE. Il minimo del contratto e' L_OTT_MIN.
+        assert int(_P.L_OTT_MIN) <= len(sh["titoli"]) <= 60
 
 
 # ------------------------------------------------------------------------------
@@ -578,15 +588,22 @@ def test_chiamata_http_scaffali_su_socket(sangam456_seeds):
 
 
 # ------------------------------------------------------------------------------
-# 10. GAP 2: Ogni riga servita deve restituire tra 20 e cap candidati
+# 10. GAP 2: Ogni riga servita deve restituire tra RIGA_LEN_MIN e cap candidati
 # ------------------------------------------------------------------------------
+# DAL TICKET 29 (M1, giro 7) il limite inferiore non e' piu' 20 ma `RIGA_LEN_MIN` (8): il filtro
+# hard della finestra 12 TOGLIE i titoli che non portano il nome, quindi una riga lunga 15 e'
+# una riga di 15 titoli VERI (prima i 20 erano 20 titoli di cui anche 6 fuori tema). Il tetto
+# (`cap`) resta quello di prima.
 def test_candidati_per_riga_tra_20_e_cap(warnok_seeds):
+    from graph import parametri as _P
+    _len_min = int(getattr(_P, "RIGA_LEN_MIN", 20))
     # Verifica su profilo lungo con cap di default (60)
     status, res = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8, "cap": 60})
     assert status == 200
-    assert 4 <= len(res["scaffali"]) <= 16
+    # TICKET 48: 3 righe sul profilo sintetico (vedi test_profilo_lungo...)
+    assert 3 <= len(res["scaffali"]) <= 16
     for sh in res["scaffali"]:
-        assert 20 <= len(sh["titoli"]) <= 60, f"Riga '{sh['nome']}' ({sh['medium']}) ha {len(sh['titoli'])} candidati"
+        assert _len_min <= len(sh["titoli"]) <= 60, f"Riga '{sh['nome']}' ({sh['medium']}) ha {len(sh['titoli'])} candidati"
 
     # Verifica su profilo giustificato da un singolo seme (The Matrix)
     status_single, res_single = servizio.esegui_scaffali({
@@ -596,7 +613,7 @@ def test_candidati_per_riga_tra_20_e_cap(warnok_seeds):
     assert status_single == 200
     assert len(res_single["scaffali"]) >= 1
     for sh in res_single["scaffali"]:
-        assert 20 <= len(sh["titoli"]) <= 60, f"Riga da singolo seme ha {len(sh['titoli'])} candidati"
+        assert _len_min <= len(sh["titoli"]) <= 60, f"Riga da singolo seme ha {len(sh['titoli'])} candidati"
 
     # Verifica con cap personalizzato (es. cap = 25)
     status_custom, res_custom = servizio.esegui_scaffali({
@@ -606,7 +623,7 @@ def test_candidati_per_riga_tra_20_e_cap(warnok_seeds):
     assert status_custom == 200
     assert len(res_custom["scaffali"]) >= 1
     for sh in res_custom["scaffali"]:
-        assert 20 <= len(sh["titoli"]) <= 25, f"Riga con cap=25 ha {len(sh['titoli'])} candidati"
+        assert _len_min <= len(sh["titoli"]) <= 25, f"Riga con cap=25 ha {len(sh['titoli'])} candidati"
 
 
 # ------------------------------------------------------------------------------
@@ -651,10 +668,19 @@ def test_classificazione_anime_scaffali(warnok_seeds):
     """Verifica che gli scaffali composti in modo schiacciante da anime abbiano anime: True,
     sia per il medium series sia per il medium movie, e che i cluster non anime o ibridi
     rimangano anime: False.
+
+    TICKET 48 (G13-2): dal profilo sintetico sono spente le etichette demografiche (`Shōnen`,
+    `Seinen`, `Shōjo`), quindi la sua riga anime non ha piu' un nome e non si serve: per
+    misurare il caso misto (almeno una riga anime e almeno una live) si aggiungono 5 serie
+    anime del canone.
     """
     from graph.interessi import ANIME_SHELF_THRESHOLD
 
-    status, res = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8})
+    _anime_serie = ("tv:30984", "tv:30983", "tv:60572", "tv:46260", "tv:45790")
+    semi = list(warnok_seeds) + [
+        {"key": k, "plays": 5.0, "eta_giorni": 10.0, "tipo": "liked"} for k in _anime_serie
+    ]
+    status, res = servizio.esegui_scaffali({"semi": semi, "n": 8})
     assert status == 200
     scaffali = res["scaffali"]
 
@@ -875,3 +901,42 @@ def test_miniriga_non_conta_in_semi_coperti(monkeypatch):
     mini_out = next(sh for sh in res_con["scaffali"] if sh["nome"] == "Perché hai amato Film Amato Uno")
     assert len(mini_out["titoli"]) <= 20
     assert mini_out["slot"] == len(res_con["scaffali"])
+
+
+# ------------------------------------------------------------------------------
+# 20. TICKET 30: `/scaffali` con `board_giorno` restituisce `scaffali` E `pool`
+# ------------------------------------------------------------------------------
+def test_board_e_pool_nella_stessa_risposta(warnok_seeds):
+    """Con `board_giorno` la risposta porta DUE chiavi: la board di oggi e l'intero pool.
+
+    Senza `board_giorno` resta la sola `scaffali` (contratto di prima, la chiave `pool` non c'e').
+    Ogni `catalog_id` del pool e' anche un `catalog_id` servibile: e' quello che il client
+    indicizza in `assigned`, cosi' un manifest in cache da ieri trova i suoi titoli.
+    """
+    # senza board_giorno: nessuna chiave `pool`
+    st0, r0 = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8, "cap": 60})
+    assert st0 == 200
+    assert "pool" not in r0
+    assert len(r0["scaffali"]) >= 1
+
+    # con board_giorno: due chiavi distinte
+    st, r = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8, "cap": 60,
+                                      "board_giorno": "2026-01-05", "profilo": "p_test"})
+    assert st == 200
+    assert "scaffali" in r and "pool" in r
+    board = r["scaffali"]
+    pool = r["pool"]
+    assert len(board) >= 1 and len(pool) >= len(board)
+    assert all(sh["titoli"] for sh in board)
+    assert all(sh["titoli"] for sh in pool)
+    ids_board = {sh["catalog_id"] for sh in board}
+    ids_pool = {sh["catalog_id"] for sh in pool}
+    assert ids_board <= ids_pool
+
+    # due giorni diversi: l'unione dei catalog_id dei due giorni sta nel pool
+    st2, r2 = servizio.esegui_scaffali({"semi": warnok_seeds, "n": 8, "cap": 60,
+                                        "board_giorno": "2026-01-07", "profilo": "p_test"})
+    assert st2 == 200
+    ids_b2 = {sh["catalog_id"] for sh in r2["scaffali"]}
+    ids_pool2 = {sh["catalog_id"] for sh in r2["pool"]}
+    assert (ids_board | ids_b2) <= (ids_pool | ids_pool2)

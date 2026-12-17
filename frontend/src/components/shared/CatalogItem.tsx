@@ -10,6 +10,18 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { formatShelfSeeds } from '@/lib/shelfPresentation';
 import { useFinePointer } from '@/hooks/useFinePointer';
 
+// L'ORIGINE DEL NOME, DETTA IN ITALIANO (ticket 11). Prima la stringa del codice finiva sotto gli
+// occhi dell'utente: dal ticket 04 la fonte piu' frequente e' `tema` (~300 righe su 562 nel banco),
+// e il popup mostrava «tema» in minuscolo. La mappa e' chiusa: una fonte nuova NON si mostra grezza,
+// ricade su «Argomento».
+const NOMI_FONTE_SHELF: Record<string, string> = {
+  tema: 'Argomento',
+  tassonomia: 'Tassonomia',
+  saga: 'Saga',
+  keyword: 'Parole chiave',
+  perche_hai_visto: 'Perché hai visto',
+};
+
 interface CatalogItemProps {
   catalog: CatalogCardData;
   /** Modalità dell'elenco in cui il catalogo è mostrato: l'anteprima usa le sue leve. */
@@ -311,7 +323,7 @@ export function CatalogItem({
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-marrow-deep">Origine del nome:</span>
                     <span className="px-2 py-0.5 rounded-lg bg-primary/10 border border-primary/20 text-primary font-bold">
-                      {nomeFonte === 'tassonomia' ? 'Tassonomia' : nomeFonte === 'perche_hai_visto' ? 'Perché hai visto' : nomeFonte}
+                      {NOMI_FONTE_SHELF[nomeFonte] ?? 'Argomento'}
                     </span>
                   </div>
                 )}

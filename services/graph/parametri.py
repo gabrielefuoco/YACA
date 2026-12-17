@@ -54,6 +54,18 @@ SCHEDA = [
      "restituito sui 10 profili di riferimento e' identico al 100% rispetto alle 20 iterazioni fisse, "
      "con una media di ~10,4 iterazioni anziche' 20.",
      "camminata.ppr / Engine.raccomanda_multi"),
+    ("PPR_THREADS", 8, "MISURATO",
+     "Thread del prodotto sparso-denso `TrT @ R` in `ppr_multi` (ticket 37). Le righe della "
+     "matrice sono partizionate in blocchi CSR: ogni thread legge solo il suo blocco e scrive le "
+     "sue righe di uscita. Misurato sul banco (matvec singolo, macchina scarica): B=1 6,6 -> 2,1 "
+     "ms (3,1x), B=5 25,8 -> 6,0 ms (4,3x), B=9 29,7 -> 7,7 ms (3,9x), B=26 65 -> 18 ms (3,6x) "
+     "con 8 thread; risultato identico bit per bit. `.scratch/tema-prima/bench_rows_g9.py`.",
+     "ticket 37, giro 9"),
+    ("PPR_THREADS_MIN_B", 1, "MISURATO",
+     "Sotto quante colonne PPR il prodotto resta a un thread (ticket 37). Con la partizione per "
+     "righe il guadagno c'e' anche a B=1 (la matrice e' gia' letta a blocchi), quindi la soglia "
+     "e' 1: si va sequenziali solo su matrici piccole (`nnz < 100.000`, usate dai test).",
+     "ticket 37, giro 9"),
     ("SOGLIA_PORTAFOGLIO", None, "DICHIARATO ASSENTE",
      "NON esiste una soglia per dire quali mondi sono «accesi». Una storia CASUALE della stessa "
      "lunghezza ne accende PIU' di una vera, a ogni soglia (0,9x costante): «quanti mondi si accendono» "
@@ -344,23 +356,6 @@ SCHEDA = [
      "statistico (p_val >> alpha/N) e il valore torna a 2 per recuperare coppie coese come "
      "{Flow, Il robot selvaggio}.",
      "services/graph/tassonomia.py"),
-    ("NAMING_KW_TOP_TITOLI", 8, "DICHIARATO (corretto su E09)",
-     "Numero di titoli in testa alla riga ispezionati dalla Regola 1 del naming (Ticket 07 / E09): "
-     "portato da 20 a 8 perche' su Stremio l'utente vede i primi 5-8 titoli in testa e contarli su 20 "
-     "faceva leggere la coda (es. 'Marvel · Dal fumetto' su righe con titoli di testa non Marvel).",
-     "services/graph/etichette_kw.py"),
-    ("NAMING_KW_COPERTURA_MIN", 0.30, "DICHIARATO",
-     "Quota minima dei primi titoli della riga che devono condividere una keyword in mappa "
-     "perche' la Regola 1 emetta il nome (Ticket 07); sotto questa soglia si astiene. "
-     "Vale per le keyword che hanno evidenza da ENTRAMBE le fonti (semi + titoli serviti, E40).",
-     "services/graph/etichette_kw.py"),
-    ("NAMING_KW_COPERTURA_TITOLI", 0.40, "DICHIARATO",
-     "Quota minima dei primi titoli SERVIITI che devono condividere una keyword in mappa quando "
-     "quella keyword NON compare in nessun seme della riga (E40): l'evidenza viene da una sola "
-     "fonte, quindi la soglia e' piu' alta di `NAMING_KW_COPERTURA_MIN`. Prima di E40 la regola "
-     "pretendeva 50% + lift 4.0, e le righe tematiche con keyword fuori dai semi restavano "
-     "«Perché hai visto X».",
-     "services/graph/etichette_kw.py"),
     ("NAMING_MAX_CHARS", 32, "DICHIARATO",
      "Lunghezza massima del nome di una riga (E40): il nome composto \"A · B\" si usa solo se "
      "ci sta tutto, altrimenti resta la sola etichetta migliore. Oltre i 32 caratteri il nome "
@@ -371,6 +366,23 @@ SCHEDA = [
      "`Dal fumetto · Supereroi` accanto a `Western contemporaneo & Frontiera`. Lo stile e' uno solo, "
      "e il composto si costruisce solo con questo.",
      "revisione del naming, 13/12/2026"),
+    ("NAMING_VICINE_PREFISSO", 0, "DICHIARATO",
+     "Quanti caratteri iniziali di una parola si confrontano in `etichette_troppo_vicine`: 0 = "
+     "parola INTERA (default dal ticket 12). Con 6 (il vecchio numero magico) il confronto "
+     "bloccava 185 coppie di etichette su 64.620, fra cui «Mitologia giapponese · Mitologia "
+     "greca» e «Viaggi nel tempo · Viaggi spaziali»: informazione vera buttata via.",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_VICINE_MIN_LEN", 4, "DICHIARATO",
+     "Sotto questa lunghezza una parola non identifica niente («di», «e», «il») e non entra nel "
+     "confronto di `etichette_troppo_vicine`.",
+     "services/graph/etichette_kw.py"),
+    ("NAMING_SAGA_PREFISSO", "", "DICHIARATO",
+     "Prefisso dei nomi di saga (`nomina_da_saga`). Vuoto = il nome SECCO del franchise («Saw»), "
+     "che e' l'unico caso in cui il nome e' un FATTO (la collezione TMDB) e sta sempre dentro i 32 "
+     "caratteri. Con «Altri come » (la forma del giro 1) 15 righe su 15 si chiamavano come "
+     "l'astensione e 5 su 15 sfondavano `NAMING_MAX_CHARS` («Altri come Il ritorno dei morti "
+     "viventi» = 39).",
+     "decisione del proprietario, 14/12/2026"),
     ("SAGA_QUOTA_SEMI", 0.60, "DICHIARATO",
      "Quota minima dei SEMI del cluster che devono stare nella stessa collezione TMDB perche' la "
      "riga sia 'quel franchise'. La copertura in testa non puo' essere il criterio: il cap "
@@ -388,6 +400,168 @@ SCHEDA = [
      "Lunghezza minima del nome di saga ricavato dalla testa comune dei titoli. Sotto i 3 caratteri "
      "la testa comune e' un articolo o un frammento e non e' un nome.",
      "revisione del naming, 13/12/2026"),
+    ("SAGA_RIGA_MIN_TITOLI", 6, "DICHIARATO",
+     "Quanti titoli della collezione TMDB devono stare nella TESTA della riga (primi 12 slot) "
+     "perche' la riga possa chiamarsi col nome del franchise (ticket 14). Il canone ha 3.894 "
+     "collezioni con mediana 2 titoli: 4% ne ha 6 o piu'. Con la sola quota sui semi (60%) venti "
+     "righe si chiamavano «Amityville» o «Nativity» sopra titoli che non erano della collezione, "
+     "e i giudici in cieco le bocciavano all'89%. Il nome della saga e' un fatto: o la riga mostra "
+     "la collezione, o non e' quella riga.",
+     "banco 40 profili + profilo reale, 15/12/2026"),
+    ("FORMATO_PREFISSO_QUOTA", 0.80, "DICHIARATO",
+     "Quota dei titoli in testa che devono condividere il FORMATO (anime) perche' il nome lo "
+     "porti come prefisso `Anime · <Tema>` (ticket 16). Il formato non compete piu' con il "
+     "contenuto: `anime` ha idf 2,97 ed e' in 5/5 dei titoli di ogni riga anime, quindi batteva "
+     "sempre un tema specifico (`dark fantasy`, idf 6,00, 2/5). Era il 22,8% dei nomi del banco.",
+     "banco 40 profili + profilo reale, 15/12/2026"),
+    ("NAMING_PREFISSO_ANIME", "Anime", "DICHIARATO",
+     "La parola del prefisso di formato: `Anime · Dark fantasy`. E' un parametro e non una stringa "
+     "nel codice perche' il prefisso e' l'unica parte del nome che non viene dai dati.",
+     "ticket 16 di `tema-prima`, 15/12/2026"),
+    ("NAMING_LIFT_STRATO_MAX_GLOBALE", True, "MISURATO",
+     "Il gate del lift usa il lift dello STRATO della riga con il valore GLOBALE come PAVIMENTO "
+     "(max dei due): non toglie mai un nome che il gate globale promuoveva (ticket 25). MISURATO sul "
+     "banco del giro 5 (545 righe con nome): il solo lift di strato a soglia 5,0 promuove 199 nomi "
+     "su 323 — dentro gli strati anime i temi sono condivisi dal 10-40% del catalogo e il lift "
+     "condizionato scende a 1-4 anche per un tema vero. Con il pavimento: 312 nomi, e i decenni "
+     "restano fuori in tutti e quattro gli strati.",
+     "banco 40 profili + profilo vero, giro 6"),
+    # ---------------------------------------------------------------- il pool e la rotazione (27)
+    ("POOL_BUDGET", 24, "DICHIARATO",
+     "Tetto di righe del POOL VERIFICATO per (profilo, medium) (ticket 27): con 18-24 righe e 6 "
+     "mostrate al giorno una riga rientra al massimo ogni 3-4 giorni. Se il pool e' piu' corto si "
+     "dichiara: non si riempie con righe non confermate.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("POOL_BUDGET_MIN", 12, "DICHIARATO",
+     "Sotto questo numero di righe verificate il pool e' CORTO: e' l'unico caso in cui entrano le "
+     "viste dichiarate, che hanno un predicato oggettivo e non possono mai essere smentite (anno, "
+     "voto, rarita').",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ACCORPA_RBO_HARD_POOL", 0.35, "DICHIARATO",
+     "Soglia RBO@20 fra due righe del POOL (ticket 27): piu' stretta di `ACCORPA_RBO_HARD` (0,45) "
+     "che governa la board di un giorno. Due righe che si sovrappongono oltre 0,35 sono la stessa "
+     "riga con due nomi.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("POOL_MAX_CONDIVISI_TESTA5", 1, "DICHIARATO",
+     "Quanti titoli possono essere CONDIVISI nei primi 5 fra due righe del pool (ticket 27): al "
+     "massimo uno. Nella stessa giornata il vincolo e' 0.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("POOL_MAX_PER_PADRE", 2, "DICHIARATO",
+     "Quante righe dello stesso concetto padre possono stare nel pool (ticket 27): due, e solo se "
+     "qualificate su assi disgiunti (le faccette di un concetto saturo). Nella stessa giornata un "
+     "concetto padre non si ripete mai.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("NAMING_VARIANTI_MAX", 3, "DICHIARATO",
+     "Quante varianti di nome verificate porta ogni riga del pool (ticket 27, punto 3): 1-3, e "
+     "TUTTE passano il cancello unico (>= 4/5) sulla testa attuale. Il rotatore sceglie la "
+     "variante; nessuna variante non verificata puo' esistere.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_ENABLED", True, "DICHIARATO",
+     "Interruttore della ROTAZIONE giornaliera del pool (ticket 27). Spento: si serve sempre la "
+     "stessa vista (le prime `k` righe per utilita'). E' la leva di rollback se il pool non regge "
+     "i 7 giorni senza collisioni.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_K_SHOW", 6, "DICHIARATO",
+     "Quante righe del pool la board mostra in un giorno (ticket 27: 6+6, uno per medium).",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_ANCORE", 2, "DICHIARATO",
+     "Slot 1-2 della board: righe ANCORA, che ruotano lente (finestra di 3 giorni) cosi' l'utente "
+     "non perde di colpo la riga che stava sfogliando ieri (ticket 27, punto 2).",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_COOLDOWN_GIORNI", 4, "DICHIARATO",
+     "Finestra del cooldown: una riga esposta negli ultimi `cooldown` giorni viene penalizzata "
+     "nella scelta degli slot rotanti, e dopo non torna per 4 giorni (ticket 27).",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_JITTER", 0.10, "DICHIARATO",
+     "Ampiezza del jitter deterministico (hash di profilo+data+riga) nel punteggio degli slot "
+     "rotanti (ticket 27): senza, la board sarebbe identica a se stessa a parita' di cooldown.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("ROTATION_ANIME_MAX", 2, "DICHIARATO",
+     "Tetto di righe anime nella stessa giornata in modalita' generale (ticket 27): mai piu' di "
+     "due righe «Anime · ...» nella stessa home.",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    # ---------------------------------------------------------------- i concetti (ticket 26)
+    ("CONCETTI_RIGHE", True, "DICHIARATO",
+     "Accende la GENERAZIONE PER CONCETTO (ticket 26): i semi si proiettano sui concetti invece "
+     "di essere partizionati dal Correlation Clustering. Un seme puo' alimentare due concetti "
+     "ortogonali; la PPR proiettata garantisce che le due righe escano disgiunte. Spento: restano "
+     "i soli cluster (e' la leva di rollback).",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("CONCETTO_BACINO_MIN", 25, "DICHIARATO",
+     "Quanti titoli del canone (nel medium) devono portare il concetto perche' il candidato nasca: "
+     "sotto, la camminata non ha abbastanza titoli per riempire una riga di 5-16 e il gate la "
+     "ucciderebbe comunque.",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("CONCETTO_SEME_SOLO_LIFT", 6.0, "DICHIARATO",
+     "Con UN SOLO seme il concetto genera un candidato solo se il seme e' `loved`/`liked` E il "
+     "lift del concetto e' almeno 6,0: un seme debole non basta a fare una riga, un concetto raro "
+     "si' (e' la regola del ticket 17/23 portata nel generatore per concetto).",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("MASSA_PPR_MIN", 0.08, "DICHIARATO",
+     "GATE DI MASSA della PPR proiettata (ticket 26): la massa di camminata LIBERA che cade dentro "
+     "il concetto deve essere almeno l'8% di quella totale, altrimenti il candidato muore. E' la "
+     "protezione contro l'over-filtering: una proiezione che trattiene poca massa sta forzando un "
+     "nome che il grafo non sostiene.",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("NOVITA_CONCETTO", 0.06, "DICHIARATO",
+     "Quanto una riga nata da un CONCETTO conta come novita' nella selezione submodulare (ticket "
+     "26). Il selettore misura la COPERTURA dei semi, e una riga di concetto riusa i semi di "
+     "un'altra riga per costruzione: senza questo termine vale 0 di copertura e viene sempre "
+     "scartata (misurato: 26 candidate -> 9 righe). 0,06 e' appena sopra `SELEZIONE_TAU_STOP` "
+     "(0,04), quindi una riga di concetto passa lo stop se non collide (RBO) con quelle scelte.",
+     "profilo 01 del banco, giro 6"),
+    ("CONCETTO_CALIBRAZIONE_STIMA", 0.31, "MISURATO",
+     "Fattore con cui lo yield estimator dei blueprint si allinea alle righe SERVITE (ticket 26, "
+     "punto 4: «l'estimatore va calibrato, non solo scritto»). `_pass_prob` stima la probabilita' "
+     "di passare il cancello; fra li' e la riga servita ci sono gate di massa, selettore "
+     "submodulare e nomina. Su 6 profili x 2 medium l'atteso distinto e' 3,2x il servito: 1/3,2 = "
+     "0,31. Il valore grezzo resta accanto a quello calibrato nel diagnostico.",
+     ".scratch/tema-prima/yield_check.py, giro 6"),
+    ("CONCETTI_QUOTA_CANDIDATI", 0.5, "DICHIARATO",
+     "Quanto resta dei candidati-CLUSTER nella camminata batch quando i concetti sono accesi "
+     "(ticket 26): il costo della PPR e' proporzionale al numero di colonne, e il budget e' 2,5 s "
+     "per chiamata. Con 0,5: K_tax 32->16, K_perche 16->8, e i blueprint entrano nello stesso "
+     "tetto di ~90 colonne che la chiamata paga con BLUEPRINT_MAX.",
+     "profilo 05 del banco, giro 6"),
+    ("FACCETTE_SEMI_MIN", 5, "DICHIARATO",
+     "Sopra quanti semi del profilo un concetto e' SATURO e si specializza in faccette (epoca, "
+     "tono) — ticket 26, punto 3. Sotto i 5 semi il concetto e' ancora una riga sola.",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("FACCETTE_BACINO_MIN", 120, "DICHIARATO",
+     "Bacino minimo nel canone perche' un concetto saturo possa dividersi in faccette: una "
+     "faccetta su un bacino piccolo sarebbe una riga di 5 titoli con lo stesso nome del padre.",
+     "ticket 26 di `tema-prima`, 15/12/2026"),
+    ("BLUEPRINT_MAX", 32, "DICHIARATO",
+     "Tetto di blueprint (concetti + faccette) pagati in UNA camminata PPR per chiamata (ticket "
+     "26): il budget di latenza e' 2,5 s. I blueprint si ordinano per (probabilita' stimata di "
+     "passare il cancello x log del peso dei semi), poi retention, poi id. ERA 64 -> 40 nel giro 7 "
+     "(ticket 29, M6): la latenza del giro 6 era 3.040 ms, e i blueprint sono la voce di costo "
+     "principale (~25-40 ms a colonna PPR). 40 non bastava (2.428 ms misurati sul banco): 32.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("NAMING_LIFT_MIN", 5.0, "MISURATO",
+     "Lift di quartiere minimo perche' un'etichetta possa NOMINARE una riga (ticket 22). Il lift e' "
+     "P(un vicino porta k | il titolo porta k) / P(porta k), calcolato una volta sul grafo in "
+     "`data/lift-etichette.json` da `upstream/lift-etichette.py`. Sotto soglia il tag e' "
+     "INCIDENTALE: lo porta il titolo, non i suoi vicini (`new york city` 1,05x, `1970s` 1,63x, "
+     "`anime` 2,56x). Scelto con lo sweep {3,4,5,6,8} su banco + profilo vero + audit, A PARITA\' DI "
+     "TUTTO IL RESTO: 3 -> 740 righe e 91,1% · 4 -> 723 e 90,8% · 5 -> 720 e 91,0% · 6 -> 717 e "
+     "90,8% · 8 -> 697 e 90,8% (sotto le 700: escluso). Fra 3 e 5 la precisione differisce di 0,1 "
+     "punti (rumore), ma a 3 sparisce la riga di *Leon* (il concetto `neo-noir` viene scavalcato da "
+     "un'etichetta incidentale che il lift basso lascia passare): il ticket 23 chiede che quella "
+     "riga esista, e non si baratta un'accettazione con 6 righe servite. A 8 si perde `Neo-noir` "
+     "(6,49x) per costruzione. Quindi 5.\n     ",
+     "banco 40 profili + profilo vero, giro 5"),
+    ("NAMING_LIFT_MIN_AMBIENTE", 15.0, "MISURATO",
+     "Lift minimo per le etichette di AMBIENTAZIONE (decennio, citta', paese, epoca: "
+     "`etichette_kw.ROLE_AMBIENTAZIONE`). Una data o un luogo non racconta la riga: e' il tag che "
+     "TMDB mette per dove e quando il titolo e' ambientato, e i giudici in cieco lo bocciano "
+     "(«Anni Quaranta» con *Norimberga 2025*, «Londra» con un film svedese). Il senior propone 3x "
+     "la baseline, e 3x3=9 e' anche il numero che i dati sostengono: sotto 9 restano tutte le citta' "
+     "(`New York` 1,05x, `Londra` 1,90x, `Parigi` 2,49x, `Washington` 10,5x — l'unica che passa e' "
+     "`Madrid` 40x, che e' cinema spagnolo) e tutti i decenni (1,63-2,65x); sopra restano i "
+     "paesi-epoca che sono generi veri (`Irlanda` 42x, `Joseon` 87x, `Età vittoriana` 43x, "
+     "`Roma antica` 71x).",
+     "banco 40 profili + profilo vero, giro 5"),
     ("TASSONOMIA_IDF_SEMI_SOLI", 6.5, "DICHIARATO",
      "IDF minimo della miglior keyword perche' una voce possa nominare la riga con la sola "
      "evidenza dei SEMI (e un titolo in testa). Con IDF 6,5 la parola compare in ~115 titoli su "
@@ -412,15 +586,6 @@ SCHEDA = [
      "Lunghezza massima del fallback «Perché hai visto …» / «Altri come …». Prima non aveva tetto: "
      "la riga Saw usciva con 76 caratteri. Si scende da 3 a 1 titolo finche' la frase ci sta.",
      "revisione del naming, 13/12/2026"),
-    ("NAMING_KW_TITOLI_MIN", 3, "DICHIARATO",
-     "Numero minimo assoluto di titoli in testa con la keyword condivisa per la Regola 1 "
-     "(Ticket 07): evita etichette da righe cortissime o coincidenze su 1-2 titoli.",
-     "services/graph/etichette_kw.py"),
-    ("NAMING_KW_SECONDA_RAPPORTO", 0.50, "DICHIARATO",
-     "Rapporto minimo score_2 / score_1 (copertura pesata per IDF) per includere una seconda "
-     "keyword nel nome composto della Regola 1 (Ticket 07): se la prima domina nettamente "
-     "(es. 3d animation al 75% contro sequel al 30%), il nome resta singolo.",
-     "services/graph/etichette_kw.py"),
     ("TASSONOMIA_ALPHA_FWER", 0.05, "DICHIARATO",
      "Livello FWER del test binomiale della Regola 2 prima della correzione di Bonferroni "
      "sul numero di voci della tassonomia (alpha / N, §E.16 / Ticket 07).",
@@ -753,6 +918,118 @@ SCHEDA = [
      "legame forte resta intatto, uno debole senza nessuna parola in comune scende sotto theta.",
      "coppie del profilo reale, 12/12/2026"),
 
+    ("CLUSTERING_TEMA_IDF_MIN", 5.0, "MISURATO",
+     "Soglia di RARITA' del tema. Dal ticket 07 NON e' piu' il criterio di ammissione (lo e' la "
+     "mappa: una keyword senza etichetta in `ETICHETTE_KW` non forma una riga) — serve solo a "
+     "ORDINARE i temi di una riga: fra due keyword portate dallo stesso numero di semi, quella "
+     "sopra la soglia e' la piu' specifica e diventa il tema principale. A 5,0 sul canone "
+     "16.856 keyword su 16.944 stanno sopra: la soglia separa `anime` (idf 2,97) da `isekai` "
+     "(5,95), non il raro dal comune.",
+     "banco 40 profili + profilo reale, 14/12/2026"),
+    ("RIGHE_DA_TEMA", True, "MISURATO",
+     "L'INTERRUTTORE DELLE RIGHE, uno solo (ticket 09). Acceso (default): due semi stanno nella "
+     "stessa riga solo se condividono una keyword che ha un'etichetta in mappa (`ETICHETTE_KW`), e "
+     "una riga di cluster esce solo se la sua testa conferma il tema. Spento: il veto sulle coppie "
+     "e la guardia sulla testa si spengono (le righe tornano a essere quelle del solo grafo + "
+     "moltiplicatore) ma il DIRITTO AL NOME resta: la riga si chiama col tema se ce l'ha, "
+     "altrimenti «Perché hai visto X». Non ripristina la vecchia classifica a tre fonti: sarebbe "
+     "un secondo sistema di naming da tenere allineato. E' la leva di rollback in produzione.",
+     "banco 40 profili + profilo reale, 14/12/2026"),
+
+    ("RIGA_TEMA_RAPPORTO", 0.6, "DICHIARATO",
+     "Quanto un titolo FUORI tema puo' essere piu' forte di uno che il tema lo porta e restare "
+     "davanti. La camminata viene riordinata (ticket 03): un titolo col tema sale, ma solo se il suo "
+     "punteggio di PPR e' almeno 0,6 volte quello del titolo senza tema che sta davanti. Sotto 0,6 "
+     "il tema perde e la forza resta il criterio: il tema ordina la riga, non la decide.",
+     "dichiarato con il ticket 03 di `tema-prima`, 13/12/2026"),
+
+    ("RIGA_TESTA_N", 5, "DICHIARATO",
+     "Quanti titoli della testa si guardano per confermare il nome (ticket 05). Prima erano 8 e ne "
+     "bastava la meta': con la testa riordinata dal tema, il tema lo si vede nei primi cinque.",
+     "ticket 05 di `tema-prima`, 13/12/2026"),
+
+    ("RIGA_TESTA_MIN", 4, "MISURATO",
+     "Quanti dei primi `RIGA_TESTA_N` titoli devono portare il tema perche' la riga esca. ERA 3 su 5: "
+     "una riga che passa 3/5 ha DUE intrusi su cinque nella prima schermata, e per chi guarda e' un "
+     "minestrone (ticket 25). La distribuzione misurata sul banco del giro 5 e' 5/5 37,3% · 4/5 "
+     "24,4% · 3/5 29,9% · <=2/5 8,3%: il nuovo cancello (>=4/5) promuove 334 righe su 541 (61,7%). "
+     "Il prezzo e' dichiarato: da 545 nomi a ~334, e lo ricostruisce il ticket 26 (generazione per "
+     "concetto), non un allentamento.",
+     "banco 40 profili (dump-giro5), ticket 25"),
+    ("RIGA_TESTA_IGNOTI_MAX", 1, "DICHIARATO",
+     "Quanti titoli della testa possono essere IGNOTI (senza keyword ne' fatto strutturale) perche' "
+     "il nome sia valutabile (ticket 25). Un titolo senza metadati non e' un no (predicato ternario "
+     "del ticket 20) ma non e' nemmeno una prova: con due ignoti su cinque la riga non ha "
+     "abbastanza evidenza per dire il proprio nome.",
+     "ticket 25 di `tema-prima`, 14/12/2026"),
+    ("NAMING_ARRICCHIMENTO_MIN", 3.0, "DICHIARATO",
+     "Arricchimento locale minimo perche' un tag possa nominare una riga (ticket 25): la quota del "
+     "tag nella TESTA deve essere almeno 3x la prevalenza dello stesso tag nel suo strato "
+     "(movie|series x anime|live). E' il test che tiene `magia` su una riga di anime fantasy e "
+     "uccide `Anni Quaranta` anche quando il lift dello strato lo lasciasse passare.",
+     "ticket 25 di `tema-prima`, 14/12/2026"),
+    ("RIGHE_PAVIMENTO", 12, "MISURATO",
+     "Il pavimento delle righe SERVITE per chiamata (ticket 08). Sotto questo numero il profilo si "
+     "buca: la guardia sulla testa scartava e nessuno riempiva il budget, e 13 profili su 40 "
+     "finivano sotto le 12 righe (minimo 4, `09_congruo`). Il ripescaggio riammette le righe "
+     "scartate in ordine di conferme decrescenti (prima 2 su 5, poi 1 su 5) FINO AL PAVIMENTO, non "
+     "fino a `n`: meglio una riga debole che un buco, peggio un profilo pieno di righe deboli. Per "
+     "una chiamata di un solo medium il pavimento e' `min(6, RIGHE_PAVIMENTO)`, perche' l'app "
+     "mostra 6+6. DAL TICKET 27 vale SOLO per i profili freddi (`PARACADUTE_SEMI_SOTTO`): sul "
+     "profilo caldo i ripescaggi sono spenti, perche' con il cancello a 4/5 (ticket 25) una riga "
+     "ripescata e' una riga con nome < 4/5 servita lo stesso.",
+     "banco 40 profili, 14/12/2026; spento sui profili caldi dal ticket 27"),
+    ("PARACADUTE_SEMI_SOTTO", 10, "DICHIARATO",
+     "Sotto quanti semi un profilo e' FREDDO e tiene il RIPESCAGGIO (`RIGHE_PAVIMENTO`): e' l'unico "
+     "caso in cui una riga con nome < 4/5 puo' essere servita, perche' un cancello a 4/5 e un "
+     "ripescaggio che lo scavalca non stanno insieme (ticket 27, punto 5).",
+     "ticket 27 di `tema-prima`, 15/12/2026"),
+    ("MINIRIGHE_SPENTE_SOPRA", 20, "DICHIARATO",
+     "Sopra quanti semi le mini-righe 'Perche' hai visto X' spariscono del tutto (ticket 27, punto "
+     "5). Il ticket dice «profili con >= 40 semi» e questo e' il numero del BANCO (che passa i semi "
+     "di tutti e due i medium in una chiamata sola); il serving filtra i semi per medium, e il "
+     "profilo vero ne ha 21 (film) e 39 (serie): con la soglia a 40 le mini-righe restavano "
+     "accese sul profilo vero. A 20 sono spente su tutti i profili della tornata e restano solo ai "
+     "profili davvero corti (< 20 semi per medium). Erano il 24-31% delle righe servite e non sono "
+     "mai state giudicate BUONE nella tornata in cieco.",
+     "ticket 27 di `tema-prima` + profilo vero, 15/12/2026"),
+    ("MINIRIGHE_MARGINE_CAMMINATA", 5, "DICHIARATO",
+     "Quante mini-righe candidate in piu' della quota (`MINIRIGHE_MAX`) si paga la camminata PPR. "
+     "Pagarla per TUTTI i semi isolati costava 6,5 s per chiamata sui profili random (67 isolati "
+     "per 3 mini-righe servite); il margine copre le candidate la cui camminata esce vuota. Era "
+     "`_margine_mini = 5` scritto a mano dentro `scaffali` (ticket 12).",
+     "misura del ticket 05, 13/12/2026"),
+    ("ORFANI_RIGHE_MAX", 3, "MISURATO",
+     "Quante righe possono nascere da un SEME ORFANO per profilo (ticket 23). Un seme orfano e' un "
+     "seme del profilo che nessuna riga copre: sul profilo vero erano 11 film su 21 e 16 serie su "
+     "41. Il seme puo' generare una riga se il suo concetto e' confermato in >= RIGA_TESTA_MIN dei "
+     "primi 5 titoli della sua camminata, se non e' un formato e se passa il gate del lift. "
+     "Misurato sul profilo vero con lo sweep {2,3,4}: con 2 le righe NOMINATE sono 11, con 3 sono "
+     "12 (il gate del ticket 23 chiede >= 12), con 4 non si guadagna niente in piu' — i gruppi "
+     "restanti non passano la conferma in testa — e quindi 3 e' il numero piu' piccolo che chiude "
+     "il gate. Il tetto esiste perche' l'aumento resti contenuto (gate: <= 760 righe servite sul "
+     "banco): con 3 il banco sta sotto il tetto, e spegnendo la regola (`ORFANI_RIGHE_MAX=0`) il "
+     "banco scende a 638 righe con la copertura dei semi al 29,0%.",
+     "banco 40 profili + profilo vero, giro 5"),
+    ("ORFANI_MARGINE", 6, "DICHIARATO",
+     "Quanti semi orfani candidati in piu' del tetto (`ORFANI_RIGHE_MAX`) si paga la camminata: la "
+     "riga orfana puo' uscire vuota o col concetto non confermato, e il margine copre quei casi "
+     "senza pagare una PPR per tutti gli orfani del profilo (67 semi isolati sui profili random). "
+     "Con 6 il profilo vero si ferma a 10 righe NOMINATE e il banco a 759 (sotto il tetto di 760); "
+     "con 8 il profilo vero arriva a 11 e il banco a 769, SOPRA il tetto: il margine non allunga la "
+     "lista in modo arbitrario, allarga la finestra di ricerca — ed e' la ragione per cui e' 6.",
+     "banco 40 profili, giro 5"),
+    ("ORFANI_SEMI_MAX", 4, "DICHIARATO",
+     "Quanti semi orfani entrano al massimo in UNA riga orfana. Due semi che portano lo stesso "
+     "concetto fanno una riga (non due) ed e' cosi' che la copertura sale senza righe in piu': "
+     "oltre 4 la riga smette di essere «il concetto del seme» e diventa un raggruppamento "
+     "arbitrario (il minestrone che il ticket vieta).",
+     "profilo vero + banco, giro 5"),
+    ("ORFANI_CONCETTI_MAX", 3, "DICHIARATO",
+     "Quanti concetti si leggono su ogni seme orfano per cercare un gruppo. Un seme ne porta piu' "
+     "di uno (*Avengers: Infinity War* e' «Marvel», «Supereroi», «Spazio»): con uno solo il "
+     "raggruppamento non trova mai due semi con lo stesso concetto, che e' il punto del ticket 23.",
+     "profilo vero, giro 5"),
     ("CLUSTERING_PROVA_GRAFO_MIN", 1.0, "INVENTATO",
      "Peso di grafo sotto il quale un legame senza keyword condivise viene ridotto in proporzione. "
      "Tarato a occhio sulle coppie note: Avatar 3,77 e Scrubs 3,35 restano intatti; Oppenheimer+Avengers "
@@ -951,11 +1228,344 @@ SCHEDA = [
      "Peso della penalita' di ridondanza RBO rispetto agli ultimi 2 slot piazzati nell'ordinamento "
      "Utility-MMR degli scaffali (Ticket 05 / §B.8).",
      "services/graph/interessi.py"),
+    # ---------------------------------------------------------------- giro 7 (ticket 28-30)
+    ("CONCETTI_ATTIVI_FINESTRA12", True, "DICHIARATO",
+     "Il filtro hard della finestra 12 (ticket 29, M1): nei primi `FINESTRA_12_SLOT` titoli di "
+     "ogni riga servita i titoli che NON portano il nome (FALSE espliciti) si tolgono, non si "
+     "riordinano; un titolo senza metadati resta (UNKNOWN) e si conta.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("FINESTRA_12_SLOT", 20, "DICHIARATO",
+     "Fin dove arriva il filtro hard (ticket 29, M1): i primi 20 titoli. Oltre, la coda non si "
+     "paga ne' si mostra nei primi 12.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("FINESTRA_12_MIN_TRUE", 8, "DICHIARATO",
+     "Quanti TRUE servono nei primi 12 perche' la riga esca (ticket 29, M1). Il ticket chiede "
+     "10/12 con <= 2 UNKNOWN; con 10/12 il pool mediano per medium CROLLAVA a 7 righe (da 10) e "
+     "quello per profilo da 19 a 14 — la clausola di falsificazione della consulenza dice «se il "
+     "pool mediano per medium scende sotto 7, la soglia di lunghezza minima va tarata a 8-10 "
+     "titoli: meglio una riga da 8 titoli veri che una da 12 con 4 intrusi». Tarato a 8: 0 FALSE "
+     "espliciti nei primi 12 resta il vincolo rigido, e Purity@12 resta 100%.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("FINESTRA_12_MAX_IGNOTI", 4, "DICHIARATO",
+     "Quanti titoli senza metadati (UNKNOWN) sono ammessi nei primi 12 (ticket 29, M1): 4 accanto "
+     "a 8 TRUE (era 2 accanto a 10) — la riga resta pura, il denominatore di Purity@12 li esclude.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("FINESTRA_12_PAVIMENTO", 0.01, "DICHIARATO",
+     "Pavimento di punteggio del filtro hard, in quota del top-1 (ticket 29, M1): sotto l'1% del "
+     "punteggio migliore il titolo e' coda, non raccomandazione.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("FINESTRA_12_CODA_CAP", 60, "DICHIARATO",
+     "Tetto della lista servita dopo la testa `L*` (ticket 47, G13-1): la coda per lo scroll "
+     "Stremio entra SOLO se il titolo e' TRUE sul nome (0 FALSE in tutta `sh.titoli`), fino a "
+     "questo tetto. Era il vecchio tetto fisso della coda in `seleziona_lunghezza_ottima` (60).",
+     "ticket 47 di `tema-prima`, giro 13"),
+    ("RIGA_LEN_MIN", 8, "DICHIARATO",
+     "Lunghezza minima di una riga dopo il filtro hard (ticket 29, M1): sotto, la riga MUORE "
+     "invece di riempirsi con la coda sporca. Otto titoli veri valgono piu' di dodici con quattro "
+     "intrusi.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("POOL_MAX_CONDIVISI_12", 2, "DICHIARATO",
+     "Quanti titoli possono essere condivisi nei primi 12 fra due righe del pool (ticket 29, M4): "
+     "al massimo 2 (16,7% dei 12 che i valutatori vedono).",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("BOARD_MAX_CONDIVISI_12", 1, "DICHIARATO",
+     "Quanti titoli condivisi nei primi 12 fra due righe della STESSA giornata (ticket 29, M4): "
+     "al massimo 1, oltre ai 0 condivisi nei primi 5.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("BROAD_NON_NUDO", True, "DICHIARATO",
+     "Un concetto `broad` (prevalenza > 7% nello strato, o coerenza interna sotto il 30° "
+     "percentile, o ruolo demografico) non puo' uscire nudo come nome di riga (ticket 29, M5): "
+     "o si compone con un concetto specifico, o si specializza con un qualificatore, o si scarta.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("CONFLITTO_MIN_SET", 10, "DICHIARATO",
+     "Sotto quanti titoli un concetto e' troppo piccolo perche' il containment con un altro "
+     "concetto significhi qualcosa (ticket 29, M4): un sottoinsieme di 3 titoli sta dentro "
+     "qualunque cosa e non e' un conflitto.",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("CONFLITTO_FRA_CONCETTI", True, "DICHIARATO",
+     "Il filtro di conflitto fra concetti (ticket 29, M4) sui blueprint: due concetti in conflitto "
+     "nello stesso strato non pagano due colonne PPR — entra il primo dell'ordine, il secondo si "
+     "scarta. Spento: si torna a pagare tutte le colonne (leve per misurare).",
+     "ticket 29 di `tema-prima`, giro 7"),
+    ("TITLECOER_ATTIVO", False, "MISURATO",
+     "TitleCoer spento (ticket 28): l'hold-out da 200 coppie etichettate a mano dice che il test "
+     "non separa (AUC 0.615; il punto operativo che tiene le vere perse sotto il 10% rimuove il "
+     "6% delle incidentali contro il 70% chiesto). L'artefatto resta prodotto con i numeri.",
+     ".scratch/tema-prima/holdout-g7.json, giro 7"),
+
+    # ---------------------------------------------------------------- giro 8 (ticket 31-36)
+    ("BROAD_SPEC_SOGLIA", 0.45, "DICHIARATO",
+     "Un concetto e' LARGO (e quindi non puo' essere il nome da solo, ticket 32) quando "
+     "`broad-specific.json` lo dichiara `broad` E il suo punteggio continuo di specificita' "
+     "`spec` sta sotto questa soglia. La soglia e' quella che l'artefatto stesso dichiara in "
+     "`manifest.soglie.broad_spec_thresh` (= 0.45, la definizione di `spec_bassa`). Misurato sul "
+     "banco del giro 7: la sola bandierina `broad` bocciava 193 righe (comprese «Isekai», "
+     "«Nordic noir», «Mecha»), `spec < 0.60` ne bocciava 72 (e su un profilo su due tagliava il "
+     "57% delle righe, comprese «Dark fantasy» e le faccette «Natale · anni 2000»), `spec < 0.45` "
+     "ne boccia 25: Romantico 9, Anime 6, Vita quotidiana 2, Shonen 2, Liceo giapponese 2, "
+     "Concerti 2, Shōjo 1, Ecchi 1.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("SPEC_MIN_SEMI", 2, "DICHIARATO",
+     "Quanti SEMI della riga deve coprire la voce specializzata perche' la specializzazione "
+     "costruttiva `Broad x Genere/Tono` (ticket 32) entri: il tema del cluster la dichiara, non "
+     "solo la testa.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("L_OTT_MIN", 8, "DICHIARATO",
+     "Lunghezza minima della testa di una riga nella scelta del prefisso ottimo L* (ticket 34): "
+     "sotto questa soglia la riga muore, come con `RIGA_LEN_MIN`.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_MAX", 20, "DICHIARATO",
+     "Lunghezza massima del prefisso ottimo L* (ticket 34): la coda oltre L* non e' testa.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_HEAD_EVAL", 12, "DICHIARATO",
+     "I primi quanti titoli di L* devono stare sotto la purezza proporzionale (ticket 34): "
+     "`n_true(min(L*,12)) / min(L*,12) >= 0.75` e 0 FALSE.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_MIN_TRUE_RATIO", 0.75, "DICHIARATO",
+     "Purezza proporzionale richiesta sui primi min(L*,12) titoli della riga (ticket 34): 9 veri "
+     "su 12 bastano, 8 no. Sostituisce la soglia rigida 8/12 della finestra 12.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_MAX_UNKNOWN_RATIO", 0.25, "DICHIARATO",
+     "Quota massima di titoli IGNOTI (senza metadati) nei primi min(L*,12) titoli (ticket 34).",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_UNKNOWN_CREDIT", 0.25, "DICHIARATO",
+     "Quanto pesa un titolo IGNOTO nella purezza efficace `P_eff` di L* (ticket 34): 0.25. Un "
+     "titolo senza metadati non e' una negazione, ma non e' nemmeno una conferma.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_ETA", 2.0, "DICHIARATO",
+     "Esponente della purezza nell'obiettivo `J(L) = P_eff(L)^2 * Rel_DCG(L)^0.5 * (1-e^{-L/6})` "
+     "(ticket 34): la purezza conta piu' della copertura.",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_RHO", 0.5, "DICHIARATO",
+     "Esponente della rilevanza DCG nell'obiettivo J(L) (ticket 34).",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("L_OTT_TAU_LEN", 6.0, "DICHIARATO",
+     "Costante di saturazione della copertura `1 - e^{-L/tau}` nell'obiettivo J(L) (ticket 34).",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("POOL_MAX_COEF12", 0.20, "DICHIARATO",
+     "Overlap Coefficient sui primi 12 (`|A n B| / min(|A|,|B|)`) oltre il quale due righe del "
+     "pool collidono (ticket 35): protegge le righe da 8-10 titoli, che l'overlap assoluto non "
+     "vedrebbe.",
+     "ticket 35 di `tema-prima`, giro 8"),
+    ("PEELING_MIN_RETENTION", 0.65, "DICHIARATO",
+     "Exclusive Peeling (ticket 35): quando due righe collidono si sottraggono i top-12 gia' presi "
+     "e la seconda resta solo se conserva almeno questa quota della rilevanza media originale, "
+     "L* >= 8 e purezza intatta.",
+     "ticket 35 di `tema-prima`, giro 8"),
+    ("RIGA_SEMI_MIN", 2, "DICHIARATO",
+     "Semi minimi di una riga servita (ticket 35): una riga da 1 seme e' un «interesse mai "
+     "espresso». Eccezione dichiarata: 1 seme `loved` con lift >= 8 e width_index < 0.35.",
+     "ticket 35 di `tema-prima`, giro 8"),
+    ("Q_UTILITA_ATTIVA", True, "DICHIARATO",
+     "L'utilita' del pool e' `Q(r)` (ticket 32, §2.2) e non la sola confidenza: premia la "
+     "specificita' del nome, la lunghezza L* e i semi loved/liked. Spento: torna `confidenza`.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("Q_REGIME_K_MIN", 7, "DICHIARATO",
+     "Fino a quante righe per medium il gate a due regimi (ticket 32/35) ammette Q >= 0.55 "
+     "(regime basso). Sopra, serve Q >= 0.72.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("Q_REGIME_K_MAX", 10, "DICHIARATO",
+     "Tetto di righe per medium del gate a due regimi (ticket 35): oltre non si aggiunge altro.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("Q_SOGLIA_BASSA", 0.55, "DICHIARATO",
+     "Soglia di Q nel regime basso (fino a `Q_REGIME_K_MIN` righe per medium), ticket 32.",
+     "ticket 32 di `tema-prima`, giro 8"),
+    ("Q_SOGLIA_ALTA", 0.64, "DICHIARATO",
+     "Soglia di Q nel regime alto (oltre `Q_REGIME_K_MIN` righe per medium): il pool cresce solo "
+     "con righe da BUONA, ticket 32. TICKET 44 (G11-3): da 0,72 a 0,64 per i soli concetti "
+     "SPECIFICI / con clausola CNF verificata — il `broad` resta a `Q_SOGLIA_ALTA_BROAD` (0,72) e "
+     "resta comunque vietato nudo (ticket 32). Recupera 15-20 righe pulite che restavano fuori "
+     "per il divario segnalato dal giro 9.",
+     "ticket 44 di `tema-prima`, giro 11"),
+    ("Q_SOGLIA_ALTA_BROAD", 0.72, "DICHIARATO",
+     "La soglia alta per i candidati il cui nome e' un concetto LARGO (`largo_nudo`): il tetto "
+     "vecchio, invariato. Ticket 44 di tema-prima, giro 11.",
+     "ticket 44 di `tema-prima`, giro 11"),
+    ("F_ANIM_PRE_TAGLIO", True, "DICHIARATO",
+     "TICKET 44 (G11-3): la maschera di formato (genre 16 fuori dalle righe che non dichiarano "
+     "animazione) si applica PRIMA del taglio dei titoli e di L*, non dopo: nel giro 10 le righe "
+     "live-action perdevano i titoli anime in testa al filtro della finestra 12 e morivano sotto "
+     "RIGA_LEN_MIN=8 per fame di candidati.",
+     "ticket 44 di `tema-prima`, giro 11"),
+    ("CANCELLO_FINALE_ATTIVO", True, "DICHIARATO",
+     "Il cancello finale sui titoli serviti (ticket 35): un solo posto, dopo firma, L*, "
+     "diversificazione e ordinamento, che applica overlap@5, overlap@12, OverlapCoefficient@12 e "
+     "RBO@20 con Exclusive Peeling. Spento: torna il dedup del solo pool (righe servite non "
+     "filtrate — la configurazione del giro 7, 26 coppie con overlap@12 > 2).",
+     "ticket 35 di `tema-prima`, giro 8"),
+    ("LUNGHEZZA_OTTIMA_ATTIVA", True, "DICHIARATO",
+     "La finestra 12 rigida e' sostituita dalla scelta del prefisso ottimo L* (ticket 34). Spento: "
+     "torna `filtra_finestra_12` (8 veri su 12, 0 FALSE, 4 ignoti al massimo).",
+     "ticket 34 di `tema-prima`, giro 8"),
+    ("PEELING_ATTIVO", True, "DICHIARATO",
+     "Exclusive Peeling nel cancello finale (ticket 35): quando due righe collidono si sottraggono "
+     "i top-12 gia' presi e la seconda resta se conserva L* >= 8 e il 65% della rilevanza. Spento: "
+     "la riga che collide si scarta e basta.",
+     "ticket 35 di `tema-prima`, giro 8"),
+    ("PROFILE_LIFT_BETA", 0.20, "DICHIARATO",
+     "Esponente del Profile Lift (ticket 36): `score *= ((r_profilo + eps)/(r_globale + eps)) ** "
+     "beta` sui soli titoli che hanno superato il predicato a firma. `r_globale` e' il PageRank "
+     "della transizione con restart uniforme, precalcolato in `data/pagerank-globale.npy`.",
+     "ticket 36 di `tema-prima`, giro 8"),
+    ("PROFILE_LIFT_ATTIVO", False, "MISURATO",
+     "Interruttore del Profile Lift (ticket 36). **SPENTO PER DEFAULT**: misurato sul banco, il "
+     "lift costa righe (91 -> 97 su 6 profili con l'interruttore spento, +6,6%) perche' la "
+     "modulazione cambia i punteggi della testa e la testa che ne esce non conferma piu' il nome "
+     "in 6 righe su 91; l'accettazione del ticket chiede «pool e righe servite invariate (+-2%)». "
+     "L'artefatto `pagerank-globale.npy` e il codice restano, verificati dai test: si accende con "
+     "PROFILE_LIFT_ATTIVO=True quando il cancello del nome sara' indipendente dai punteggi.",
+     ".scratch/tema-prima/abl_g8b.py, giro 8"),
+    # --- TICKET 40 (giro 10) -----------------------------------------------------------------
+    ("STRUTT_BLUEPRINT_ATTIVI", True, "DICHIARATO",
+     "I blueprint strutturali (`X_struct`: studi, registi): proiettano i semi sui concetti di "
+     "fatto e creano righe anche senza keyword condivise. Ticket 40 di tema-prima, giro 10.",
+     "ticket 40 di tema-prima, giro 10"),
+    ("STRUTT_MIN_SEMI", 2, "DICHIARATO",
+     "Semi minimi (di cui almeno uno non library) perche' un concetto strutturale generi un "
+     "blueprint. Ticket 40 di tema-prima, giro 10.",
+     "ticket 40 di tema-prima, giro 10"),
+    ("STRUTT_BACINO_MIN", 25, "DICHIARATO",
+     "Bacino minimo di titoli nel medium perche' un concetto strutturale generi un blueprint.",
+     "ticket 40 di tema-prima, giro 10"),
+    ("STRUTT_BLUEPRINT_MAX", 12, "DICHIARATO",
+     "Tetto di blueprint strutturali per chiamata (in aggiunta ai blueprint keyword).",
+     "ticket 40 di tema-prima, giro 10"),
+    ("STRUTT_SINGOLO_LOVED", True, "DICHIARATO",
+     "Un seme `loved` su un concetto strutturale specifico (bacino <= STRUTT_SINGOLO_LOVED_BACINO_MAX) "
+     "puo' generare un blueprint da solo. Ticket 40 di tema-prima, giro 10.",
+     "ticket 40 di tema-prima, giro 10"),
+    # --- TICKET 49 (G13-3, giro 13) -----------------------------------------------------------
+    ("STRUTT_MIN_SEMI_ADATTIVO", True, "DICHIARATO",
+     "TICKET 49 (G13-3) — `min_semi` ADATTIVO sul bacino del concetto strutturale: 2 semi se il "
+     "bacino e' <= STRUTT_BACINO_SOGLIA_BASSA, 3 se <= STRUTT_BACINO_SOGLIA_MEDIA, 4 sopra. Un "
+     "concetto largo acceso da 1-2 semi casuali era la causa del blocco P01-08 (59,5% BUONE). "
+     "Spento (leva di rollback): torna il minimo fisso STRUTT_MIN_SEMI.",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_BACINO_SOGLIA_BASSA", 500, "DICHIARATO",
+     "TICKET 49 (G13-3) — primo scalino del bacino per `min_semi` adattivo: fino a 500 titoli nel "
+     "medium bastano STRUTT_MIN_SEMI_BACINO_BASSO semi (di cui STRUTT_MIN_NON_LIBRARY_BASSO non "
+     "`library`).",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_BACINO_SOGLIA_MEDIA", 2000, "DICHIARATO",
+     "TICKET 49 (G13-3) — secondo scalino del bacino: fino a 2000 titoli servono "
+     "STRUTT_MIN_SEMI_BACINO_MEDIO semi (di cui STRUTT_MIN_NON_LIBRARY non `library`).",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_MIN_SEMI_BACINO_BASSO", 2, "DICHIARATO",
+     "TICKET 49 (G13-3) — semi minimi per un concetto strutturale con bacino <= "
+     "STRUTT_BACINO_SOGLIA_BASSA.",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_MIN_SEMI_BACINO_MEDIO", 3, "DICHIARATO",
+     "TICKET 49 (G13-3) — semi minimi per un concetto strutturale con "
+     "STRUTT_BACINO_SOGLIA_BASSA < bacino <= STRUTT_BACINO_SOGLIA_MEDIA.",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_MIN_SEMI_BACINO_ALTO", 4, "DICHIARATO",
+     "TICKET 49 (G13-3) — semi minimi per un concetto strutturale con bacino > "
+     "STRUTT_BACINO_SOGLIA_MEDIA (Western, Film di guerra, Commedie horror: i contenitori larghi).",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_MIN_NON_LIBRARY", 2, "DICHIARATO",
+     "TICKET 49 (G13-3) — quanti dei semi che accendono un concetto strutturale devono essere non "
+     "`library` quando il minimo e' >= 3. Con `library` il segnale e' solo presenza in libreria, "
+     "non un giudizio.",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_SINGOLO_LOVED_BACINO_MAX", 300, "DICHIARATO",
+     "TICKET 49 (G13-3) — un singolo seme `loved` puo' accendere da solo un concetto strutturale "
+     "solo se il bacino e' <= 300 titoli (studi-autore tipo Ghibli/Pixar); era 1200, che apriva "
+     "«Boys' Love» da un film (P07/P08).",
+     "ticket 49 di `tema-prima`, giro 13"),
+    ("STRUTT_SEMI_STESSO_MEDIUM", True, "DICHIARATO",
+     "TICKET 49 (G13-3) — i semi che proiettano su `X_struct` devono essere dello STESSO medium del "
+     "blueprint: una riga di serie non nasce da 1-2 film (P07/P08 «Storie lesbiche» da *Carol*).",
+     "ticket 49 di `tema-prima`, giro 13"),
+    # --- TICKET 38/39 (giro 10) -------------------------------------------------------------
+    ("FACCETTE_ERA_ATTIVE", False, "DICHIARATO",
+     "Le faccette temporali (anni '80/'90/2000/2010, recenti) sui concetti saturi: spente. I "
+     "valutatori le bocciano sia come VAGHE sia come SBAGLIATE. Restano le faccette di tono. "
+     "Ticket 38.4 di tema-prima, giro 10.",
+     "ticket 38 di tema-prima, giro 10"),
+    ("L_OTT_MAX_UNKNOWN_TOP5", 0, "DICHIARATO",
+     "Quanti titoli IGNOTI sono ammessi nei primi 5 titoli serviti: 0. Ticket 38.3 di tema-prima, "
+     "giro 10.",
+     "ticket 38 di tema-prima, giro 10"),
+    ("L_OTT_MAX_UNKNOWN_HEAD", 1, "DICHIARATO",
+     "Quanti titoli IGNOTI sono ammessi nei primi min(L*,12) titoli serviti: 1 (era 4/12 "
+     "proporzionale). Ticket 38.3 di tema-prima, giro 10.",
+     "ticket 38 di tema-prima, giro 10"),
+    ("TESTA_MAX_PREFISSO", 2, "DICHIARATO",
+     "Massimo numero di titoli con lo stesso prefisso significativo (2 parole) nei primi 12 di "
+     "una riga non-saga: 2 (Barbie, Batman non monopolizzano). Ticket 38.6 di tema-prima, giro 10.",
+     "ticket 38 di tema-prima, giro 10"),
+    ("TESTA_MAX_STUDIO", 5, "DICHIARATO",
+     "Massimo numero di titoli dello stesso studio (prime 2 company) nei primi 12 di una riga "
+     "non-studio: 5 (40%). Ticket 38.6 di tema-prima, giro 10.",
+     "ticket 38 di tema-prima, giro 10"),
+    ("GATE_NOMI_ATTIVO", True, "DICHIARATO",
+     "Gate «un nome canonico / una famiglia per profilo» (ticket 39): 0 chiavi canoniche "
+     "duplicate nello stesso profilo (film+serie), max 1 riga per famiglia per medium, max 2 "
+     "per famiglia nel profilo.",
+     "ticket 39 di tema-prima, giro 10"),
+    ("STRATO_DA_TESTA", True, "DICHIARATO",
+     "TICKET 43 — la definizione UNICA di strato (`tassonomia.strato_riga`): `sh.anime` si scrive "
+     "dalla testa servita (>= FORMATO_PREFISSO_QUOTA dei primi RIGA_TESTA_N titoli), non dai semi, "
+     "e la nomina legge quello stesso booleano. Spento: torna lo strato dai semi (leva di "
+     "rollback dichiarata).",
+     "ticket 43 di `tema-prima`, giro 11"),
+    ("ORFANI_STADIO_A", True, "DICHIARATO",
+     "TICKET 45 (G11-4) — STADIO A: un seme orfano `loved`/`liked` che il NOME di una riga gia' "
+     "servita conferma viene ASSORBITO in quella riga (la riga si ri-cammina col seme in piu' e "
+     "la testa si ri-verifica: 0 FALSE / 0 IGNOTI nei primi 5, >= RIGA_LEN_MIN titoli).",
+     "ticket 45 di `tema-prima`, giro 11"),
+    ("ORFANI_ASSORBIMENTO", 6, "DICHIARATO",
+     "Quanti semi orfani al massimo si assorbono in righe esistenti per chiamata (Stadio A). "
+     "TICKET 50 (G13-4): era 2 (ticket 45). L'assorbimento «struttura ok» non ri-cammina la riga "
+     "(il seme entra solo in `semi_membri`, 0 intrusi nei titoli serviti), e con il tetto a 2 il "
+     "seme *Overlord* (terzo orfano per priorita') non veniva mai raggiunto.",
+     "ticket 45 di `tema-prima`, giro 11; alzato dal ticket 50, giro 13"),
+    ("ORFANI_STADIO_A_PLAYS_MIN", 10.0, "DICHIARATO",
+     "TICKET 50 (G13-4) — un seme `watched` entra fra i candidati dello Stadio A solo con almeno "
+     "questi replay (prima lo Stadio A guardava solo `loved`/`liked`: *Overlord* con 47 play era "
+     "orfano per costruzione). Gli stadi A del ticket 45 restano invariati.",
+     "ticket 50 di `tema-prima`, giro 13"),
+    ("ORFANI_STADIO_A_VICINI_TOP12", 4, "DICHIARATO",
+     "TICKET 50 (G13-4) — Stadio A corretto: un seme orfano che il nome della riga NON conferma "
+     "(tag TMDB mancante: *Overlord* senza `isekai`) ma la cui STRUTTURA e' compatibile entra "
+     "nella riga solo in `semi_membri` se ha almeno questi vicini diretti in `W_aff` fra i primi "
+     "12 titoli della riga — copertura senza toccare i titoli serviti.",
+     "ticket 50 di `tema-prima`, giro 13"),
+    ("ORFANI_BRIDGE_XSTRUCT", True, "DICHIARATO",
+     "TICKET 45 — STADIO B: il raggruppamento dei semi orfani usa anche le colonne di `X_struct` "
+     "tematica (due orfani nello stesso concetto = una riga col nome del concetto).",
+     "ticket 45 di `tema-prima`, giro 11"),
+    ("ORFANI_STADIO_C", True, "DICHIARATO",
+     "TICKET 45 — STADIO C: la riga da UN seme resta ammessa solo per concetti specifici "
+     "(clausola CNF o X_struct tematica): mai paesi/luoghi (ROLE_AMBIENTAZIONE), mai studi o "
+     "registi, mai fallback.",
+     "ticket 45 di `tema-prima`, giro 11"),
+    ("ORFANI_STADIO_C_LIFT", 8.0, "DICHIARATO",
+     "Il lift minimo che un concetto deve avere perche' un seme ORFANO SOLO gli dedichi una riga "
+     "(Stadio C, ticket 45): 8x, contro il 5x del naming normale.",
+     "ticket 45 di `tema-prima`, giro 11"),
+    ("STRUTT_CONCEPT_NAMING", True, "DICHIARATO",
+     "I blueprint di `X_struct` (ticket 43) prendono il NOME dal loro concetto (Paese x Genere,"
+     " Genere x Genere) invece che da una voce di tassonomia provata da studio/regista: e' il"
+     " concetto stesso a essere verificato sulla testa, con il suo predicato.",
+     "ticket 43 di tema-prima, giro 11"),
+    ("PERCHE_VIETATO_SOPRA_SEMI", 15, "DICHIARATO",
+     "REGOLA G3 (ticket 42, G11-1): su un profilo con >= 15 semi non si emette MAI il fallback "
+     "«Altri come X» / «Perche' hai visto X». Sul banco del giro 10 erano 3 righe servite "
+     "(P04, P12, P26 — una sola per profilo), tutte su profili da 77-179 semi, e due delle tre "
+     "erano anche VAGHE in cieco.",
+     "ticket 42 di tema-prima, giro 11"),
 ]
 
 # La tabella pubblica i nomi: cosi' non possono divergere da essa.
 for _nome, _valore, _stato, _perche, _dove in SCHEDA:
     globals()[_nome] = _valore
+
+# ALIAS DEPRECATI (una release, ticket 09). `CLUSTERING_PROVA_TEMA` e' il vecchio nome di
+# `RIGHE_DA_TEMA`: resta leggibile perche' un compose o uno script che lo imposta a False deve
+# continuare a spegnere veto e guardia, ma NON e' nella tabella (non e' un parametro di prodotto).
+# `None` = «non impostato»: `_param` lo tratta come assente e vale `RIGHE_DA_TEMA`.
+CLUSTERING_PROVA_TEMA: bool | None = None
 
 
 def stato_di(nome):

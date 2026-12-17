@@ -21,24 +21,14 @@ righe diverse non finissero con tre separatori diversi (`·`, `&`, `/`).
 """
 from __future__ import annotations
 
-import math
 from collections import Counter
 from typing import Iterable, Mapping, Sequence
 
-import numpy as np
-import scipy.sparse as sp
-from scipy.stats import binom
-
 from graph.parametri import (
-    NAMING_KW_COPERTURA_MIN,
-    NAMING_KW_COPERTURA_TITOLI,
-    NAMING_KW_SECONDA_RAPPORTO,
-    NAMING_KW_TITOLI_MIN,
-    NAMING_KW_TOP_TITOLI,
-    NAMING_MAX_CHARS,
     NAMING_SEPARATORE,
+    NAMING_VICINE_MIN_LEN,
+    NAMING_VICINE_PREFISSO,
 )
-
 # ==============================================================================
 # KEYWORD STRUTTURALI (mai nella mappa tematica: descrivono formato/origine)
 # ==============================================================================
@@ -59,6 +49,80 @@ STRUCTURAL_KEYWORDS: frozenset[str] = frozenset({
     "black and white",
     "imax",
     "3d",
+})
+
+# ==============================================================================
+# KEYWORD DI FORMATO (ticket 16): il formato e' un prefisso, non un concorrente
+# ==============================================================================
+# Una keyword di formato dice COME e' fatto un titolo, non DI COSA parla: e' vera su 5/5 dei
+# titoli di qualunque riga anime (`anime` ha idf 2,97) e su questo canone batteva sempre il tema
+# di contenuto (`dark fantasy`, idf 6,00, 2/5). Misurato sul banco: il 22,8% dei nomi conteneva
+# una di queste parole, e sul profilo reale la riga dei seinen si chiamava «Anime shonen» mentre
+# il suo tema era `dark fantasy`/`seinen`.
+#
+# Da qui in poi il formato NON partecipa alla gara dei nomi: se la riga ha un tema di contenuto,
+# vince quello; il formato si riapplica a valle come PREFISSO condizionale
+# (`Anime · <Tema>`, vedi `FORMATO_PREFISSO_QUOTA`) o resta nome nudo se di contenuto non ce n'e'.
+ROLE_FORMATO: frozenset[str] = frozenset({
+    # medium/fattura
+    "anime",
+    "3d animation",
+    "donghua",
+    "original video animation (ova)",
+    "original net animation (ona)",
+    "documentary",
+    "mockumentary",
+    "anthology",
+    "concert film",
+    "stand-up comedy",
+    "telenovela",
+    "soap opera",
+    # origine editoriale: dice da dove viene, non di cosa parla
+    "based on manga",
+    "based on manhwa",
+    "based on manhua",
+    "based on light novel",
+    "based on visual novel",
+    "based on webcomic or webtoon",
+    "based on web novel",
+    "based on tv series",
+    "based on comic",
+    "based on children's book",
+    "based on young adult novel",
+})
+
+# Etichette che dichiarano gia' l'origine anime/manga: il prefisso `Anime · ` sarebbe ridondante
+# («Anime · Isekai», «Anime · Shōnen»). Ticket 16, punto 2.
+ANIME_IMPLICITO: frozenset[str] = frozenset({
+    "Isekai", "Mecha", "Shōnen", "Shōjo", "Seinen", "Josei", "Kodomo",
+    "Ragazze magiche", "Bishōnen", "Yaoi", "Yuri", "Harem", "Harem inverso",
+    "Super robot", "Real robot", "Mahjong", "Yōkai", "Kaijū", "Tokusatsu",
+})
+
+# ==============================================================================
+# LE ETICHETTE DI AMBIENTAZIONE (ticket 22)
+# ==============================================================================
+# Una DATA o un LUOGO, non una storia: un decennio (`1970s`), una citta' (`new york city`), un paese
+# (`ireland`), un'epoca (`victorian era`). Sono i tag su cui i giudici in cieco bocciano i nomi —
+# «Anni Quaranta» con *Norimberga 2025*, «Madrid» con un film svedese — perche' sono i piu'
+# INCIDENTALI: TMDB li assegna a un titolo per quando e' girato o ambientato, non per cosa racconta,
+# e il loro lift di quartiere e' basso (`new york city` 1,05x, `1970s` 1,63x) tranne per i generi che
+# ci vivono dentro (`ireland` 42x e' cinema irlandese, `joseon` 87x e' il sageuk).
+#
+# PERCHE' UNA LISTA SCRITTA E NON UNA SOGLIA DI LIFT: il lift di un'etichetta non puo' dire da solo
+# se e' un luogo o un tema — `scozia` sta a 21x come `mystery` a 10x. Il RUOLO e' una scelta di
+# curatela, e sta qui come `ROLE_FORMATO`; il lift e' la misura che dice se quel ruolo e' provato.
+# Fuori da questa lista restano gli eventi (guerre, occupazioni) e i generi ambientati (`West`, 48x).
+ROLE_AMBIENTAZIONE: frozenset[str] = frozenset({
+    # decennio
+    "Anni Trenta", "Anni Quaranta", "Anni Cinquanta", "Anni Sessanta",
+    "Anni Settanta", "Anni Ottanta", "Anni Novanta",
+    # citta'
+    "New York", "Los Angeles", "Londra", "Parigi", "Madrid", "Washington", "Buenos Aires",
+    # paese
+    "Scozia", "Irlanda", "Inghilterra", "Giappone", "India", "Corea", "Cile",
+    # epoca
+    "Medioevo", "Età vittoriana", "Era Taishō", "Joseon", "Roma antica", "Cina antica",
 })
 
 # ==============================================================================
@@ -148,245 +212,426 @@ ETICHETTE_KW: dict[str, str] = {
     "cooking": "Cucina",
     "nature documentary": "Documentari naturalistici",
     "sports documentary": "Documentari sportivi",
+
+    # ==========================================================================
+    # TEMA DEL CLUSTER (ticket 01 di `tema-prima`): copertura piena delle keyword TMDB rare.
+    # ==========================================================================
+    # PERCHE' QUESTE VOCI. Dal ticket 04 il nome di una riga e' il TEMA condiviso dai suoi semi,
+    # tradotto qui. Se il tema non ha una voce, la riga non ha nome e non esce: la mappa non e' piu'
+    # un abbellimento, e' il vocabolario del prodotto. Le voci qui sotto coprono le keyword rare
+    # (idf >= 5) che i 40 profili sintetici condividono fra i semi di una stessa riga, misurate con
+    # `.scratch/tema-prima/01-copertura.py`: la copertura delle righe passa dal 28% all'85%. Il
+    # residuo (15%) e' la coda di rumore: righe da 2 semi il cui unico tema e' un token
+    # idiosincratico (`corn`, `mail`, `lying`, `madrid, spain`), che non vale la pena etichettare.
+    # Leggere: `py -3 .scratch/tema-prima/01-copertura.py --dump`.
+    #
+    # COSA RESTA FUORI, e perche'. Non entrano le keyword che non descrivono un contenuto:
+    # `adoring`, `admiring`, `hilarious`, `dramatic`, `heartfelt`, `angst`, `love`, `friendship`,
+    # `murder`, `aftercreditsstinger`, `duringcreditsstinger`, `compilation`, `sequel`, `remake`,
+    # `based on comic` da sola, e in generale tutto `STRUCTURAL_KEYWORDS`. Una riga che potrebbe
+    # chiamarsi solo cosi' preferisce NON uscire: e' la regola del ticket 05.
+    # Le keyword di formato (`sitcom`, `documentary`, ...) entrano, e il ticket 05 le obbliga a
+    # portare una `firma` tassonomica: le voci di formato sono verificabili sui titoli.
+
+    # --- Anime & manga (il gruppo piu' grande del banco: 20 profili su 40 sono anime) ---
+    "based on manga": "Dal manga",
+    "based on manhwa": "Dal manhwa",
+    "based on manhua": "Dal manhua",
+    "based on light novel": "Dalle light novel",
+    "based on visual novel": "Dalla visual novel",
+    "based on webcomic or webtoon": "Dal webtoon",
+    "based on web novel": "Dal romanzo web",
+    "based on young adult novel": "Da un romanzo young adult",
+    "based on children's book": "Da un libro per bambini",
+    "based on tv series": "Tratto da una serie",
+    "original video animation (ova)": "OAV",
+    "original net animation (ona)": "ONA",
+    "donghua": "Animazione cinese",
+    "anime": "Anime",
+    "shoujo": "Shōjo",
+    "shounen": "Shōnen",
+    "seinen": "Seinen",
+    "josei": "Josei",
+    "kodomo": "Kodomo",
+    "shoujo-ai": "Shōjo-ai",
+    "girls' love (gl)": "Girls' love",
+    "yuri": "Yuri",
+    "bishounen": "Bishōnen",
+    "harem": "Harem",
+    "reverse harem": "Harem inverso",
+    "ecchi": "Ecchi",
+    "otaku": "Otaku",
+    "iyashikei": "Iyashikei",
+    "magical girl": "Ragazze magiche",
+    "precure": "Pretty Cure",
+    "super robot": "Super robot",
+    "real robot": "Real robot",
+    "japanese high school": "Liceo giapponese",
+    "high school life": "Vita al liceo",
+    "middle school": "Scuola media",
+    "school life": "Vita scolastica",
+    "school club": "Circoli scolastici",
+    "magic school": "Scuola di magia",
+    "japanese mythology": "Mitologia giapponese",
+    "youkai": "Yōkai",
+    "tokusatsu": "Tokusatsu",
+    "kaiju": "Kaijū",
+    "mahjong": "Mahjong",
+    "reincarnation": "Reincarnazione",
+    "parallel world": "Mondi paralleli",
+    "fantasy world": "Mondo fantastico",
+    "dungeon": "Dungeon",
+    "mmorpg": "MMORPG",
+    "esports": "E-sport",
+
+    # --- Formati e generi televisivi ---
+    "telenovela": "Telenovela",
+    "soap opera": "Soap opera",
+    "teen drama": "Teen drama",
+    "medical": "Medical",
+    "legal drama": "Dramma giudiziario",
+    "police drama": "Polizia",
+    "costume drama": "Dramma in costume",
+    "period piece": "In costume",
+    "anthology": "Antologia",
+    "mockumentary": "Falso documentario",
+    "documentary": "Documentario",
+    "concert film": "Concerti",
+    "stand-up comedy": "Stand-up",
+
+    # --- Storia, luoghi, societa' ---
+    "royalty": "Monarchie",
+    "court intrigue": "Intrighi di corte",
+    "palace intrigue": "Intrighi di corte",
+    "xianxia": "Xianxia",
+    "wuxia": "Wuxia",
+    "ancient china": "Cina antica",
+    "ancient rome": "Roma antica",
+    "1930s": "Anni Trenta",
+    "1940s": "Anni Quaranta",
+    "1950s": "Anni Cinquanta",
+    "1960s": "Anni Sessanta",
+    "1970s": "Anni Settanta",
+    "1980s": "Anni Ottanta",
+    "1990s": "Anni Novanta",
+    "victorian era": "Età vittoriana",
+    "ireland": "Irlanda",
+    "scotland": "Scozia",
+    "india": "India",
+    "japan": "Giappone",
+    "korea": "Corea",
+    "paris, france": "Parigi",
+    "new york city": "New York",
+    "los angeles, california": "Los Angeles",
+    "london, england": "Londra",
+    "patriotism": "Patriottismo",
+    "revolution": "Rivoluzione",
+    "child soldier": "Bambini soldato",
+
+    # --- Sentimenti, relazioni, famiglia ---
+    "romantic": "Romantico",
+    "romance": "Romantico",
+    "coming out": "Coming out",
+    "gay romance": "Amore gay",
+    "lesbian": "Storie lesbiche",
+    "lesbian relationship": "Relazioni lesbiche",
+    "male homosexuality": "Omosessualità maschile",
+    "lgbt": "Lgbt",
+    "lgbt teen": "Adolescenti Lgbt",
+    "gay youth": "Gioventù gay",
+    "bromance": "Bromance",
+    "female friendship": "Amicizia al femminile",
+    "family": "Famiglia",
+    "dysfunctional family": "Famiglie disfunzionali",
+    "father son relationship": "Padri e figli",
+    "mother daughter relationship": "Madri e figlie",
+    "sibling relationship": "Fratelli e sorelle",
+    "marriage": "Matrimonio",
+    "honeymoon": "Luna di miele",
+    "pregnancy": "Gravidanza",
+
+    # --- Fantasy, horror, mito ---
+    "witch": "Streghe",
+    "wizard": "Stregoni",
+    "sorcery": "Incantesimi",
+    "curse": "Maledizioni",
+    "demon": "Demoni",
+    "devil": "Diavolo",
+    "angel": "Angeli",
+    "god": "Dei",
+    "mythology": "Mitologia",
+    "elves": "Elfi",
+    "dragon": "Draghi",
+    "fairy": "Fate",
+    "fairy tale": "Fiabe",
+    "monster": "Mostri",
+    "creature": "Creature",
+    "zombie apocalypse": "Apocalisse zombie",
+    "undead": "Non morti",
+    "ghost": "Fantasmi",
+    "spectre": "Spettri",
+    "exorcism": "Esorcismi",
+    "exorcist": "Esorcisti",
+    "haunted house": "Case infestate",
+    "possession": "Possessioni",
+    "urban gothic": "Gotico urbano",
+    "gothic horror": "Gotico",
+    "frankenstein": "Frankenstein",
+    "vampire hunter (slayer)": "Cacciatori di vampiri",
+    "wolfman": "Lupi mannari",
+    "werewolf": "Lupi mannari",
+    "mummy": "Mummie",
+    "clown": "Clown",
+    "halloween": "Halloween",
+    "halloween party": "Feste di Halloween",
+    "horror": "Horror",
+    "gore": "Splatter",
+
+    # --- Fantascienza ---
+    "android": "Androidi",
+    "cyborg": "Cyborg",
+    "robot": "Robot",
+    "space": "Spazio",
+    "space travel": "Viaggi spaziali",
+    "alien invasion": "Invasione aliena",
+    "steampunk": "Steampunk",
+    "time loop": "Tempo in loop",
+    "cyber": "Cyber",
+    "cybercrime": "Crimini informatici",
+    "virtual reality": "Realtà virtuale",
+    "plague": "Epidemie",
+    "post-apocalyptic": "Post-apocalittico",
+
+    # --- Avventura, azione, mestieri ---
+    "adventure": "Avventura",
+    "pirate": "Pirati",
+    "thief": "Ladri",
+    "treasure": "Tesori",
+    "assassin": "Assassini",
+    "fighting": "Combattimenti",
+    "martial arts master": "Maestri di arti marziali",
+    "sword fight": "Duelli di spade",
+    "spy": "Spie",
+    "private investigator": "Investigatori privati",
+    "nordic noir": "Nordic noir",
+    "football (soccer)": "Calcio",
+    "sport competition": "Competizioni sportive",
+    "boxing": "Boxe",
+    "basketball": "Basket",
+    "baseball": "Baseball",
+    "surfing": "Surf",
+    "dancing": "Danza",
+    "music": "Musica",
+    "singing": "Canto",
+
+    # --- Commedia ---
+    "parody": "Parodia",
+    "spoof": "Demenziale",
+    "satirical": "Satira",
+    "political satire": "Satira politica",
+    "screwball comedy": "Commedia brillante",
+    "absurdist": "Assurdo",
+    "slapstick comedy": "Slapstick",
+    "dark humor": "Umorismo nero",
+
+    # --- Altri temi ricorrenti ---
+    "tragedy": "Tragedia",
+    "suspense": "Suspense",
+    "paranoia": "Paranoia",
+    "conspiracy": "Complotti",
+    "eroticism": "Erotismo",
+    "body-swap": "Scambio di corpi",
+    "santa claus": "Babbo Natale",
+    "christmas eve": "Vigilia di Natale",
+    "new year's eve": "Capodanno",
+    "killer santa claus": "Babbo Natale killer",
+    "video game": "Videogiochi",
+    "pixar": "Pixar",
+    "native american": "Nativi americani",
+    "wild west": "West",
+    "rural area": "Vita di campagna",
+    "working life": "Vita di lavoro",
+    "slice of life": "Vita quotidiana",
+    "psychology": "Psicologia",
+    "psychological": "Psicologico",
+
+    # --- Seconda passata (ticket 01): i temi che restavano scoperti dopo la prima ---
+    "historical": "Storico",
+    "historical drama": "Dramma storico",
+    "history": "Storia",
+    "military": "Militare",
+    "summons": "Evocazioni",
+    "cohabitation": "Convivere",
+    "hero": "Eroi",
+    "heroine": "Eroine",
+    "female superhero": "Supereroine",
+    "supervillain": "Supercriminali",
+    "virus": "Virus",
+    "home invasion": "Assalto in casa",
+    "travel": "Viaggio",
+    "journey": "Viaggio",
+    "body horror": "Body horror",
+    "urban fantasy": "Urban fantasy",
+    "gundam": "Gundam",
+    "psychic power": "Poteri psichici",
+    "dungeon crawling": "Esplorazione di dungeon",
+    "shapeshifting": "Mutaforma",
+    "transformation": "Trasformazioni",
+    "mad scientist": "Scienziati pazzi",
+    "space colony": "Colonie spaziali",
+    "immortality": "Immortalità",
+    "psychopath": "Psicopatici",
+    "sadism": "Crudeltà",
+    "violence": "Violenza",
+    "dreams": "Sogni",
+    "castle": "Castelli",
+    "orphan": "Orfani",
+    "christianity": "Cristianesimo",
+    "islam": "Islam",
+    "nazi occupation": "Occupazione nazista",
+    "joseon dynasty (1392–1910)": "Joseon",
+    "england": "Inghilterra",
+    "bisexual": "Bisessuale",
+    "gay relationship": "Relazioni gay",
+    "psychological romance": "Amore psicologico",
+    "love polygon": "Triangoli amorosi",
+    "unrequited love": "Amore non corrisposto",
+    "secret crush": "Cotte segrete",
+    "jealousy": "Gelosia",
+    "heartbreak": "Cuori infranti",
+    "death of a loved one": "Perdita e lutto",
+    "hidden identity": "Identità nascoste",
+    "prodigy": "Talenti precoci",
+    "enemies to lovers": "Da nemici ad amanti",
+    "step-sibling romance": "Fratellastri e sorellastre",
+    "stepbrother": "Fratellastri e sorellastre",
+    "teacher student relationship": "Insegnanti e allievi",
+    "gigolo": "Gigolò",
+    "drag queen": "Drag queen",
+    "teen movie": "Film per ragazzi",
+    "kids on their own": "Ragazzi soli",
+    "burglar": "Scassinatori",
+    "home alone": "Casa vuota",
+    "future": "Futuro",
+    "softcore": "Erotico",
+
+    # --- Terza passata: la coda, per arrivare a copertura piena ---
+    "drastic change of life": "Vite che cambiano",
+    "madrid, spain": "Madrid",
+    "internet": "Internet",
+    "tragic past": "Passati tragici",
+    "henshin heroes": "Eroi trasformabili",
+    "superhero team": "Squadre di supereroi",
+    "private detective": "Detective privati",
+    "female protagonist": "Protagoniste donne",
+    "suit of armor": "Armature",
+    "greek mythology": "Mitologia greca",
+    "adultery": "Tradimenti",
+    "killer robot": "Robot assassini",
+    "university": "Università",
+    "rock 'n' roll": "Rock",
+    "gunfight": "Sparatorie",
+    "training": "Allenamenti",
+    "competition": "Competizioni",
+    "religion and supernatural": "Religione e soprannaturale",
+    "demonic possession": "Possessioni demoniache",
+    "spirit": "Spiriti",
+    "high school girl": "Studentesse",
+    "nazi": "Nazismo",
+    "concert": "Concerti",
+
+    # --- Quarta passata: la coda che vale la pena nominare (la coda di rumore resta fuori) ---
+    "vietnam war": "Guerra del Vietnam",
+    "vietnam veteran": "Veterani del Vietnam",
+    "prisoner of war": "Prigionieri di guerra",
+    "fighter pilots": "Piloti da caccia",
+    "aerial attack": "Battaglie aeree",
+    "liberation": "Liberazione",
+    "american football": "Football americano",
+    "reporter": "Giornalisti",
+    "terminal illness": "Malattia terminale",
+    "loneliness": "Solitudine",
+    "falling in love": "Innamorarsi",
+    "royal family": "Famiglie reali",
+    "look-alike": "Sosia",
+    "businessman": "Uomini d'affari",
+    "carry on": "Carry On",
+    "taisho period": "Era Taishō",
+    "disco": "Disco music",
+    "evil nun": "Suore demoniache",
+    "chile": "Cile",
+    "buenos aires, argentina": "Buenos Aires",
+    "washington dc, usa": "Washington",
+    "black humor": "Umorismo nero",
 }
 
+# TICKET 42 (G11-1) — LE ETICHETTE SPENTE. Sono i nomi che i valutatori hanno bocciato come
+# contenitori vuoti, stagionali ambigui, etichette cliniche o paesi nudi (`clausole_g11`).
+# Un'etichetta spenta non nomina piu' nessuna riga: la parola resta nel vocabolario dei TITOLI
+# (una riga puo' essere di Natale senza chiamarsi «Natale»), ma non e' piu' un NOME.
+# TICKET 48 (G13-2): si spengono anche le etichette del ramo `tema` che il giro 11 aveva spento
+# solo in TASSONOMIA_36 (`Dal manga`, `Shōnen`, `Seinen`, `Shōjo`, `Nazismo`, `Occupazione
+# nazista`): sono coperte da tassonomia o da voci di formato, e sul ramo `tema` rientravano
+# come nomi (P02 `Anime · Dal manga`, P32 `Shōnen · leggeri`, P33 `Nazismo`).
+from graph.clausole_g11 import (  # noqa: E402
+    VOCI_DISATTIVATE_G11 as _VOCI_SPENTE_G11,
+    VOCI_DISATTIVATE_G13 as _VOCI_SPENTE_G13,
+)
 
-def nomina_da_keyword(
-    titoli_kws: Sequence[Iterable[str]],
-    kw_idf: Mapping[str, float] | None = None,
-    mappa: Mapping[str, str] | None = None,
-    min_copertura: float | None = None,
-    min_titoli: int | None = None,
-    top_titoli: int | None = None,
-    rapporto_seconda: float | None = None,
-) -> tuple[str | None, float]:
-    """Compone il nome di una riga dalle keyword condivise dei suoi primi 20 titoli (Regola 1).
+for _k in [k for k, v in ETICHETTE_KW.items()
+           if v in _VOCI_SPENTE_G11 or v in _VOCI_SPENTE_G13]:
+    del ETICHETTE_KW[_k]
 
-    Returns:
-        (nome_composto | None, copertura_migliore)
-        Restituisce `(None, 0.0)` quando nessuna keyword in mappa raggiunge la soglia.
+
+def _composto(a: str, b: str) -> str:
+    """Il nome composto "A · B" in ordine CANONICO (alfabetico).
+
+    Senza ordine canonico due righe diverse producevano `Isekai · Magia` e `Magia · Isekai`: le
+    stesse due parole in ordine diverso, cioe' lo stesso nome ai fini di chi legge, ma due nomi
+    per la deduplica. Con l'ordine canonico la seconda riga si accorge che il nome e' gia' usato e
+    scende al suo candidato successivo (`Magia`), invece di sembrare un'altra cosa.
     """
-    mappa_eff = ETICHETTE_KW if mappa is None else mappa
-    idf_eff = kw_idf or {}
-    cov_min = NAMING_KW_COPERTURA_MIN if min_copertura is None else float(min_copertura)
-    tit_min = NAMING_KW_TITOLI_MIN if min_titoli is None else int(min_titoli)
-    n_top = NAMING_KW_TOP_TITOLI if top_titoli is None else int(top_titoli)
-    sec_ratio = NAMING_KW_SECONDA_RAPPORTO if rapporto_seconda is None else float(rapporto_seconda)
-
-    campione = list(titoli_kws)[:n_top]
-    n_titoli = len(campione)
-    if n_titoli < tit_min:
-        return None, 0.0
-
-    counts: Counter[str] = Counter()
-    for kws in campione:
-        for kw in set(kws):
-            if kw in mappa_eff and kw not in STRUCTURAL_KEYWORDS:
-                counts[kw] += 1
-
-    candidates: list[tuple[float, float, int, str, str]] = []
-    for kw, cnt in counts.items():
-        if cnt < tit_min:
-            continue
-        cov = cnt / float(n_titoli)
-        if cov < cov_min:
-            continue
-        score = cov * float(idf_eff.get(kw, 1.0))
-        candidates.append((score, cov, cnt, kw, mappa_eff[kw]))
-
-    if not candidates:
-        return None, 0.0
-
-    # Ordine deterministico: copertura pesata per IDF decrescente, poi copertura, poi conteggio, poi nome
-    candidates.sort(key=lambda x: (-x[0], -x[1], -x[2], x[3]))
-    best_score, best_cov, _, _, best_label = candidates[0]
-
-    second_label: str | None = None
-    for score2, _, _, _, label2 in candidates[1:]:
-        if label2 == best_label:
-            continue
-        if score2 >= sec_ratio * best_score:
-            second_label = label2
-            break
-
-    nome = f"{best_label}{NAMING_SEPARATORE}{second_label}" if second_label else best_label
-    return nome, round(best_cov, 3)
+    primo, secondo = sorted([a, b], key=lambda x: (x.lower(), x))
+    return f"{primo}{NAMING_SEPARATORE}{secondo}"
 
 
-def precalcola_bg_keyword_per_fascia(
-    X_kw: sp.csr_matrix | None,
-    kw_names: Sequence[str],
-    mappa: Mapping[str, str] | None,
-    is_tv: np.ndarray,
-    fasce: np.ndarray,
-) -> dict[tuple[str, str, int], float]:
-    """Precalcola P(titolo di medium m e fascia f ha keyword w) con smoothing di Laplace."""
-    if X_kw is None or not kw_names:
-        return {}
-    n_rows = int(X_kw.shape[0])
-    if len(is_tv) != n_rows or len(fasce) != n_rows:
-        return {}
-    mappa_eff = ETICHETTE_KW if mappa is None else mappa
-    kw_to_col = {
-        name: i
-        for i, name in enumerate(kw_names)
-        if name in mappa_eff and name not in STRUCTURAL_KEYWORDS
-    }
-    if not kw_to_col:
-        return {}
-    bg: dict[tuple[str, str, int], float] = {}
-    for med, tv_flag in (("movie", False), ("series", True)):
-        for f in (0, 1, 2):
-            mask = (is_tv == tv_flag) & (fasce == f)
-            n_grp = int(mask.sum())
-            if n_grp == 0:
+def etichette_troppo_vicine(a: str, b: str) -> bool:
+    """Le due etichette dicono la stessa cosa? Allora il composto «A · B» e' rumore.
+
+    Misurato sul profilo reale: la riga di *La caduta della casa Usher* e *Carrie* usciva come
+    «Horror · Horror soprannaturale» — due volte la stessa parola, che non informa e consuma i
+    32 caratteri del nome.
+
+    IL CRITERIO E' «PAROLA INTERA», e conta la posizione (ticket 12). Prima si confrontavano le
+    prime sei lettere di ogni parola di almeno quattro: 185 coppie bloccate su 64.620, fra cui
+    «Mitologia giapponese · Mitologia greca» e «Viaggi nel tempo · Viaggi spaziali», che dicono due
+    cose diverse. Il composto e' rumore quando:
+      (a) una etichetta e' CONTENUTA nell'altra («Horror» in «Horror soprannaturale»), oppure
+      (b) le due condividono una parola che NON e' la testa, cioe' quella che qualifica: «Dark
+          fantasy · High fantasy» (la parola in comune e' `fantasy`, in coda, e i due composti
+          direbbero la stessa cosa), mentre «Mitologia giapponese · Mitologia greca» hanno la testa
+          in comune (`mitologia`) e la parte che distingue e' quella che segue — due cose diverse.
+    I numeri magici sono parametri: `NAMING_VICINE_PREFISSO` (0 = parola intera) e
+    `NAMING_VICINE_MIN_LEN` (sotto questa lunghezza una parola non identifica niente).
+    """
+    x, y = a.strip().casefold(), b.strip().casefold()
+    if not x or not y:
+        return True
+    if x in y or y in x:
+        return True
+    n = int(NAMING_VICINE_PREFISSO)
+    min_len = int(NAMING_VICINE_MIN_LEN)
+
+    def _parole(testo: str) -> list[str]:
+        out: list[str] = []
+        for w in testo.replace("'", " ").replace("-", " ").split():
+            if len(w) < min_len:
                 continue
-            sub = X_kw[mask]
-            col_nnz = np.asarray((sub > 0).sum(axis=0)).ravel()
-            for kw, col in kw_to_col.items():
-                bg[(kw, med, f)] = float((col_nnz[col] + 1.0) / (n_grp + 2.0))
-    return bg
+            out.append(w[:n] if n > 0 else w)
+        return out
 
-
-def nomina_da_keyword_stabile(
-    titoli_kws: Sequence[Iterable[str]],
-    titoli_fasce: Sequence[int] | None,
-    seed_kws: Sequence[Iterable[str]] | None,
-    medium: str,
-    bg_per_fascia: Mapping[tuple[str, str, int], float] | None,
-    mappa: Mapping[str, str] | None = None,
-    min_copertura: float | None = None,
-    min_titoli: int | None = None,
-    top_titoli: int | None = None,
-    min_lift: float = 2.5,
-    max_pval: float = 0.01,
-    rapporto_seconda: float | None = None,
-    nomi_gia_usati: set[str] | None = None,
-    kw_idf: Mapping[str, float] | None = None,
-    min_copertura_titoli: float | None = None,
-    max_chars: int | None = None,
-    diag: dict[str, object] | None = None,
-) -> tuple[str | None, float]:
-    """Regola 1 stabile: lift stratificato per fascia + evidenza dai TITOLI SERVIITI e dai SEMI.
-
-    LE DUE FONTI SI SOMMANO (E40). I titoli serviti sono l'evidenza principale (sono quello che
-    l'utente vede), i semi aggiungono un'informazione indipendente: una keyword presente in
-    ENTRAMBE le fonti e' un nome piu' solido di una presente in una sola, e per questo
-    (a) paga una soglia di copertura piu' bassa (`min_copertura`, dai semi) contro
-    `min_copertura_titoli` (solo titoli serviti, 40%) e (b) sta in un gradino superiore
-    dell'ordinamento (`extra_tier`), che viene prima dello score statistico.
-
-    Scelta del nome, in ordine: piu' titoli coperti > keyword piu' specifica (IDF piu' alto) >
-    piu' corta. `max_chars` tiene il nome leggibile su Stremio; il nome composto "A · B" si usa
-    solo se ci sta tutto, altrimenti resta la sola etichetta migliore.
-    """
-    mappa_eff = ETICHETTE_KW if mappa is None else mappa
-    cov_min = NAMING_KW_COPERTURA_MIN if min_copertura is None else float(min_copertura)
-    tit_min = NAMING_KW_TITOLI_MIN if min_titoli is None else int(min_titoli)
-    n_top = NAMING_KW_TOP_TITOLI if top_titoli is None else int(top_titoli)
-    sec_ratio = NAMING_KW_SECONDA_RAPPORTO if rapporto_seconda is None else float(rapporto_seconda)
-    cov_tit = (
-        NAMING_KW_COPERTURA_TITOLI if min_copertura_titoli is None else float(min_copertura_titoli)
-    )
-    max_len = int(NAMING_MAX_CHARS if max_chars is None else max_chars)
-    bg_map = bg_per_fascia or {}
-    idf_map = kw_idf or {}
-
-    campione = [set(kws) for kws in list(titoli_kws)[:n_top]]
-    n_tit = len(campione)
-    if n_tit < tit_min:
-        return None, 0.0
-
-    fasce_c = list(titoli_fasce)[:n_tit] if titoli_fasce is not None else []
-    if len(fasce_c) < n_tit:
-        fasce_c.extend([1] * (n_tit - len(fasce_c)))
-
-    seed_union = {kw for s_kws in (seed_kws or ()) for kw in s_kws}
-    counts: Counter[str] = Counter()
-    for kws in campione:
-        for kw in kws:
-            if kw in mappa_eff and kw not in STRUCTURAL_KEYWORDS:
-                counts[kw] += 1
-
-    # (tier, copertura, idf, score, pval, kw, label): il tier dice quante fonti portano l'evidenza
-    scored: list[tuple[int, float, float, float, float, str, str]] = []
-    for kw, cnt in counts.items():
-        if cnt < tit_min:
-            continue
-        cov = cnt / float(n_tit)
-        in_seeds = kw in seed_union
-        if cov < (cov_min if in_seeds else cov_tit):
-            continue
-
-        # Conteggio atteso data la fascia di popolarità dei titoli in testa
-        mu = 0.0
-        for f in fasce_c:
-            key_bg = (kw, medium, int(f))
-            if key_bg in bg_map:
-                mu += bg_map[key_bg]
-            elif kw in idf_map:
-                mu += min(0.5, max(1e-4, math.exp(-float(idf_map[kw]))))
-            else:
-                mu += 0.15
-
-        p_eff = min(max(mu / n_tit, 1e-4), 0.999)
-        lift = cnt / max(mu, 0.05)
-        pval = float(binom.sf(cnt - 1, n_tit, p_eff))
-
-        # Filtro anti-banale (blocca keyword generiche sui blockbuster)
-        if lift < min_lift or pval > max_pval:
-            continue
-
-        # Score: sorpresa statistica * log(lift) * bonus ancoraggio (usato solo a parita' di
-        # copertura e di IDF: la preferenza dichiarata e' copertura > specificita' > brevita').
-        score = (-math.log10(max(pval, 1e-12))) * math.log1p(lift) * (1.25 if in_seeds else 1.0)
-        scored.append((1 if in_seeds else 0, cov, float(idf_map.get(kw, 1.0)), score, pval, kw, mappa_eff[kw]))
-
-    if not scored:
-        return None, 0.0
-
-    # Piu' fonti prima, poi piu' titoli coperti, poi keyword piu' specifica, poi piu' corta.
-    scored = [c for c in scored if len(c[6]) <= max_len]
-    if not scored:
-        return None, 0.0
-    scored.sort(
-        key=lambda x: (-x[0], -x[1], -x[2], len(x[6]), -x[3], x[5])
-    )
-    usati = nomi_gia_usati or set()
-
-    # Scegli la prima etichetta non già assegnata a un'altra riga
-    best_idx = -1
-    for idx_c, cand in enumerate(scored):
-        if cand[6] not in usati:
-            best_idx = idx_c
-            break
-    if best_idx < 0:
-        return None, 0.0
-
-    best_score, best_cov = scored[best_idx][3], scored[best_idx][1]
-    best_label = scored[best_idx][6]
-    second_label: str | None = None
-    for cand2 in scored[best_idx + 1:]:
-        label2, score2 = cand2[6], cand2[3]
-        if label2 == best_label or label2 in usati:
-            continue
-        if score2 >= sec_ratio * best_score:
-            composto = f"{best_label}{NAMING_SEPARATORE}{label2}"
-            if composto not in usati and len(composto) <= max_len:
-                second_label = label2
-                break
-
-    nome = f"{best_label}{NAMING_SEPARATORE}{second_label}" if second_label else best_label
-    if diag is not None:
-        diag.update(
-            {
-                "regola": "keyword",
-                "keyword": scored[best_idx][5],
-                "etichetta": best_label,
-                "copertura": round(best_cov, 3),
-                "n_titoli": n_tit,
-                "fonti": "semi+titoli" if scored[best_idx][0] else "titoli",
-                "idf": round(float(scored[best_idx][2]), 3),
-            }
-        )
-    return nome, round(best_cov, 3)
+    wx, wy = _parole(x), _parole(y)
+    if not wx or not wy:
+        return False
+    teste = {wx[0], wy[0]}
+    return bool((set(wx) & set(wy)) - teste)

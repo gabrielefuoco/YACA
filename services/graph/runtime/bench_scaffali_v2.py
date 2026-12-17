@@ -49,6 +49,7 @@ import scipy.sparse as sp
 from graph import canon as K
 from graph import parametri as P
 import graph.interessi as I
+from graph.interessi import FONTI_NOMINATE
 from graph.runtime import metro as M
 from graph.runtime.engine import Engine
 
@@ -159,8 +160,11 @@ def metriche_qualita_righe(
                               sul numero di semi del profilo. Target: > 65%.
       `mean_seeds_per_cluster` semi medi per riga, sulle sole righe con >= 2 semi. Una mini-riga
                               non e' un cluster e non deve abbassare (ne' alzare) la media.
-      `named_cluster_rate`    % di cluster veri con `nome_fonte` in keyword/tassonomia: quanto
-                              spesso un interesse ha un NOME vero invece del ripiego.
+      `named_cluster_rate`    % di cluster veri con `nome_fonte` in `FONTI_NOMINATE` (tema,
+                              tassonomia, saga, keyword): quanto spesso un interesse ha un NOME
+                              vero invece del ripiego. Prima l'elenco era letterale
+                              (`keyword`/`tassonomia`), e dal ticket 04 i nomi arrivano da `tema`:
+                              in produzione questa metrica misurava 0%.
 
     Una configurazione senza shelf (POP-ONLY, RAND-CLUST) passa `None` e i quattro indici restano
     non disponibili: uno zero disegnato e' peggio di un trattino.
@@ -187,7 +191,7 @@ def metriche_qualita_righe(
     n_named = sum(
         1
         for i in cluster_idx
-        if str(_field(righe[i], "nome_fonte", "")) in ("keyword", "tassonomia")
+        if str(_field(righe[i], "nome_fonte", "")) in FONTI_NOMINATE
     )
     denom_semi = max(int(n_semi_profilo), 1)
     return {
@@ -288,19 +292,31 @@ def _field(obj: Any, name: str, default: Any = "") -> Any:
 
 
 def metriche_naming(shelves: Sequence[Any]) -> dict[str, float]:
-    """Diagnostica automatica del naming sull'output finale servito."""
+    """Diagnostica automatica del naming sull'output finale servito.
+
+    `pct_fallback` NON e' piu' `n - kw - tax` (ticket 11, D4): quell'aritmetica contava come
+    fallback tutte le fonti che non fossero le due vecchie, cioe' `tema` e `saga`, e in produzione
+    dava `pct_fallback` = 100% e `named_cluster_rate` = 0%. Adesso il nome del fallback si guarda
+    in faccia, e `pct_tema` dice quanta parte del naming arriva dal tema (la fonte del ticket 04).
+    """
     if not shelves:
-        return {"pct_kw": 0.0, "pct_tax": 0.0, "pct_fallback": 0.0, "has_dup_name": 0.0}
+        return {"pct_tema": 0.0, "pct_kw": 0.0, "pct_tax": 0.0, "pct_fallback": 0.0,
+                "has_dup_name": 0.0}
     n = len(shelves)
-    n_kw = sum(1 for s in shelves if _field(s, "nome_fonte", "") == "keyword")
-    n_tax = sum(1 for s in shelves if _field(s, "nome_fonte", "") == "tassonomia")
-    n_fb = n - n_kw - n_tax
+    conteggio = {fonte: 0 for fonte in FONTI_NOMINATE}
+    for s in shelves:
+        fonte = str(_field(s, "nome_fonte", ""))
+        if fonte in conteggio:
+            conteggio[fonte] += 1
+    n_nominate = sum(conteggio.values())
     nomi = [str(_field(s, "nome_display", None) or _field(s, "nome", "")) for s in shelves]
     has_dup = 1.0 if len(set(nomi)) < len(nomi) else 0.0
     return {
-        "pct_kw": n_kw / n,
-        "pct_tax": n_tax / n,
-        "pct_fallback": n_fb / n,
+        "pct_tema": conteggio.get("tema", 0) / n,
+        "pct_kw": conteggio.get("keyword", 0) / n,
+        "pct_tax": conteggio.get("tassonomia", 0) / n,
+        "pct_saga": conteggio.get("saga", 0) / n,
+        "pct_fallback": (n - n_nominate) / n,
         "has_dup_name": has_dup,
     }
 

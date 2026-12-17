@@ -266,14 +266,15 @@ def test_i_semi_ignorati_contribuiscono_ma_non_mescolano_i_medium(engine):
 # ---------------------------------------------------------------- i nomi
 
 def test_una_sola_classifica_e_nessun_token_fuori_mappa():
-    """Le regole non hanno piu' un ordine fisso: vince chi copre piu' titoli, e nessun token
-    tecnico puo' finire nel nome.
+    """Senza un tema condiviso dai semi nessuna voce nomina, e nessun token tecnico entra nel nome.
 
-    Questo test affermava il contrario («la Regola 1 vince sulla tassonomia»). La revisione del
-    13/12/2026 ha chiesto una classifica unica: prima una keyword al 37% batteva una voce
-    tassonomica all'87% solo perche' stava piu' in alto nel codice. Sul caso
-    {House of the Dragon, Wonder Man} la conseguenza e' che «Supereroi» (5 titoli su 8 con
-    `based on comic`) precede «Marvel» (4 su 8): e' la copertura a decidere, non l'ordine.
+    RISCRITTO (ticket 04 di `tema-prima`). Prima questo test difendeva la «classifica unica» fra
+    tre congetture (keyword sui titoli, tassonomia calibrata, saga): sul caso {House of the Dragon,
+    Wonder Man} vinceva «Supereroi» perche' copriva 5 titoli su 8. Ma e' il caso A del banco: i due
+    semi non condividono NESSUNA keyword rara (dark fantasy/dragon contro workplace comedy/MCU), il
+    loro legame e' di pubblico. Con il nome = tema la risposta giusta e' l'astensione: nessuna voce
+    tassonomica puo' nominare una riga senza tema, e nessun token tecnico (`aftercreditsstinger`)
+    compare nel nome.
     """
     from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster
 
@@ -297,10 +298,16 @@ def test_una_sola_classifica_e_nessun_token_fuori_mappa():
     }
     kw_idf = {"marvel cinematic universe (mcu)": 6.63, "based on comic": 4.46}
     nome, fonte, conf, entry = assegna_etichetta_cluster(ev, TASSONOMIA_36, kw_idf=kw_idf)
-    assert fonte == "tassonomia", "5/8 titoli con `based on comic` battono 4/8 con MCU"
-    assert nome == "Supereroi"
+    assert fonte == "perche_hai_visto", "senza tema i titoli in testa non nominano piu'"
     assert "aftercreditsstinger" not in nome
-    assert conf >= 0.50
+    assert conf == 0.0 and entry is None
+
+    # Con un tema condiviso (`based on comic`) la voce tassonomica che lo contiene nomina.
+    ev_tema = dict(ev, tema=(("based on comic", 2, 0, 4.46),))
+    nome_t, fonte_t, conf_t, entry_t = assegna_etichetta_cluster(ev_tema, TASSONOMIA_36, kw_idf=kw_idf)
+    assert fonte_t == "tassonomia"
+    assert nome_t == "Supereroi"
+    assert conf_t >= 0.50
 
 
 def test_astensione_quando_nessuna_keyword_e_dominante():
@@ -343,6 +350,8 @@ def test_astensione_quando_nessuna_keyword_e_dominante():
         "repr_seeds": ["Flow", "Il robot selvaggio"],
         "is_piccolo": True,
         "titoli_kws": [{"3d animation"}] * 2,  # solo 2 titoli (< minimo 3): Regola 1 si astiene
+        # Il tema c'e' e i due semi lo condividono: e' quello che fa nominare (ticket 04).
+        "tema": (("3d animation", 2, 0, 4.23),),
     }
     nome2, fonte2, conf2, entry2 = assegna_etichetta_cluster(
         ev_2_su_2,
@@ -528,8 +537,14 @@ def test_caso_2026_e_bmovie_spenti_su_profilo_reale(engine):
 
     for spurio in ("Mortal Kombat II", "TRON: Ares", "Rebel Moon"):
         assert not any(spurio.lower() in n.lower() for n in top5_nomi), f"{spurio} ancora in top-5: {top5_nomi}"
+    # TICKET 34 — la riga servita non e' piu' lunga 59 titoli (con i FALSE oltre il ventesimo
+    # slot): la testa e' il prefisso ottimo `L*` (<= 20) piu' la coda dei soli TRUE, quindi la
+    # posizione 20 non e' piu' un confine di prodotto. Il controllo resta sulla testa VISIBILE
+    # della riga (i primi 12 titoli): *I dominatori dell'universo* e' un titolo confermato TRUE
+    # (porta `superhero`) e sta in coda — non nei primi 12.
+    top12_nomi = top20_nomi[:12]
     for bmovie in ("Masters of the Universe", "I dominatori dell'universo"):
-        assert not any(bmovie.lower() in n.lower() for n in top20_nomi), f"{bmovie} ancora in top-20: {top20_nomi}"
+        assert not any(bmovie.lower() in n.lower() for n in top12_nomi), f"{bmovie} ancora in testa: {top12_nomi}"
 
 
 def test_calibrazione_adatta_head_share_a_utente(engine):

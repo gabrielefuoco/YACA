@@ -1,0 +1,1606 @@
+[
+ {
+  "id": 0,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «anime»: 🏮 Solo Anime + 🎄 Natale & Halloween",
+  "bacino": 1110,
+  "cataloghi": [
+   {
+    "nome": "MAPPA",
+    "id": "preset_studio_mappa"
+   },
+   {
+    "nome": "Horror di Natale",
+    "id": "preset_christmas_horror"
+   },
+   {
+    "nome": "Natale in famiglia",
+    "id": "preset_christmas_family"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   },
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Commedie di Halloween",
+    "id": "preset_halloween_comedies"
+   },
+   {
+    "nome": "Anime: soprannaturale",
+    "id": "preset_anime_supernatural"
+   }
+  ]
+ },
+ {
+  "id": 1,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «anime»: 🏮 Solo Anime + 🎄 Natale & Halloween",
+  "bacino": 2970,
+  "cataloghi": [
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   },
+   {
+    "nome": "Anime: militare",
+    "id": "preset_anime_military"
+   },
+   {
+    "nome": "Anime: idol & musica",
+    "id": "preset_anime_idol"
+   },
+   {
+    "nome": "Madhouse",
+    "id": "preset_studio_madhouse"
+   },
+   {
+    "nome": "Anime anni 2010",
+    "id": "preset_anime_10s"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   },
+   {
+    "nome": "Anime: ecchi & harem",
+    "id": "preset_anime_ecchi"
+   },
+   {
+    "nome": "Natale in famiglia",
+    "id": "preset_christmas_family"
+   },
+   {
+    "nome": "Film anime anni 2010",
+    "id": "preset_anime_movies_10s"
+   },
+   {
+    "nome": "Anime: mahou shoujo",
+    "id": "preset_anime_mahou_shoujo"
+   }
+  ]
+ },
+ {
+  "id": 2,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «commedia»: 🍿 Serata Leggera & Risate + 💕 Romantico",
+  "bacino": 6023,
+  "cataloghi": [
+   {
+    "nome": "Commedie cupe",
+    "id": "preset_dark_comedy"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   },
+   {
+    "nome": "Romantici piccanti",
+    "id": "preset_romantic_spicy"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   }
+  ]
+ },
+ {
+  "id": 3,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «anime»: 🏮 Solo Anime + 🎄 Natale & Halloween",
+  "bacino": 3235,
+  "cataloghi": [
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Anime: commedie",
+    "id": "preset_anime_comedy"
+   },
+   {
+    "nome": "Anime: magia",
+    "id": "preset_anime_magic"
+   },
+   {
+    "nome": "Kyoto Animation",
+    "id": "preset_studio_kyoani"
+   },
+   {
+    "nome": "Anime anni 2010",
+    "id": "preset_anime_10s"
+   },
+   {
+    "nome": "Film anime anni 2020",
+    "id": "preset_anime_movies_20s"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Commedie di Halloween",
+    "id": "preset_halloween_comedies"
+   }
+  ]
+ },
+ {
+  "id": 4,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «anime»: 🏮 Solo Anime + 🎄 Natale & Halloween",
+  "bacino": 957,
+  "cataloghi": [
+   {
+    "nome": "Anime: giochi",
+    "id": "preset_anime_game"
+   },
+   {
+    "nome": "Anime: magia",
+    "id": "preset_anime_magic"
+   },
+   {
+    "nome": "Anime: samurai",
+    "id": "preset_anime_samurai"
+   },
+   {
+    "nome": "Shaft",
+    "id": "preset_studio_shaft"
+   },
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   },
+   {
+    "nome": "Halloween horror",
+    "id": "preset_halloween_horror"
+   },
+   {
+    "nome": "Anime: fantascienza",
+    "id": "preset_anime_scifi"
+   }
+  ]
+ },
+ {
+  "id": 5,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «commedia»: 🍿 Serata Leggera & Risate + 💕 Romantico",
+  "bacino": 2819,
+  "cataloghi": [
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Commedie cupe",
+    "id": "preset_dark_comedy"
+   },
+   {
+    "nome": "Commedie horror",
+    "id": "preset_horror_comedy"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   },
+   {
+    "nome": "Romantici piccanti",
+    "id": "preset_romantic_spicy"
+   }
+  ]
+ },
+ {
+  "id": 6,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «anime»: 🏮 Solo Anime + 🎄 Natale & Halloween",
+  "bacino": 2254,
+  "cataloghi": [
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Film anime anni 2010",
+    "id": "preset_anime_movies_10s"
+   },
+   {
+    "nome": "Anime: horror",
+    "id": "preset_anime_horror"
+   },
+   {
+    "nome": "MAPPA",
+    "id": "preset_studio_mappa"
+   },
+   {
+    "nome": "Anime: romantici",
+    "id": "preset_anime_romance"
+   },
+   {
+    "nome": "Anime: commedie",
+    "id": "preset_anime_comedy"
+   },
+   {
+    "nome": "Anime: ecchi & harem",
+    "id": "preset_anime_ecchi"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Kyoto Animation",
+    "id": "preset_studio_kyoani"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   }
+  ]
+ },
+ {
+  "id": 7,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «commedia»: 🍿 Serata Leggera & Risate + 💕 Romantico",
+  "bacino": 6549,
+  "cataloghi": [
+   {
+    "nome": "Amori proibiti e triangoli",
+    "id": "preset_romantic_forbidden"
+   },
+   {
+    "nome": "Commedie cupe",
+    "id": "preset_dark_comedy"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   },
+   {
+    "nome": "Commedie horror",
+    "id": "preset_horror_comedy"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Romantici piccanti",
+    "id": "preset_romantic_spicy"
+   }
+  ]
+ },
+ {
+  "id": 8,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «classici»: 🕰️ Classici Eterni + 📚 Tratti da Libri",
+  "bacino": 10169,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri (Film)",
+    "id": "preset_libri_film"
+   },
+   {
+    "nome": "Commedie classiche",
+    "id": "preset_classici_commedie"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   },
+   {
+    "nome": "Fantascienza e fantasy classici",
+    "id": "preset_classici_scifi_fantasy"
+   },
+   {
+    "nome": "Film muti",
+    "id": "preset_classici_muti"
+   },
+   {
+    "nome": "Western classici",
+    "id": "preset_classici_western"
+   },
+   {
+    "nome": "Film noir",
+    "id": "preset_classici_noir"
+   },
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   }
+  ]
+ },
+ {
+  "id": 9,
+  "gruppo": "congruo",
+  "etichetta": "famiglia «commedia»: 🍿 Serata Leggera & Risate + 💕 Romantico",
+  "bacino": 6549,
+  "cataloghi": [
+   {
+    "nome": "Amori proibiti e triangoli",
+    "id": "preset_romantic_forbidden"
+   },
+   {
+    "nome": "Commedie horror",
+    "id": "preset_horror_comedy"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Romantici piccanti",
+    "id": "preset_romantic_spicy"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   },
+   {
+    "nome": "Commedie cupe",
+    "id": "preset_dark_comedy"
+   }
+  ]
+ },
+ {
+  "id": 10,
+  "gruppo": "misto",
+  "etichetta": "📚 Tratti da Libri + 3-5 cataloghi casuali",
+  "bacino": 1377,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   },
+   {
+    "nome": "Tratti da libri (Serie)",
+    "id": "preset_libri_serie"
+   },
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Horror di Natale",
+    "id": "preset_christmas_horror"
+   },
+   {
+    "nome": "Commedie LGBTQ+",
+    "id": "preset_lgbtq_comedy"
+   }
+  ]
+ },
+ {
+  "id": 11,
+  "gruppo": "misto",
+  "etichetta": "🏮 Solo Anime + 3-5 cataloghi casuali",
+  "bacino": 1787,
+  "cataloghi": [
+   {
+    "nome": "Anime: ecchi & harem",
+    "id": "preset_anime_ecchi"
+   },
+   {
+    "nome": "Anime: mahou shoujo",
+    "id": "preset_anime_mahou_shoujo"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Anime: samurai",
+    "id": "preset_anime_samurai"
+   },
+   {
+    "nome": "Horror di culto",
+    "id": "preset_cult_horror"
+   },
+   {
+    "nome": "Tratti da videogiochi (Serie)",
+    "id": "preset_videogame_series"
+   },
+   {
+    "nome": "Epoca e costume (Serie)",
+    "id": "preset_epoca_serie"
+   },
+   {
+    "nome": "Film di guerra classici",
+    "id": "preset_classici_guerra"
+   }
+  ]
+ },
+ {
+  "id": 12,
+  "gruppo": "misto",
+  "etichetta": "🏮 Solo Anime + 3-5 cataloghi casuali",
+  "bacino": 7788,
+  "cataloghi": [
+   {
+    "nome": "Madhouse",
+    "id": "preset_studio_madhouse"
+   },
+   {
+    "nome": "Anime: fantascienza",
+    "id": "preset_anime_scifi"
+   },
+   {
+    "nome": "Film anime anni 2020",
+    "id": "preset_anime_movies_20s"
+   },
+   {
+    "nome": "Anime: horror",
+    "id": "preset_anime_horror"
+   },
+   {
+    "nome": "Commedie classiche",
+    "id": "preset_classici_commedie"
+   },
+   {
+    "nome": "Horror adolescenziale",
+    "id": "preset_teen_horror"
+   },
+   {
+    "nome": "Film sulla boxe",
+    "id": "preset_boxing_movies"
+   },
+   {
+    "nome": "Alieni",
+    "id": "preset_aliens"
+   },
+   {
+    "nome": "Fantascienza horror",
+    "id": "preset_scifi_horror"
+   }
+  ]
+ },
+ {
+  "id": 13,
+  "gruppo": "misto",
+  "etichetta": "🕰️ Classici Eterni + 3-5 cataloghi casuali",
+  "bacino": 10660,
+  "cataloghi": [
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   },
+   {
+    "nome": "Thriller classici",
+    "id": "preset_classici_thriller"
+   },
+   {
+    "nome": "Film noir",
+    "id": "preset_classici_noir"
+   },
+   {
+    "nome": "Anime anni 2020",
+    "id": "preset_anime_20s"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Film)",
+    "id": "preset_lgbtq_movies"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   }
+  ]
+ },
+ {
+  "id": 14,
+  "gruppo": "misto",
+  "etichetta": "🌍 Cinema dal Mondo + 3-5 cataloghi casuali",
+  "bacino": 3750,
+  "cataloghi": [
+   {
+    "nome": "Cinema latinoamericano",
+    "id": "preset_cinema_latinoamericano"
+   },
+   {
+    "nome": "Cinema giapponese",
+    "id": "preset_cinema_giapponese"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Commedie horror",
+    "id": "preset_horror_comedy"
+   },
+   {
+    "nome": "Anime: fantascienza",
+    "id": "preset_anime_scifi"
+   },
+   {
+    "nome": "Concerti e live",
+    "id": "preset_concerts_live"
+   }
+  ]
+ },
+ {
+  "id": 15,
+  "gruppo": "misto",
+  "etichetta": "📚 Tratti da Libri + 3-5 cataloghi casuali",
+  "bacino": 4514,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   },
+   {
+    "nome": "Tratti da libri (Film)",
+    "id": "preset_libri_film"
+   },
+   {
+    "nome": "Tratti da libri (Serie)",
+    "id": "preset_libri_serie"
+   },
+   {
+    "nome": "Epoca e costume (Serie)",
+    "id": "preset_epoca_serie"
+   },
+   {
+    "nome": "Cinema latinoamericano",
+    "id": "preset_cinema_latinoamericano"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   }
+  ]
+ },
+ {
+  "id": 16,
+  "gruppo": "misto",
+  "etichetta": "📚 Tratti da Libri + 3-5 cataloghi casuali",
+  "bacino": 2230,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri (Serie)",
+    "id": "preset_libri_serie"
+   },
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   },
+   {
+    "nome": "Romantici LGBTQ+",
+    "id": "preset_lgbtq_romance"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   },
+   {
+    "nome": "Concerti e live",
+    "id": "preset_concerts_live"
+   }
+  ]
+ },
+ {
+  "id": 17,
+  "gruppo": "misto",
+  "etichetta": "💕 Romantico + 3-5 cataloghi casuali",
+  "bacino": 6299,
+  "cataloghi": [
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Amori proibiti e triangoli",
+    "id": "preset_romantic_forbidden"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Romantici piccanti",
+    "id": "preset_romantic_spicy"
+   },
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Shaft",
+    "id": "preset_studio_shaft"
+   },
+   {
+    "nome": "Anime: giochi",
+    "id": "preset_anime_game"
+   },
+   {
+    "nome": "Fantascienza horror",
+    "id": "preset_scifi_horror"
+   }
+  ]
+ },
+ {
+  "id": 18,
+  "gruppo": "misto",
+  "etichetta": "🌍 Cinema dal Mondo + 3-5 cataloghi casuali",
+  "bacino": 18186,
+  "cataloghi": [
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Cinema britannico",
+    "id": "preset_cinema_british"
+   },
+   {
+    "nome": "Cinema russo e sovietico",
+    "id": "preset_cinema_russo"
+   },
+   {
+    "nome": "Cinema giapponese",
+    "id": "preset_cinema_giapponese"
+   },
+   {
+    "nome": "Commedie cupe",
+    "id": "preset_dark_comedy"
+   },
+   {
+    "nome": "Film noir",
+    "id": "preset_classici_noir"
+   },
+   {
+    "nome": "Film anime anni 2010",
+    "id": "preset_anime_movies_10s"
+   }
+  ]
+ },
+ {
+  "id": 19,
+  "gruppo": "misto",
+  "etichetta": "📚 Tratti da Libri + 3-5 cataloghi casuali",
+  "bacino": 18160,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri (Serie)",
+    "id": "preset_libri_serie"
+   },
+   {
+    "nome": "Tratti da libri (Film)",
+    "id": "preset_libri_film"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   },
+   {
+    "nome": "Cinema britannico",
+    "id": "preset_cinema_british"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Halloween horror",
+    "id": "preset_halloween_horror"
+   },
+   {
+    "nome": "Fantascienza e fantasy classici",
+    "id": "preset_classici_scifi_fantasy"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   }
+  ]
+ },
+ {
+  "id": 20,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 2734,
+  "cataloghi": [
+   {
+    "nome": "Storie LGBTQ+ (Serie)",
+    "id": "preset_lgbtq_series"
+   },
+   {
+    "nome": "Fede e spiritualità",
+    "id": "preset_faith_spirituality"
+   },
+   {
+    "nome": "Anime: samurai",
+    "id": "preset_anime_samurai"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   },
+   {
+    "nome": "Alieni",
+    "id": "preset_aliens"
+   },
+   {
+    "nome": "Cinema mediorientale",
+    "id": "preset_cinema_mediorientale"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Anime: storico",
+    "id": "preset_anime_historical"
+   },
+   {
+    "nome": "Anime: idol & musica",
+    "id": "preset_anime_idol"
+   }
+  ]
+ },
+ {
+  "id": 21,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 2851,
+  "cataloghi": [
+   {
+    "nome": "Anime: drammatici",
+    "id": "preset_anime_drama"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Film)",
+    "id": "preset_lgbtq_movies"
+   },
+   {
+    "nome": "Anime: magia",
+    "id": "preset_anime_magic"
+   },
+   {
+    "nome": "Anime: giochi",
+    "id": "preset_anime_game"
+   },
+   {
+    "nome": "Anime: horror",
+    "id": "preset_anime_horror"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Cinema giapponese",
+    "id": "preset_cinema_giapponese"
+   },
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   }
+  ]
+ },
+ {
+  "id": 22,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 8956,
+  "cataloghi": [
+   {
+    "nome": "Cinema giapponese",
+    "id": "preset_cinema_giapponese"
+   },
+   {
+    "nome": "Drammi LGBTQ+",
+    "id": "preset_lgbtq_drama"
+   },
+   {
+    "nome": "Romantici LGBTQ+",
+    "id": "preset_lgbtq_romance"
+   },
+   {
+    "nome": "Commedie classiche",
+    "id": "preset_classici_commedie"
+   },
+   {
+    "nome": "Anime anni 2020",
+    "id": "preset_anime_20s"
+   },
+   {
+    "nome": "Anime: militare",
+    "id": "preset_anime_military"
+   },
+   {
+    "nome": "Fede e spiritualità",
+    "id": "preset_faith_spirituality"
+   },
+   {
+    "nome": "Anime: ecchi & harem",
+    "id": "preset_anime_ecchi"
+   },
+   {
+    "nome": "Film sul calcio",
+    "id": "preset_football_movies"
+   }
+  ]
+ },
+ {
+  "id": 23,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 4144,
+  "cataloghi": [
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   },
+   {
+    "nome": "Storie sataniche",
+    "id": "preset_satanic_stories"
+   },
+   {
+    "nome": "Romantici LGBTQ+",
+    "id": "preset_lgbtq_romance"
+   },
+   {
+    "nome": "Anime anni 2010",
+    "id": "preset_anime_10s"
+   },
+   {
+    "nome": "Film noir",
+    "id": "preset_classici_noir"
+   },
+   {
+    "nome": "Halloween horror",
+    "id": "preset_halloween_horror"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Cinema mediorientale",
+    "id": "preset_cinema_mediorientale"
+   },
+   {
+    "nome": "Anime: samurai",
+    "id": "preset_anime_samurai"
+   }
+  ]
+ },
+ {
+  "id": 24,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 3947,
+  "cataloghi": [
+   {
+    "nome": "Anime: storico",
+    "id": "preset_anime_historical"
+   },
+   {
+    "nome": "Film noir",
+    "id": "preset_classici_noir"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Serie)",
+    "id": "preset_lgbtq_series"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Anime: romantici",
+    "id": "preset_anime_romance"
+   },
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "Fantascienza thriller",
+    "id": "preset_scifi_thriller"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   },
+   {
+    "nome": "Anime: mahou shoujo",
+    "id": "preset_anime_mahou_shoujo"
+   }
+  ]
+ },
+ {
+  "id": 25,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 9206,
+  "cataloghi": [
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   },
+   {
+    "nome": "Halloween horror",
+    "id": "preset_halloween_horror"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Thriller classici",
+    "id": "preset_classici_thriller"
+   },
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   }
+  ]
+ },
+ {
+  "id": 26,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 2827,
+  "cataloghi": [
+   {
+    "nome": "Fede e spiritualità",
+    "id": "preset_faith_spirituality"
+   },
+   {
+    "nome": "Madhouse",
+    "id": "preset_studio_madhouse"
+   },
+   {
+    "nome": "Anime: romantici",
+    "id": "preset_anime_romance"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Cinema mediorientale",
+    "id": "preset_cinema_mediorientale"
+   },
+   {
+    "nome": "Film anime anni 2010",
+    "id": "preset_anime_movies_10s"
+   },
+   {
+    "nome": "Film sul calcio",
+    "id": "preset_football_movies"
+   },
+   {
+    "nome": "Cinema russo e sovietico",
+    "id": "preset_cinema_russo"
+   },
+   {
+    "nome": "Horror adolescenziale",
+    "id": "preset_teen_horror"
+   }
+  ]
+ },
+ {
+  "id": 27,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 1192,
+  "cataloghi": [
+   {
+    "nome": "Anime: soprannaturale",
+    "id": "preset_anime_supernatural"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   },
+   {
+    "nome": "Romantici di Natale",
+    "id": "preset_christmas_romance"
+   },
+   {
+    "nome": "Satira",
+    "id": "preset_satire"
+   },
+   {
+    "nome": "Storie sataniche",
+    "id": "preset_satanic_stories"
+   },
+   {
+    "nome": "Anime: militare",
+    "id": "preset_anime_military"
+   }
+  ]
+ },
+ {
+  "id": 28,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 3150,
+  "cataloghi": [
+   {
+    "nome": "Tratti da libri (Serie)",
+    "id": "preset_libri_serie"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Anime: giochi",
+    "id": "preset_anime_game"
+   },
+   {
+    "nome": "Drammi LGBTQ+",
+    "id": "preset_lgbtq_drama"
+   },
+   {
+    "nome": "Fantascienza thriller",
+    "id": "preset_scifi_thriller"
+   },
+   {
+    "nome": "Kyoto Animation",
+    "id": "preset_studio_kyoani"
+   },
+   {
+    "nome": "Film anime anni 2010",
+    "id": "preset_anime_movies_10s"
+   },
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   }
+  ]
+ },
+ {
+  "id": 29,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 4279,
+  "cataloghi": [
+   {
+    "nome": "Fantascienza thriller",
+    "id": "preset_scifi_thriller"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Horror adolescenziale",
+    "id": "preset_teen_horror"
+   },
+   {
+    "nome": "Tratti da libri (Film)",
+    "id": "preset_libri_film"
+   },
+   {
+    "nome": "Anime: romantici",
+    "id": "preset_anime_romance"
+   },
+   {
+    "nome": "Alieni",
+    "id": "preset_aliens"
+   },
+   {
+    "nome": "Storie sataniche",
+    "id": "preset_satanic_stories"
+   }
+  ]
+ },
+ {
+  "id": 30,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 2292,
+  "cataloghi": [
+   {
+    "nome": "Soap & telenovele",
+    "id": "preset_soap_operas"
+   },
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   },
+   {
+    "nome": "Anime: mistero",
+    "id": "preset_anime_mystery"
+   },
+   {
+    "nome": "Anime: drammatici",
+    "id": "preset_anime_drama"
+   },
+   {
+    "nome": "Western classici",
+    "id": "preset_classici_western"
+   },
+   {
+    "nome": "Kyoto Animation",
+    "id": "preset_studio_kyoani"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Anime: horror",
+    "id": "preset_anime_horror"
+   }
+  ]
+ },
+ {
+  "id": 31,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 5069,
+  "cataloghi": [
+   {
+    "nome": "Film di gangster",
+    "id": "preset_gangster_movies"
+   },
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Anime: fantascienza",
+    "id": "preset_anime_scifi"
+   },
+   {
+    "nome": "Anime anni 2010",
+    "id": "preset_anime_10s"
+   },
+   {
+    "nome": "Fantascienza thriller",
+    "id": "preset_scifi_thriller"
+   },
+   {
+    "nome": "Film sulla musica",
+    "id": "preset_music_films"
+   },
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   }
+  ]
+ },
+ {
+  "id": 32,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 2916,
+  "cataloghi": [
+   {
+    "nome": "Bones",
+    "id": "preset_studio_bones"
+   },
+   {
+    "nome": "Anime: magia",
+    "id": "preset_anime_magic"
+   },
+   {
+    "nome": "Anime: soprannaturale",
+    "id": "preset_anime_supernatural"
+   },
+   {
+    "nome": "Film di guerra classici",
+    "id": "preset_classici_guerra"
+   },
+   {
+    "nome": "Madhouse",
+    "id": "preset_studio_madhouse"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Parodia e spoof",
+    "id": "preset_parody_spoof"
+   }
+  ]
+ },
+ {
+  "id": 33,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 3079,
+  "cataloghi": [
+   {
+    "nome": "Amori proibiti e triangoli",
+    "id": "preset_romantic_forbidden"
+   },
+   {
+    "nome": "Shaft",
+    "id": "preset_studio_shaft"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Film)",
+    "id": "preset_lgbtq_movies"
+   },
+   {
+    "nome": "Epoca e costume (Film)",
+    "id": "preset_epoca_film"
+   },
+   {
+    "nome": "Romantici LGBTQ+",
+    "id": "preset_lgbtq_romance"
+   },
+   {
+    "nome": "Horror di Natale",
+    "id": "preset_christmas_horror"
+   },
+   {
+    "nome": "Anime anni 2020",
+    "id": "preset_anime_20s"
+   },
+   {
+    "nome": "Film sul calcio",
+    "id": "preset_football_movies"
+   }
+  ]
+ },
+ {
+  "id": 34,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 1834,
+  "cataloghi": [
+   {
+    "nome": "Halloween per famiglie",
+    "id": "preset_halloween_family"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Serie)",
+    "id": "preset_lgbtq_series"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Anime: mahou shoujo",
+    "id": "preset_anime_mahou_shoujo"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Cinema mediorientale",
+    "id": "preset_cinema_mediorientale"
+   },
+   {
+    "nome": "Anime: commedie",
+    "id": "preset_anime_comedy"
+   }
+  ]
+ },
+ {
+  "id": 35,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 17961,
+  "cataloghi": [
+   {
+    "nome": "Anime: soprannaturale",
+    "id": "preset_anime_supernatural"
+   },
+   {
+    "nome": "Drammi LGBTQ+",
+    "id": "preset_lgbtq_drama"
+   },
+   {
+    "nome": "Cinema britannico",
+    "id": "preset_cinema_british"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Serie)",
+    "id": "preset_lgbtq_series"
+   },
+   {
+    "nome": "Madhouse",
+    "id": "preset_studio_madhouse"
+   }
+  ]
+ },
+ {
+  "id": 36,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 3459,
+  "cataloghi": [
+   {
+    "nome": "Film sulla musica",
+    "id": "preset_music_films"
+   },
+   {
+    "nome": "Anime: mistero",
+    "id": "preset_anime_mystery"
+   },
+   {
+    "nome": "Commedie di Halloween",
+    "id": "preset_halloween_comedies"
+   },
+   {
+    "nome": "Shaft",
+    "id": "preset_studio_shaft"
+   },
+   {
+    "nome": "Western classici",
+    "id": "preset_classici_western"
+   },
+   {
+    "nome": "Tratti da libri per bambini",
+    "id": "preset_libri_bambini"
+   },
+   {
+    "nome": "Storie LGBTQ+ (Film)",
+    "id": "preset_lgbtq_movies"
+   },
+   {
+    "nome": "Cinema est-europeo",
+    "id": "preset_cinema_est_europeo"
+   },
+   {
+    "nome": "Soap & telenovele",
+    "id": "preset_soap_operas"
+   },
+   {
+    "nome": "Film sulla boxe",
+    "id": "preset_boxing_movies"
+   }
+  ]
+ },
+ {
+  "id": 37,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 12735,
+  "cataloghi": [
+   {
+    "nome": "Drammi romantici",
+    "id": "preset_romantic_drama_series"
+   },
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Commedie di Natale",
+    "id": "preset_christmas_comedies"
+   },
+   {
+    "nome": "Anime: giochi",
+    "id": "preset_anime_game"
+   },
+   {
+    "nome": "Anime anni 2010",
+    "id": "preset_anime_10s"
+   },
+   {
+    "nome": "Commedie classiche",
+    "id": "preset_classici_commedie"
+   },
+   {
+    "nome": "MAPPA",
+    "id": "preset_studio_mappa"
+   },
+   {
+    "nome": "Thriller classici",
+    "id": "preset_classici_thriller"
+   },
+   {
+    "nome": "Anime: drammatici",
+    "id": "preset_anime_drama"
+   }
+  ]
+ },
+ {
+  "id": 38,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 19155,
+  "cataloghi": [
+   {
+    "nome": "Romantici stranieri",
+    "id": "preset_romantic_foreign"
+   },
+   {
+    "nome": "Amori proibiti e triangoli",
+    "id": "preset_romantic_forbidden"
+   },
+   {
+    "nome": "Anime: horror",
+    "id": "preset_anime_horror"
+   },
+   {
+    "nome": "Anime: parodia",
+    "id": "preset_anime_parody"
+   },
+   {
+    "nome": "Cinema britannico",
+    "id": "preset_cinema_british"
+   },
+   {
+    "nome": "Film anime anni 2020",
+    "id": "preset_anime_movies_20s"
+   },
+   {
+    "nome": "Cinema spagnolo",
+    "id": "preset_cinema_spagnolo"
+   },
+   {
+    "nome": "Natale in famiglia",
+    "id": "preset_christmas_family"
+   },
+   {
+    "nome": "Tratti da young adult",
+    "id": "preset_libri_ya"
+   },
+   {
+    "nome": "Film di guerra classici",
+    "id": "preset_classici_guerra"
+   }
+  ]
+ },
+ {
+  "id": 39,
+  "gruppo": "random",
+  "etichetta": "cataloghi casuali",
+  "bacino": 17211,
+  "cataloghi": [
+   {
+    "nome": "WIT Studio",
+    "id": "preset_studio_wit"
+   },
+   {
+    "nome": "Romantici LGBTQ+",
+    "id": "preset_lgbtq_romance"
+   },
+   {
+    "nome": "Horror di Natale",
+    "id": "preset_christmas_horror"
+   },
+   {
+    "nome": "Concerti e live",
+    "id": "preset_concerts_live"
+   },
+   {
+    "nome": "Cinema britannico",
+    "id": "preset_cinema_british"
+   },
+   {
+    "nome": "Thriller classici",
+    "id": "preset_classici_thriller"
+   },
+   {
+    "nome": "Halloween horror",
+    "id": "preset_halloween_horror"
+   }
+  ]
+ }
+]

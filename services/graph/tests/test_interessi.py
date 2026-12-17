@@ -76,12 +76,22 @@ def test_tassonomia_matching_anime_shonen():
         "repr_seeds": ["Dragon Ball Z", "Naruto", "Bleach"],
         "is_piccolo": False,
     }
-    nome, fonte, conf, entry = assegna_etichetta_cluster(evidence)
+    # RISCRITTO (ticket 04 di `tema-prima`): la tassonomia non nomina piu' una riga SENZA tema.
+    # Il tema `shounen` (condiviso dai semi) e' quello che la voce deve contenere per arricchire.
+    senza_tema = dict(evidence)
+    nome_fb, fonte_fb, _, _ = assegna_etichetta_cluster(senza_tema)
+    assert fonte_fb == "perche_hai_visto", "senza tema la tassonomia non concorre piu'"
+
+    # TICKET 48 (G13-2): `shounen` NON e' piu' un'etichetta della mappa (la demografia non
+    # nomina): il tema che arricchisce e' il genere d'azione (`martial arts`), come prima.
+    con_tema = dict(evidence, tema=(("martial arts", 6, 0, 5.9), ("shounen", 3, 1, 4.1)))
+    nome, fonte, conf, entry = assegna_etichetta_cluster(con_tema)
     assert fonte == "tassonomia"
-    assert nome == "Anime shōnen"
+    # TICKET 42: «Anime shōnen» e' rinominata «Anime d'azione» (demografia -> genere d'azione).
+    assert nome == "Anime d'azione"
     assert conf >= 0.50
     assert entry is not None
-    assert entry.nome == "Anime shōnen"
+    assert entry.nome == "Anime d'azione"
 
 
 def test_tassonomia_matching_period_drama():
@@ -103,7 +113,9 @@ def test_tassonomia_matching_period_drama():
         "repr_seeds": ["Downton Abbey", "The Forsytes", "Pride and Prejudice"],
         "is_piccolo": False,
     }
-    nome, fonte, conf, entry = assegna_etichetta_cluster(evidence)
+    # RISCRITTO (ticket 04 di `tema-prima`): serve un tema perche' una voce possa nominare.
+    con_tema = dict(evidence, tema=(("period drama", 4, 0, 5.1),))
+    nome, fonte, conf, entry = assegna_etichetta_cluster(con_tema)
     assert fonte == "tassonomia"
     assert nome == "Dramma d'epoca"
     assert conf >= 0.50
@@ -911,10 +923,16 @@ def test_minirighe_rispettano_budget_n_e_max_per_profilo(monkeypatch):
 # ==============================================================================
 
 def test_etichette_kw_mappa_curata_e_composizione():
-    """Verifica la mappa curata (40-60 voci), l'esclusione di STRUCTURAL_KEYWORDS e la composizione 1-2 kw."""
-    from graph.etichette_kw import ETICHETTE_KW, STRUCTURAL_KEYWORDS, nomina_da_keyword
+    """Verifica la mappa curata, l'esclusione di STRUCTURAL_KEYWORDS e la composizione 1-2 kw.
 
-    assert 40 <= len(ETICHETTE_KW) <= 60
+    RISCRITTO (ticket 01 di `tema-prima`): la mappa non e' piu' un abbellimento da 40-60 voci, e'
+    il vocabolario del prodotto (dal ticket 04 il nome di una riga E' il suo tema). Il limite
+    superiore serve solo a impedire che qualcuno ci riversi dentro il vocabolario intero (16.944
+    keyword): se cresce oltre 450 voci, la mappa ha smesso di essere curata.
+    """
+    from graph.etichette_kw import ETICHETTE_KW, STRUCTURAL_KEYWORDS
+
+    assert 300 <= len(ETICHETTE_KW) <= 450, f"mappa fuori misura: {len(ETICHETTE_KW)} voci"
     attese_strutturali = {
         "sequel", "prequel", "remake", "reboot", "spin off", "miniseries",
         "based on novel or book", "based on play or musical",
@@ -937,35 +955,12 @@ def test_etichette_kw_mappa_curata_e_composizione():
     ):
         assert k in ETICHETTE_KW
 
-    # 1. Keyword dominante: 15/20 `3d animation` batte nettamente `sequel` 6/20 -> nome singolo
-    titoli_flow = (
-        [{"3d animation", "aftercreditsstinger"}] * 9
-        + [{"3d animation", "sequel"}] * 6
-        + [set()] * 5
-    )
-    nome, cov = nomina_da_keyword(
-        titoli_flow,
-        kw_idf={"3d animation": 4.23, "sequel": 3.65},
-        top_titoli=20,
-    )
-    assert nome == "Animazione 3D"
-    assert cov == 0.75
-
-    # 1b. E09: di default si legge solo la TESTA (NAMING_KW_TOP_TITOLI=8); keyword nella coda non nominano
-    titoli_coda_marvel = (
-        [set()] * 8
-        + [{"marvel cinematic universe (mcu)", "based on comic"}] * 12
-    )
-    nome_coda, cov_coda = nomina_da_keyword(titoli_coda_marvel)
-    assert nome_coda is None and cov_coda == 0.0
-
-    # 2. Keyword fuori mappa ignorate anche al 100%
-    nome_none, cov_none = nomina_da_keyword([{"aftercreditsstinger", "woman director"}] * 20)
-    assert nome_none is None and cov_none == 0.0
-
-    # 3. Sotto il minimo di 3 titoli si astiene anche se 2/2 = 100%
-    nome_corto, _ = nomina_da_keyword([{"sitcom"}, {"sitcom"}])
-    assert nome_corto is None
+    # REGOLA 1 RITIRATA (ticket 12 + review 2B D3): `nomina_da_keyword` non esiste piu' — era
+    # codice di produzione morto, raggiungibile solo da questo test, ed era una SECONDA verita' sul
+    # naming (5 default locali) che poteva divergere dalla prima senza che nessuno lo vedesse. Le
+    # prove che difendeva (una keyword fuori mappa non nomina, la coda non nomina, sotto 3 titoli si
+    # astiene) sono difese dal tema: `tema_riga` ammette solo keyword in `ETICHETTE_KW` e la guardia
+    # conta 3 dei primi 5 titoli serviti.
 
 
 def test_regola_2_margine_e_confidenza():
@@ -1014,29 +1009,43 @@ def test_regola_2_margine_e_confidenza():
     assert fonte_hi == "perche_hai_visto"
 
 
-def test_scaffali_nomina_da_titoli_regola_1(monkeypatch):
-    """Verifica end-to-end offline che `scaffali()` usi i titoli di testa serviti per la Regola 1."""
+def test_scaffali_nomina_dal_tema_condiviso_dai_semi(monkeypatch):
+    """Il nome di una riga e' il TEMA dei suoi semi (ticket 04), non piu' una congettura sui titoli.
+
+    SOSTITUISCE `test_scaffali_nomina_da_titoli_regola_1`, che verificava la Regola 1 (nome dalle
+    keyword degli 8 titoli di testa): quella regola e' stata ritirata da `assegna_etichetta_cluster`
+    perche' era la congettura che il tema sostituisce. Qui si verifica la regola nuova end-to-end:
+    `3d animation` nei SEMI del cluster A -> la riga si chiama «Animazione 3D», con fonte `tema`.
+    """
     from graph import interessi as I
 
     eng, W_aff = _mondo_sintetico_minirighe(monkeypatch)
-    # Nel mondo sintetico: cluster A = nodi 0..3 -> candidati 30..54 (25 titoli).
-    # Assegniamo `3d animation` ai candidati 30..44 (tutti gli 8 titoli di testa) e nessuna keyword ai semi 0..3.
+    # Cluster A = nodi 0..3 -> candidati 30..54. Le keyword stanno sui SEMI 0..3: e' il tema.
     kw_names = ["3d animation", "aftercreditsstinger"]
     rows, cols, vals = [], [], []
+    for c in (0, 1, 2, 3):
+        rows.append(c)
+        cols.append(0)
+        vals.append(1.0)
     for c in range(30, 45):
         rows.extend([c, c])
         cols.extend([0, 1])
         vals.extend([1.0, 1.0])
     X_kw = sp.csr_matrix((vals, (rows, cols)), shape=(eng.n, len(kw_names)), dtype=np.float32)
     monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+    # `3d animation` e' rara: idf dichiarato (il canone finto ha 400 righe, l'idf vero non c'entra)
+    monkeypatch.setattr(I, "_idf_keywords", lambda X_kw: np.array([8.0, 0.5]))
+    monkeypatch.setattr(I, "_NOMINABILI_CACHE", None)
 
     semi = [{"key": f"movie:{100 + i}", "plays": 1.0, "eta_giorni": float(10 + i)} for i in range(8)]
     serviti = scaffali(eng, semi, n=8, medium="movie", W_aff=W_aff, cap=60)
-    assert len(serviti) == 2
     nomi_e_fonti = [(sh.nome, sh.nome_fonte) for sh in serviti]
-    assert ("Animazione 3D", "keyword") in nomi_e_fonti
-    # Il secondo cluster non ha keyword condivise -> fallback trasparente (la topologia resta intatta: 2 righe)
-    assert any(sh.nome_fonte == "perche_hai_visto" for sh in serviti)
+    # La riga del cluster A porta il tema nel nome. Puo' essere l'etichetta nuda («Animazione 3D»,
+    # fonte `tema`) oppure la voce tassonomica che CONTIENE il tema e lo arricchisce («Animazione
+    # per famiglie», il cui elenco comprende `3d animation`): e' il caso 3 del ticket 04.
+    assert ("Animazione 3D", "tema") in nomi_e_fonti or ("Animazione per famiglie", "tassonomia") in nomi_e_fonti, nomi_e_fonti
+    assert all(sh.nome_fonte != "perche_hai_visto" for sh in serviti
+               if not getattr(sh, "is_miniriga", False)), nomi_e_fonti
 
 
 # ==============================================================================
@@ -1855,160 +1864,6 @@ def test_split_cluster_misto_film_anime_e_live_action(monkeypatch):
 # 20. TEST GRAFO-V3: NAMING STABILE (STRUTTURALI, LIFT, ANCORAGGIO, DEDUPE) & WATCHLIST
 # ==============================================================================
 
-def test_naming_stabile_lift_ancoraggio_e_strutturali():
-    """Verifica esclusione STRUCTURAL_KEYWORDS, lift stratificato e ancoraggio ai semi."""
-    from graph.etichette_kw import (
-        STRUCTURAL_KEYWORDS,
-        nomina_da_keyword_stabile,
-        precalcola_bg_keyword_per_fascia,
-    )
-
-    # 1. Anche con mappa custom che contiene una keyword strutturale, viene scartata
-    nome_str, cov_str = nomina_da_keyword_stabile(
-        titoli_kws=[{"sequel", "based on novel or book"}] * 8,
-        titoli_fasce=[0] * 8,
-        seed_kws=[{"sequel"}],
-        medium="movie",
-        bg_per_fascia={("sequel", "movie", 0): 0.01},
-        mappa={"sequel": "Seguiti", "based on novel or book": "Tratto da un libro"},
-    )
-    assert nome_str is None and cov_str == 0.0
-    assert "sequel" in STRUCTURAL_KEYWORDS
-
-    # 2. Lift stratificato blocca una keyword banale nella fascia testa (bg=0.35 -> lift=1.43 < 2.5)
-    bg = {("thriller", "movie", 0): 0.35, ("heist", "movie", 0): 0.02}
-    nome_banale, _ = nomina_da_keyword_stabile(
-        titoli_kws=[{"thriller"}] * 4 + [set()] * 4,
-        titoli_fasce=[0] * 8,
-        seed_kws=[{"thriller"}],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome_banale is None
-
-    # 3. Ancoraggio ai semi: cov=3/8 (37.5% < 50%) accettata SOLO se presente in almeno 1 seme
-    titoli_3_su_8 = [{"heist"}] * 3 + [set()] * 5
-    nome_no_seed, _ = nomina_da_keyword_stabile(
-        titoli_kws=titoli_3_su_8,
-        titoli_fasce=[0] * 8,
-        seed_kws=[{"drama"}],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome_no_seed is None
-
-    nome_with_seed, cov_ws = nomina_da_keyword_stabile(
-        titoli_kws=titoli_3_su_8,
-        titoli_fasce=[0] * 8,
-        seed_kws=[{"heist"}],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome_with_seed == "Colpi e rapine"
-    assert cov_ws == 0.375
-
-    # 4. Senza seme passa comunque se cov >= 50% e lift >= 4.0
-    nome_strong_noseed, _ = nomina_da_keyword_stabile(
-        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
-        titoli_fasce=[0] * 8,
-        seed_kws=[set()],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome_strong_noseed == "Colpi e rapine"
-
-    # 5. precalcola_bg_keyword_per_fascia calcola correttamente le frequenze stratificate
-    X_syn = sp.csr_matrix(
-        [
-            [1.0, 0.0],
-            [1.0, 0.0],
-            [0.0, 1.0],
-            [0.0, 0.0],
-        ],
-        dtype=np.float32,
-    )
-    bg_calc = precalcola_bg_keyword_per_fascia(
-        X_syn,
-        ["heist", "sequel"],
-        {"heist": "Colpi e rapine"},
-        np.array([False, False, False, False]),
-        np.array([0, 0, 1, 1]),
-    )
-    assert ("heist", "movie", 0) in bg_calc
-    assert bg_calc[("heist", "movie", 0)] == pytest.approx(3.0 / 4.0)
-    assert all(k[0] != "sequel" for k in bg_calc)
-
-
-def test_naming_titoli_serviti_come_evidenza_primaria():
-    """E40: la Regola 1 giudica i TITOLI SERVIITI, e le due fonti (semi + titoli) si sommano.
-
-    Prima di E40 una keyword fuori dai semi pretendeva copertura >= 50% e lift >= 4.0, quindi una
-    riga tematica con keyword non presente nei semi restava «Perché hai visto X».
-    """
-    from graph.etichette_kw import NAMING_KW_COPERTURA_MIN, NAMING_KW_COPERTURA_TITOLI, nomina_da_keyword_stabile
-
-    assert NAMING_KW_COPERTURA_TITOLI == pytest.approx(0.40)
-    assert NAMING_KW_COPERTURA_TITOLI > NAMING_KW_COPERTURA_MIN
-    bg = {("heist", "movie", 0): 0.02, ("samurai", "series", 1): 0.01}
-
-    # 1. 5/8 = 62% dei titoli serviti senza nessun seme: la sola fonte «titoli» basta
-    nome, cov = nomina_da_keyword_stabile(
-        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
-        titoli_fasce=[0] * 8,
-        seed_kws=[set()],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome == "Colpi e rapine"
-    assert cov == pytest.approx(0.625)
-
-    # 2. 3/8 = 37.5% senza semi: sotto la soglia dei titoli serviti (40%) si astiene
-    nome_debole, _ = nomina_da_keyword_stabile(
-        titoli_kws=[{"heist"}] * 3 + [set()] * 5,
-        titoli_fasce=[0] * 8,
-        seed_kws=[set()],
-        medium="movie",
-        bg_per_fascia=bg,
-    )
-    assert nome_debole is None
-
-    # 3. L'evidenza da DUE fonti vince su una copertura maggiore ma da una fonte sola
-    nome_doppio, cov_doppio = nomina_da_keyword_stabile(
-        titoli_kws=[{"samurai", "heist"}] * 3 + [{"heist"}] + [set()] * 4,
-        titoli_fasce=[1] * 8,
-        seed_kws=[{"samurai"}],
-        medium="series",
-        bg_per_fascia=bg,
-    )
-    assert nome_doppio.startswith("Samurai"), nome_doppio
-    assert cov_doppio == pytest.approx(0.375)
-
-    # 4. Deduplica: un nome già usato in un'altra riga non si ripete (e senza alternative si astiene)
-    nome_dup, _ = nomina_da_keyword_stabile(
-        titoli_kws=[{"heist"}] * 5 + [set()] * 3,
-        titoli_fasce=[0] * 8,
-        seed_kws=[set()],
-        medium="movie",
-        bg_per_fascia=bg,
-        nomi_gia_usati={"Colpi e rapine"},
-    )
-    assert nome_dup is None
-
-    # 5. Il nome composto non supera NAMING_MAX_CHARS: resta la sola etichetta migliore
-    mappa = {"kw uno": "Documentari naturalistici", "kw due": "Documentari sportivi"}
-    nome_lungo, _ = nomina_da_keyword_stabile(
-        titoli_kws=[{"kw uno", "kw due"}] * 4 + [{"kw uno"}] * 2 + [set()] * 2,
-        titoli_fasce=[1] * 8,
-        seed_kws=[{"kw uno", "kw due"}],
-        medium="series",
-        bg_per_fascia={("kw uno", "series", 1): 0.01, ("kw due", "series", 1): 0.01},
-        mappa=mappa,
-        max_chars=32,
-    )
-    assert nome_lungo == "Documentari naturalistici", nome_lungo
-    assert len(nome_lungo) <= 32
-
-
 def test_regola2_usa_anche_i_titoli_serviti():
     """E40: la binomiale della Regola 2 si calcola sui titoli serviti oltre che sui semi (Fisher).
 
@@ -2100,6 +1955,10 @@ def test_deduplica_post_naming_zero_duplicati(monkeypatch):
     X_kw = sp.csr_matrix((kv, (kr, kc)), shape=(eng.n, len(kw_names)), dtype=np.float32)
 
     monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+    # `heist` e `mafia` sono il TEMA dei due cluster: idf dichiarato (il canone finto ha 120 righe,
+    # l'idf vero sarebbe 1,5 e nessun tema esisterebbe -> ticket 04 darebbe il fallback a tutto).
+    monkeypatch.setattr(I, "_idf_keywords", lambda X_kw: np.array([8.0, 8.1]))
+    monkeypatch.setattr(I, "_NOMINABILI_CACHE", None)
     monkeypatch.setattr(K, "titoli", lambda: (eng.keys, eng.row_of, eng.n, eng.is_tv))
     monkeypatch.setattr(
         K,
@@ -2120,7 +1979,11 @@ def test_deduplica_post_naming_zero_duplicati(monkeypatch):
     assert len(serviti) == 2
     nomi = [sh.nome_display for sh in serviti]
     assert len(set(nomi)) == len(nomi), f"Nomi duplicati trovati: {nomi}"
-    assert set(nomi) == {"Colpi e rapine", "Mafia"}
+    # Due nomi distinti, uno per cluster. Il secondo puo' essere l'etichetta del tema (`Mafia`)
+    # oppure la voce tassonomica che la contiene e la arricchisce (`Mafia e gangster`): caso 3 del
+    # ticket 04. Cio' che conta qui e' la deduplica, non la forma esatta del nome.
+    assert set(nomi) <= {"Colpi e rapine", "Mafia", "Mafia e gangster"}, nomi
+    assert len(nomi) == 2
     reset_cache_tassonomia()
 
 
@@ -2150,14 +2013,24 @@ def test_watchlist_tetto_rango_e_copy_dalla_tua_lista(monkeypatch):
     eng, W_aff = build(w_edges, t_edges)
     eng.fasce = np.ones(eng.n, dtype=np.int8)
 
-    kw_names = ["3d animation"]
+    # OGNI cluster riceve il suo tema (una colonna per cluster, la keyword sta nei suoi 2 semi):
+    # dal ticket 05 una riga senza tema non si serve, e questo test misura i tetti watchlist.
+    kw_names = ["3d animation", "mafia", "heist", "magic", "samurai", "western", "cooking", "medical drama"]
     kr, kc, kv = [], [], []
-    kr.extend([6, 7]); kc.extend([0, 0]); kv.extend([1.0, 1.0])
-    for c in range(135, 157):
-        kr.append(c); kc.append(0); kv.append(1.0)
-    X_kw = sp.csr_matrix((kv, (kr, kc)), shape=(eng.n, 1), dtype=np.float32)
+    for cl in range(8):
+        for s_i in (2 * cl, 2 * cl + 1):
+            kr.append(s_i); kc.append(cl); kv.append(1.0)
+    # e i titoli serviti di ciascun cluster portano lo stesso tema: la testa deve confermarlo
+    # (ticket 05: il tema in almeno 3 dei primi 5 titoli serviti).
+    for cl in range(8):
+        for c in range(60 + cl * 25, 60 + cl * 25 + 22):
+            kr.append(c); kc.append(cl); kv.append(1.0)
+    X_kw = sp.csr_matrix((kv, (kr, kc)), shape=(eng.n, len(kw_names)), dtype=np.float32)
 
     monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X_kw))
+    # tutte e otto le keyword sono rare (il canone finto ha 320 righe): idf dichiarato
+    monkeypatch.setattr(I, "_idf_keywords", lambda X_kw: np.full(int(X_kw.shape[1]), 8.0))
+    monkeypatch.setattr(I, "_NOMINABILI_CACHE", None)
     monkeypatch.setattr(K, "titoli", lambda: (eng.keys, eng.row_of, eng.n, eng.is_tv))
     monkeypatch.setattr(
         K,
@@ -2190,14 +2063,18 @@ def test_watchlist_tetto_rango_e_copy_dalla_tua_lista(monkeypatch):
 
     assert len(wl_rows) <= int(P.WATCHLIST_RIGHE_MAX)
     assert len(wl_rows) / len(scaffali_out) <= 0.40 + 1e-9
-    assert len(non_wl_rows) == 3
+    # DAL TICKET 27 il ripescaggio (`RIGHE_PAVIMENTO`) esiste solo per i profili freddi: qui i semi
+    # sono 16, quindi le righe sono quelle che il cancello conferma (2 non-watchlist) invece di
+    # essere riempite fino al pavimento. Il test misura i TETTI watchlist, non il pavimento.
+    assert len(non_wl_rows) >= 2
 
     for sh in wl_rows:
         assert not sh["nome"].startswith("Perché hai visto"), f"Copy falso su solo_watchlist: {sh['nome']}"
         if sh["nome_fonte"] == "perche_hai_visto":
             assert sh["nome"].startswith("Dalla tua lista: ")
         else:
-            assert sh["nome"] == "Animazione 3D"
+            # il nome e' il TEMA del cluster (ticket 04), non piu' un nome fisso da Regola 1
+            assert sh["nome"] and sh["nome"][0].isupper()
 
     idx_non_wl_unnamed = [i for i, s in enumerate(scaffali_out) if not s["solo_watchlist"]]
     idx_wl_unnamed = [i for i, s in enumerate(scaffali_out) if s["solo_watchlist"] and s["nome_fonte"] == "perche_hai_visto"]
@@ -2296,10 +2173,14 @@ def test_modo_generale_suffissa_il_medium_sui_nomi_condivisi(monkeypatch):
 # ==============================================================================
 
 def test_regola_saga_dai_semi_e_non_dai_titoli():
-    """La saga nomina la riga quando i SEMI sono quel franchise e almeno un titolo lo mostra.
+    """La saga nomina la riga quando i SEMI sono quel franchise E la testa lo mostra (ticket 14).
 
-    Il cap anti-saga lascia per costruzione un solo titolo per collezione in testa: chiedere tre
-    titoli della stessa saga in testa (prima stesura) significava non nominare mai nessuno.
+    RISCRITTO DAL TICKET 14. Il test difendeva la regola del giro 1: «almeno un titolo della
+    collezione in testa», perche' il cap anti-saga lasciava per costruzione un solo capitolo. Il
+    ticket 14 ha rovesciato il cap (esenzione per la saga vera) e ha alzato la prova: la testa deve
+    mostrare `SAGA_RIGA_MIN_TITOLI` (6) titoli della collezione, altrimenti la riga e' tematica. Il
+    canone ha mediana 2 titoli per collezione: una riga che si chiama «Amityville» e ne mostra uno
+    e' un nome preso in prestito, e i giudici in cieco la bocciavano all'89%.
     """
     from graph.tassonomia import assegna_etichetta_cluster
 
@@ -2311,9 +2192,11 @@ def test_regola_saga_dai_semi_e_non_dai_titoli():
         "member_kws": [{"blood and gore"}, {"death game"}, {"sadism"}],
         "member_coll": [656, 656, 656],
         "member_titoli": ["Saw III - L'enigma senza fine", "Saw II - La soluzione dell'enigma", "Saw - L'enigmista"],
-        "titoli_coll": [656, 313086, 656, 86578, 8864, 425175, 14563, 0],
-        "titoli_testi": ["Saw X", "L'evocazione - The Conjuring", "Saw", "Hostel",
-                         "Final Destination 2", "Non aprite quella porta", "The Ring", "Hannibal"],
+        # sei capitoli su dodici: la riga E' la collezione (prima erano 2 su 8)
+        "titoli_coll": [656, 656, 656, 656, 656, 656, 86578, 8864, 425175, 14563, 0, 0],
+        "titoli_testi": ["Saw X", "Saw II", "Saw", "Saw III", "Saw IV", "Saw V",
+                         "Hostel", "Final Destination 2", "Non aprite quella porta", "The Ring",
+                         "Hannibal", "The Collector"],
         "languages": {"en": 3},
         "countries": {"US": 3},
         "repr_seeds": ["Saw III - L'enigma senza fine", "Saw II - La soluzione dell'enigma"],
@@ -2321,7 +2204,27 @@ def test_regola_saga_dai_semi_e_non_dai_titoli():
     }
     nome, fonte, _, _ = assegna_etichetta_cluster(saw)
     assert fonte == "saga"
+    # RISCRITTO (ticket 11): il nome e' il nome SECCO del franchise. «Altri come Saw» era la stessa
+    # forma dell'astensione `_format_fallback`, quindi chi legge non distingueva «la collezione TMDB
+    # esatta» da «non lo so», e il prefisso sfondava i 32 caratteri su 5 nomi di saga su 15.
+    # Il test difende l'INVARIANTE, non l'esito.
+    from graph.parametri import NAMING_MAX_CHARS
+    from graph.tassonomia import _format_fallback
+
     assert nome == "Saw"
+    assert len(nome) <= NAMING_MAX_CHARS
+    assert not nome.startswith(("Perché hai visto ", "Altri come "))
+    for semi in (["Saw III - L'enigma senza fine"], ["Saw"], ["Saw", "Saw II"]):
+        assert nome != _format_fallback(semi, solo_watchlist=False)
+
+    # IL CASO DEL TICKET 14: la collezione c'e' nei semi ma la testa ne mostra UNO solo. Non e'
+    # quella riga: niente nome di saga (e' la forma «Nativity» con un solo Nativity).
+    poca_testa = dict(saw)
+    poca_testa.update({"titoli_coll": [656, 313086, 86578, 8864, 425175, 14563, 0, 0],
+                       "titoli_testi": ["Saw X", "The Conjuring", "Hostel", "Final Destination 2",
+                                        "Non aprite quella porta", "The Ring", "Hannibal", "It"]})
+    _nome_p, fonte_p, _, _ = assegna_etichetta_cluster(poca_testa)
+    assert fonte_p != "saga"
 
     # Il caso sbagliato: due semi della stessa collezione, NESSUN titolo servito di quella saga.
     # E' la riga di commedie d'azione che ha per semi My Spy 1 e 2: non si chiama «My Spy».
@@ -2335,13 +2238,36 @@ def test_regola_saga_dai_semi_e_non_dai_titoli():
         "member_kws": [{"spy"}, {"spy"}],
     })
     nome_ms, fonte_ms, _, _ = assegna_etichetta_cluster(my_spy)
-    assert fonte_ms != "saga" and nome_ms != "My Spy"
+    assert fonte_ms != "saga" and "My Spy" not in nome_ms
 
     # Un solo seme nella collezione non basta, nemmeno con la testa piena di capitoli.
     uno = dict(saw)
     uno.update({"size": 2, "member_coll": [656, 0], "member_titoli": ["Saw - L'enigmista", "Alien"]})
     nome_uno, fonte_uno, _, _ = assegna_etichetta_cluster(uno)
     assert fonte_uno != "saga"
+
+
+def test_una_riga_saga_contiene_la_saga():
+    """Ticket 14: `nome_fonte == "saga"` => >= 6 dei primi 12 titoli sono della collezione."""
+    from graph.tassonomia import assegna_etichetta_cluster
+
+    ev = {
+        "size": 3, "medium": "movie", "anime_pct": 0.0, "adult_pct": 0.0,
+        "member_kws": [{"splatter"}, {"torture"}], "languages": {}, "countries": {},
+        "repr_seeds": ["Saw III", "Saw II"], "solo_watchlist": False,
+        "member_coll": [2150, 2150, 2150],
+        "member_titoli": ["Saw III", "Saw II", "Saw"],
+        "titoli_coll": [2150, 2150, 2150, 2150, 2150, 2150, 77, 88, 99, 0, 0, 0],
+        "titoli_testi": ["Saw X", "Saw II", "Saw", "Saw III", "Saw IV", "Saw V",
+                         "Hostel", "The Ring", "It", "Hannibal", "Alien", "Heat"],
+    }
+    nome, fonte, _c, _e = assegna_etichetta_cluster(ev, tassonomia=[])
+    assert fonte == "saga", nome
+    assert sum(1 for c in ev["titoli_coll"][:12] if c == 2150) >= 6
+    # ... e con CINQUE capitoli su dodici non nomina piu' (il confine e' 6)
+    ev["titoli_coll"] = [2150] * 5 + [77, 88, 99, 0, 0, 0, 0]
+    _n, fonte5, _c5, _e5 = assegna_etichetta_cluster(ev, tassonomia=[])
+    assert fonte5 != "saga"
 
 
 def test_fallback_variabile_corto_e_deterministico():
@@ -2429,3 +2355,218 @@ def test_l_ordine_non_dipende_dal_nome_ma_dal_punteggio():
     # i tre pesi sono rinormalizzati: senza watchlist la somma dei termini è 1.0 al massimo
     piena = riga("Piena", "tassonomia", 0.0, coesione=1.0)
     assert abs(_utilita_intrinseca_scaffale(piena, seed_weights, spec_validi, 3.0) - 1.0) < 1e-12
+
+
+# ==============================================================================
+# TICKET 02 di `tema-prima` — il cluster segue il CONTENUTO, non il pubblico
+# ==============================================================================
+
+def _mondo_tema(monkeypatch):
+    """6 semi uguali per il grafo, divisi in due gruppi solo dalle KEYWORD.
+
+    Il grafo dice che tutti e sei si somigliano (stessi vicini 50..55, quindi la stessa borsa di
+    parole): senza la prova di tema il partizionatore li mette in un cluster solo. Le keyword
+    dicono che 0-1-2 parlano di `horror` e 3-4-5 di `space`: due interessi diversi.
+    """
+    from graph import camminata as _cam
+    from graph import canon as K
+    from graph import interessi as I
+    from graph.tassonomia import reset_cache_tassonomia
+
+    reset_cache_tassonomia()
+    from graph.runtime import Engine
+
+    n_nodes = 60
+    semi = list(range(6))
+    keys = [f"movie:{100 + i}" for i in range(n_nodes)]
+    titles = [f"Titolo {100 + i}" for i in range(n_nodes)]
+
+    w_rows, w_cols, w_vals = [], [], []
+    for s in semi:
+        for c in range(50, 56):
+            w_rows.extend([s, c])
+            w_cols.extend([c, s])
+            w_vals.extend([1.0, 1.0])
+    W_aff = sp.csr_matrix((w_vals, (w_rows, w_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    t_rows, t_cols, t_vals = [], [], []
+    for idx, s in enumerate(semi):
+        for c in range(10 + idx * 5, 15 + idx * 5):
+            t_rows.extend([s, c])
+            t_cols.extend([c, s])
+            t_vals.extend([1.0, 1.0])
+    M_tr = sp.csr_matrix((t_vals, (t_rows, t_cols)), shape=(n_nodes, n_nodes), dtype=np.float32)
+
+    eng = Engine()
+    eng.Tr = _cam.transizione(M_tr).tocsr()
+    eng.n = n_nodes
+    eng.keys = keys
+    eng.row_of = {k: i for i, k in enumerate(keys)}
+    eng.is_tv = np.zeros(n_nodes, dtype=bool)
+    eng.nep = np.ones(n_nodes, dtype=np.float64)
+    eng.tmdb_ids = np.array([100 + i for i in range(n_nodes)], dtype=np.int64)
+    eng.mediums = np.full(n_nodes, "movie", dtype=object)
+    eng.rarita = np.ones(n_nodes, dtype=np.float64)
+    eng.qualita = np.ones(n_nodes, dtype=np.float64)
+    eng.anime = np.zeros(n_nodes, dtype=bool)
+    eng.kids_ok = np.ones(n_nodes, dtype=bool)
+    eng.tono = np.zeros(n_nodes, dtype=np.float32)
+    eng.complessita = np.zeros(n_nodes, dtype=np.float32)
+    eng.assi_errore = None
+
+    monkeypatch.setattr(
+        K,
+        "metadati",
+        lambda: {
+            "TIT": np.array(titles),
+            "ANNO": np.full(n_nodes, 2020, dtype=np.int64),
+            "ANIME": np.zeros(n_nodes, dtype=bool),
+            "ADULTO": np.zeros(n_nodes, dtype=bool),
+            "COLL": None,
+            "DIR": None,
+        },
+    )
+    monkeypatch.setattr(I, "_carica_tmdb_extra", lambda: {})
+
+    # Matrice keyword del canone: `horror` nelle righe 0-2, `space` nelle righe 3-5, nient'altro.
+    # TICKET 42: `space` aveva l'etichetta «Spazio», spenta (broad nudo): si usa `zombie`.
+    kw_names = ["horror", "zombie"]
+    rr = [0, 1, 2, 3, 4, 5]
+    cc = [0, 0, 0, 1, 1, 1]
+    X = sp.csr_matrix((np.ones(len(rr)), (rr, cc)), shape=(n_nodes, 2))
+    monkeypatch.setattr(I, "_carica_tfidf_keywords", lambda dir_path=None: (kw_names, X))
+    # idf dichiarato: entrambe rare. Il calcolo vero e' sul canone intero e qui il canone e' un finto
+    # di 60 righe: dichiararlo tiene il test indipendente dai numeri.
+    monkeypatch.setattr(I, "_idf_keywords", lambda X_kw: np.array([8.0, 8.0]))
+    monkeypatch.setattr(I, "_IDF_KW_CACHE", None)
+    # ticket 07: l'ammissione del tema e' la MAPPA (`horror` e `space` ci sono), non piu' la soglia di
+    # idf. La maschera e' in cache sul RIFERIMENTO alla lista dei nomi: si azzera come l'idf.
+    monkeypatch.setattr(I, "_NOMINABILI_CACHE", None)
+    return eng, W_aff
+
+
+def test_i_cluster_non_uniscono_semi_senza_keyword_comune(monkeypatch):
+    """Due semi senza nessuna keyword rara in comune non stanno nella stessa riga.
+
+    E' il caso A del banco (*Mulan* + *Ocean's 8*): il grafo dice che il pubblico e' lo stesso,
+    il catalogo dice che non c'e' nessun tema. Il grafo decide QUANTO, non SE.
+    """
+    from graph import interessi as I
+    from graph import parametri as P
+
+    eng, W_aff = _mondo_tema(monkeypatch)
+    righe = np.array([0, 1, 2, 3, 4, 5], dtype=np.int64)
+
+    # 1. Con l'interruttore SPENTO i sei semi sono un interesse solo (il grafo li unisce).
+    monkeypatch.setattr(P, "RIGHE_DA_TEMA", False)
+    senza = I.clusters(eng, righe, medium="movie", W_aff=W_aff)
+    assert len(senza) == 1 and set(senza[0].seeds_indices) == {0, 1, 2, 3, 4, 5}
+
+    # 2. Con l'interruttore ACCESO il cluster si divide lungo le keyword.
+    monkeypatch.setattr(P, "RIGHE_DA_TEMA", True)
+    con = I.clusters(eng, righe, medium="movie", W_aff=W_aff)
+    gruppi = sorted([sorted(sh.seeds_indices) for sh in con])
+    assert gruppi == [[0, 1, 2], [3, 4, 5]], gruppi
+
+
+def test_prova_tema_azzera_solo_le_coppie_senza_keyword_in_mappa(monkeypatch):
+    """Unita': il veto guarda la keyword NOMINABILE; il moltiplicatore la mancanza TOTALE."""
+    from graph import interessi as I
+
+    # 4 semi, 3 keyword: `rara` (col 0) nei semi 0 e 1; `comune` (col 1) nei semi 0 e 2;
+    # il seme 3 non ha nessuna keyword.
+    rr = [0, 0, 1, 2]
+    cc = [0, 1, 0, 1]
+    X = sp.csr_matrix((np.ones(len(rr)), (rr, cc)), shape=(4, 3))
+    monkeypatch.setattr(
+        I, "_carica_tfidf_keywords", lambda dir_path=None: (["horror", "comune", "x"], X)
+    )
+    monkeypatch.setattr(I, "_NOMINABILI_CACHE", None)
+    # idf dichiarato: l'ordine dei temi lo usa (`horror` prima), l'ammissione no: la decide la mappa
+    monkeypatch.setattr(I, "_idf_keywords", lambda X_kw: np.array([8.0, 1.0, 0.0]))
+    S = np.full((4, 4), 0.30, dtype=np.float64)
+    np.fill_diagonal(S, 1.0)
+    # arco forte fra 0 e 3 (che non hanno nessuna keyword in comune): il moltiplicatore lo pesa
+    w_r = [0, 3]
+    w_c = [3, 0]
+    W_sub = sp.csr_matrix((np.array([0.5, 0.5]), (w_r, w_c)), shape=(4, 4))
+
+    out, con_tema = I._prova_catalogo_moltiplicatore(S, X, W_sub, scala=1.0, tema=True)
+
+    assert bool(con_tema[0, 1])                      # condividono `horror`, che e' in mappa
+    assert not bool(con_tema[0, 2])                  # condividono solo `comune`, fuori mappa
+    assert out[0, 1] == pytest.approx(0.30)          # la coppia resta
+    assert out[0, 2] == pytest.approx(0.0)           # la coppia sparisce
+    assert out[1, 2] == pytest.approx(0.0)
+    assert out[0, 3] == pytest.approx(0.0)
+    # il seme 3 non ha keyword: l'arco 0-3 e' pesato dal moltiplicatore e poi azzerato dal veto
+    assert out[3, 0] == pytest.approx(0.0)
+
+
+# ==============================================================================
+# TICKET 05 di `tema-prima` — la `firma` sulle voci di formato: tre non-regressioni
+# ==============================================================================
+
+def _ev_formato(medium: str, kws_semi: list[set[str]], kws_titoli: list[set[str]],
+                tema: tuple[tuple[str, int, int, float], ...]) -> dict:
+    return {
+        "size": len(kws_semi),
+        "medium": medium,
+        "anime_pct": 0.0,
+        "adult_pct": 0.0,
+        "member_kws": kws_semi,
+        "languages": {"en": len(kws_semi)},
+        "countries": {"US": len(kws_semi)},
+        "repr_seeds": ["Seme 1", "Seme 2"],
+        "is_piccolo": False,
+        "titoli_kws": kws_titoli,
+        "tema": tema,
+    }
+
+
+def test_non_regressione_the_office_non_e_sitcom_animata():
+    """*The Office*: `sitcom` da sola non fa «Sitcom animate». La firma pretende l'animazione."""
+    from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster, valuta_cluster
+
+    voce = next(e for e in TASSONOMIA_36 if e.nome == "Sitcom animate")
+    ev = _ev_formato(
+        "series",
+        [{"sitcom", "workplace comedy", "mockumentary"}, {"sitcom", "workplace comedy"}],
+        [{"sitcom", "workplace comedy"}] * 5,
+        (("sitcom", 2, 0, 5.1),),
+    )
+    assert valuta_cluster(ev, voce)[0] is False
+    _, fonte, _, entry = assegna_etichetta_cluster(ev)
+    assert (entry is None) or entry.nome != "Sitcom animate"
+
+
+def test_non_regressione_rocky_ii_non_e_documentario_sportivo():
+    """*Rocky II*: `boxing` da sola non fa «Documentari sportivi». La firma pretende il documentario."""
+    from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster, valuta_cluster
+
+    voce = next(e for e in TASSONOMIA_36 if e.nome == "Documentari sportivi")
+    ev = _ev_formato(
+        "movie",
+        [{"boxing", "sport"}, {"boxing", "underdog"}],
+        [{"boxing", "sport"}] * 5,
+        (("boxing", 2, 0, 6.1),),
+    )
+    assert valuta_cluster(ev, voce)[0] is False
+    _, fonte, _, entry = assegna_etichetta_cluster(ev)
+    assert (entry is None) or entry.nome != "Documentari sportivi"
+
+
+def test_non_regressione_the_tree_of_life_non_e_animazione_dautore():
+    """*The Tree of Life*: `surrealism` da sola non fa «Animazione d'autore» (e' live-action)."""
+    from graph.tassonomia import TASSONOMIA_36, assegna_etichetta_cluster, valuta_cluster
+
+    voce = next(e for e in TASSONOMIA_36 if e.nome == "Animazione d'autore")
+    ev = _ev_formato(
+        "movie",
+        [{"surrealism", "philosophical", "family"}, {"surrealism", "existentialism"}],
+        [{"surrealism", "philosophical"}] * 5,
+        (("surrealism", 2, 0, 7.1),),
+    )
+    assert valuta_cluster(ev, voce)[0] is False
+    _, fonte, _, entry = assegna_etichetta_cluster(ev)
+    assert (entry is None) or entry.nome != "Animazione d'autore"
