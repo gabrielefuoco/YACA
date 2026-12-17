@@ -216,6 +216,12 @@ CONCETTI_STRUTTURALI_V2: tuple[ConcettoStrutturale, ...] = (
         anime=False, req_genres_any=frozenset({80}), forbid_genres=frozenset({16, 35}),
         req_keywords_any=frozenset({"gangster", "mafia", "mob", "mobster",
                                     "organized crime", "yakuza"}),
+        # TICKET 56 (hold-out): i giustizieri da un uomo solo e i supereroi non sono gangster
+        # (John Wick, The Batman, Kill Bill, The Equalizer, Death Wish: 3 S su 35 sul hold-out).
+        forbid_keywords=frozenset({"based on comic", "superhero", "superhero team",
+                                   "masked vigilante", "vigilante", "one man army",
+                                   "comic book", "marvel cinematic universe (mcu)",
+                                   "dc extended universe (dceu)"}),
     ),
     ConcettoStrutturale(
         "heist", "Colpi e rapine", "heist", medium="movie",
@@ -240,6 +246,12 @@ CONCETTI_STRUTTURALI_V2: tuple[ConcettoStrutturale, ...] = (
         "scifi_avventura", "Fantascienza e avventura", "scifi_avventura", medium="movie",
         anime=False, req_genres_all=frozenset({878, 12}),
         forbid_genres=frozenset({16, 27, 35, 99}),
+        # TICKET 56 (hold-out): il genere (878, 12) prende quasi tutto l'MCU — la riga era
+        # «Supereroi con un altro nome» (7 S su 35 sul hold-out). I supereroi restano a
+        # `Supereroi`.
+        forbid_keywords=frozenset({"superhero", "based on comic", "superhero team",
+                                   "marvel cinematic universe (mcu)", "dc extended universe (dceu)",
+                                   "masked vigilante", "comic book"}),
     ),
     ConcettoStrutturale(
         "intelligenza_artificiale", "Intelligenza artificiale", "intelligenza_artificiale",
