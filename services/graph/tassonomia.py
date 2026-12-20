@@ -2805,7 +2805,8 @@ def strato_di(medium: Any, anime_pct: Any) -> str:
         a = float(anime_pct or 0.0)
     except (TypeError, ValueError):
         a = 0.0
-    return f"{med}_{'anime' if a >= float(getattr(_P, "ANIME_SHELF_THRESHOLD", 0.80)) else 'live'}"
+    _tipo = "anime" if a >= float(getattr(_P, "ANIME_SHELF_THRESHOLD", 0.80)) else "live"
+    return f"{med}_{_tipo}"
 
 
 def strato_riga(

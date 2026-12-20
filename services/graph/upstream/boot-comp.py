@@ -152,7 +152,8 @@ diff = abs(M - R)
 print(f"  differenza massima per arco: {diff.max() if diff.nnz else 0:.2e}")
 print(f"  archi con differenza > 1e-6: {int((diff > 1e-6).sum()) if diff.nnz else 0}")
 ok = diff.nnz == 0 or float(diff.max()) < 1e-6
-print(f"  >>> {'RIPRODUCE ESATTAMENTE' if ok else 'NON RIPRODUCE — la ricostruzione e\' sospetta'}")
+_esito = 'RIPRODUCE ESATTAMENTE' if ok else "NON RIPRODUCE — la ricostruzione e' sospetta"
+print(f"  >>> {_esito}")
 
 # copertura della curatela: chi e' toccato dagli archi scritti a mano
 for nome, K in (("tutti", K_all), ("solo pari (grafo)", K_gra)):
