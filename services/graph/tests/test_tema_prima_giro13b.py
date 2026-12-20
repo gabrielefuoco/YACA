@@ -358,7 +358,7 @@ def test_stadio_a_rifiuta_violazione_structural(_c):
 def test_scifi_avventura_e_intelligenza_artificiale(_c):
     """I due concetti nuovi: clausole esatte, bacino sopra il minimo, negativi veri."""
     by_id = {c.concept_id: c for c in S.concetti_strutturali()}
-    assert len(by_id) == 28, len(by_id)
+    assert len(by_id) == 32, len(by_id)          # + i 3 del ticket 57 (g19) + `anime_scifi_distopia` (t58)
     sa = by_id["scifi_avventura"]
     assert (sa.nome, sa.medium, sa.anime) == ("Fantascienza e avventura", "movie", False)
     assert sa.req_genres_all == frozenset({878, 12})
@@ -367,7 +367,11 @@ def test_scifi_avventura_e_intelligenza_artificiale(_c):
     ia = by_id["intelligenza_artificiale"]
     assert (ia.nome, ia.medium, ia.anime) == ("Intelligenza artificiale", None, False)
     assert ia.req_genres_any == frozenset({878, 10765})
-    assert ia.forbid_genres == frozenset({16, 10751, 35, 99})
+    # TICKET 57 (G19): via 16/10751/35 dai divieti — *Il robot selvaggio* e' Animazione + Famiglia
+    # e *Figli dell'intelligenza artificiale* e' una Commedia: il filtro li scartava prima della
+    # firma. TICKET 58 (G20): `16` (Animation) TORNA nel divieto (invariante 0 animazione in
+    # live-action): restano fuori `16` e `99`.
+    assert ia.forbid_genres == frozenset({16, 99})
     assert {"artificial intelligence (a.i.)", "android", "robot", "cyborg"} \
         <= set(ia.req_keywords_any)
 

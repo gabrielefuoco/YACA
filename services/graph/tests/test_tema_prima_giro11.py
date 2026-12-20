@@ -124,11 +124,12 @@ def test_le_voci_spente_e_le_clausole_cnf_del_giro_11():
 # TICKET 43 — X_struct tematica e definizione unica di strato
 # ----------------------------------------------------------------------------------------------
 def test_la_x_struct_tematica_ha_i_26_concetti():
-    """26 concetti del ticket 43 + i 2 del ticket 50 (`scifi_avventura`, `intelligenza_artificiale`)."""
+    """26 del ticket 43 + 2 del ticket 50 + 3 del ticket 57 (`sitcom`, `epica_storica_medievale`,
+    `anime_shonen`) + 1 del ticket 58 (`anime_scifi_distopia`)."""
     from graph import strutturali as S
 
     concetti = S.concetti_strutturali()
-    assert len(concetti) == 28, len(concetti)
+    assert len(concetti) == 32, len(concetti)
     nomi = {c.nome for c in concetti}
     assert {"Studio Ghibli", "Animazione Pixar", "Medical drama", "Thriller coreani",
             "Anime sportivi", "Boys' Love (BL)", "Commedie natalizie"} <= nomi
@@ -137,10 +138,10 @@ def test_la_x_struct_tematica_ha_i_26_concetti():
     assert {"Fantascienza e avventura", "Intelligenza artificiale"} <= nomi
 
     xs = S.carica_x_struct()
-    assert xs is not None, "x-struct.npz mancante o disallineato con i 28 concetti"
+    assert xs is not None, "x-struct.npz mancante o disallineato con i 32 concetti"
     T_m = xs["T"]
-    assert T_m.shape[1] == 28
-    assert xs["bacino_movie"] is not None and len(xs["bacino_movie"]) == 28
+    assert T_m.shape[1] == 32
+    assert xs["bacino_movie"] is not None and len(xs["bacino_movie"]) == 32
     # il precalcolo dei bacini e' la stessa cosa del conteggio per colonna nel medium
     from graph import canon as K
     is_tv = np.asarray(K.titoli()[3], dtype=bool)

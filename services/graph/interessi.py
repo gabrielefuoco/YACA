@@ -887,6 +887,39 @@ def qualita_riga(sh: Any) -> float:
     return float(max(0.0, p_eff * s_spec * f_len * bonus))
 
 
+_CONCETTI_VIETATI_UN_SEME: frozenset[str] = frozenset({
+    "thriller", "harem", "dramma", "commedia", "azione", "avventura",
+    "supereroi", "commedia romantica", "film di guerra", "western",
+    "horror soprannaturale", "fantascienza horror", "commedie horror",
+    "fantascienza thriller", "fantascienza e avventura", "dramma d'epoca",
+})
+
+_UN_SEME_LIKED_RIGHE_MAX = 6
+_UN_SEME_WATCHED_RIGHE_MAX = 3
+
+
+def un_seme_ammesso(tipo: str, etichetta: str, righe_medium: int) -> bool:
+    """TICKET 58 (G20, risp6 §2.2) — una riga da UN SEME solo: chi puo' generarla?
+
+    · `library` MAI (una watchlist non e' un gusto: *Date A Live* -> «Harem»);
+    · `watched` solo su profilo freddo (`righe_medium < 3`);
+    · `liked` solo se il medium ha meno di `_UN_SEME_LIKED_RIGHE_MAX` (6) righe;
+    · `loved` sempre (e' il segnale esplicito piu' forte);
+    · mai un CONTENITORE LARGO (`_CONCETTI_VIETATI_UN_SEME`: Thriller, Harem, ...).
+    """
+    _t = str(tipo or "").strip().lower()
+    _lab = str(etichetta or "").strip().lower()
+    if _t == "library":
+        return False
+    if _t == "watched" and int(righe_medium) >= _UN_SEME_WATCHED_RIGHE_MAX:
+        return False
+    if _t == "liked" and int(righe_medium) >= _UN_SEME_LIKED_RIGHE_MAX:
+        return False
+    if _lab in _CONCETTI_VIETATI_UN_SEME:
+        return False
+    return True
+
+
 def orfano_singolo_ammesso(lab: str, strato: str) -> bool:
     """STADIO C (ticket 45) — un seme ORFANO SOLO puo' dedicare una riga a questo concetto?
 
@@ -2059,6 +2092,29 @@ class CandidateShelf:
     # proiezione PPR, non la partizione, le rende diverse): senza questo termine il selettore,
     # che misura solo la COPERTURA dei semi, le scarterebbe sempre (nuova copertura = 0).
     novelty: float = 0.0
+    # TICKET 58 (G20): un candidato nato da un concetto STRUTTURALE (`X_struct`). Il selettore
+    # non lo fa entrare nel denominatore della copertura (`w_tot`): cosi' accendere o spegnere
+    # un concetto strutturale non cambia il guadagno di copertura — e l'ordine — dei blueprint
+    # keyword (misurato: `anime_scifi_distopia` spostava `Isekai` 8 semi fuori selezione).
+    is_struct: bool = False
+
+
+def soprainsieme_proprio(a: Sequence[int], b: Sequence[int]) -> bool:
+    """TICKET 59 (G21) — REGOLA DEL SOPRAINSIEME: i semi di A contengono quelli di B, e A ne ha di piu'.
+
+    Vero quando `B ⊂ A` (inclusione stretta, B non vuoto). E' il rapporto che nel giro 20 faceva
+    scartare il blueprint strutturale da 4 semi (`epica_storica_medievale`) perche' il selettore
+    aveva gia' preso il blueprint keyword da 2 semi che ne e' un sottoinsieme: A aggiunge semi che
+    B non copre, ma la collisione RBO con B lo teneva fuori per sempre.
+
+    NON e' simmetrica: `soprainsieme_proprio(B, A)` e' False, quindi un sottoinsieme di una riga gia'
+    scelta resta in collisione (non aggiungerebbe copertura: sarebbe la stessa riga due volte).
+    """
+    sb = {int(x) for x in b}
+    if not sb:
+        return False
+    sa = {int(x) for x in a}
+    return len(sa) > len(sb) and sb <= sa
 
 
 def _select_shelves_greedy_impl(
@@ -2072,8 +2128,17 @@ def _select_shelves_greedy_impl(
     hard_overlap: float | None = None,
     min_marginal_gain: float | None = None,
     rbo_p: float | None = None,
+    w_tot: float | None = None,
 ) -> tuple[list[int], bool]:
-    """Selezione greedy submodulare con vincoli rigidi e budget dinamico (§B.6-B.7)."""
+    """Selezione greedy submodulare con vincoli rigidi e budget dinamico (§B.6-B.7).
+
+    TICKET 58 (G20) — ISOLAMENTO DEI CONCETTI STRUTTURALI. Il denominatore `w_tot` della
+    copertura e' l'unione dei semi dei candidati NON strutturali (`is_struct=False`).
+    Prima l'unione comprendeva anche i blueprint `X_struct`: accendere `anime_scifi_distopia`
+    allargava il denominatore, riduceva il guadagno di copertura di OGNI riga e cambiava
+    l'ordine del greedy — `Isekai` (8 semi, che diventa «Isekai · Magia») usciva dalla
+    selezione. Con l'isolamento il denominatore non dipende dai concetti strutturali.
+    """
     m_cands = len(candidates)
     if m_cands == 0 or budget <= 0:
         return [], False
@@ -2085,9 +2150,18 @@ def _select_shelves_greedy_impl(
     rbo_hard = float(_param("ACCORPA_RBO_HARD", 0.45)) if hard_overlap is None else float(hard_overlap)
     tau_stop = float(_param("SELEZIONE_TAU_STOP", 0.04)) if min_marginal_gain is None else float(min_marginal_gain)
     p_rbo = float(_param("ACCORPA_RBO_P", 0.85)) if rbo_p is None else float(rbo_p)
+    # TICKET 59 (G21) — interruttore della regola del soprainsieme (`False` = giro 20).
+    eccezione_sopra = bool(_param("SOPRAINSIEME_RBO_ECCEZIONE", True))
+    # TICKET 59 (G21) — soglia di RIAPERTURA: sotto `SELEZIONE_TAU_STOP` una candidata che sia
+    # soprainsieme proprio di una riga gia' scelta entra lo stesso se il guadagno netto arriva qui.
+    tau_sopra = float(_param("SOPRAINSIEME_TAU_STOP", 0.02)) if eccezione_sopra else tau_stop
 
-    used_seed_ids = {s for c in candidates for s in c.seed_ids}
-    w_tot = float(sum(float(seed_weights[s]) for s in used_seed_ids if 0 <= s < len(seed_weights))) or 1.0
+    if w_tot is None:
+        used_seed_ids = {s for c in candidates if not c.is_struct for s in c.seed_ids}
+        if not used_seed_ids:
+            used_seed_ids = {s for c in candidates for s in c.seed_ids}
+        w_tot = float(sum(float(seed_weights[s]) for s in used_seed_ids
+                          if 0 <= s < len(seed_weights))) or 1.0
 
     selected: list[int] = []
     selected_set: set[int] = set()
@@ -2096,6 +2170,7 @@ def _select_shelves_greedy_impl(
     used_colls: set[int] = set()
     stopped_by_tau = False
 
+    _trace = os.environ.get("YACA_DEBUG_GREEDY", "") in ("1", "true", "yes")
     while len(selected) < budget:
         best_r = -1
         best_gain = -1e9
@@ -2108,7 +2183,23 @@ def _select_shelves_greedy_impl(
                 continue
 
             ovs = [rbo_top(cand.top_items, candidates[s_r].top_items, p=p_rbo) for s_r in selected]
-            if any(v >= rbo_hard for v in ovs):
+            # TICKET 59 (G21) — la collisione RBO con una riga di cui questo candidato e' un
+            # SOPRAINSIEME PROPRIO non e' un divieto (la scelta si riapre, vedi sotto): la
+            # penalita' `ov_pen` invece resta piena, e' il prezzo della sovrapposizione che si
+            # sta per sanare. Ogni collisione SENZA contenimento resta un divieto.
+            if eccezione_sopra:
+                ovs_veto = [v for v, s_r in zip(ovs, selected)
+                            if not soprainsieme_proprio(cand.seed_ids, candidates[s_r].seed_ids)]
+            else:
+                ovs_veto = ovs
+            if any(v >= rbo_hard for v in ovs_veto):
+                if _trace:
+                    _debug_cluster("greedy-rbo-veto", r=r, label=str(cand.label),
+                                   seeds=list(cand.seed_ids),
+                                   ovs=[round(float(v), 4) for v in ovs],
+                                   ovs_veto=[round(float(v), 4) for v in ovs_veto],
+                                   sel_seeds=[list(candidates[s_r].seed_ids) for s_r in selected],
+                                   sel_labels=[str(candidates[s_r].label) for s_r in selected])
                 continue
 
             new_cov = sum(
@@ -2122,16 +2213,54 @@ def _select_shelves_greedy_impl(
             if gain > best_gain + 1e-12:
                 best_gain = gain
                 best_r = r
+            if _trace:
+                _debug_cluster("greedy-cand", r=r, label=str(cand.label), seeds=list(cand.seed_ids),
+                               new_cov=round(new_cov, 4), q=round(lam_q * q_r, 4),
+                               nov=round(float(cand.novelty), 4), ov=round(ov_pen, 4),
+                               gain=round(gain, 4), best=round(best_gain, 4))
 
+        if _trace:
+            _debug_cluster("greedy-pick", step=len(selected), best_r=best_r,
+                           best_label=(str(candidates[best_r].label) if best_r >= 0 else None),
+                           best_gain=round(best_gain, 4), tau=tau_stop, budget=budget)
         if best_r < 0:
             break
         if selected and best_gain < tau_stop:
-            stopped_by_tau = True
-            break
+            # TICKET 59 (G21) — LA RIAPERTURA. Sotto `SELEZIONE_TAU_STOP` il ciclo si ferma, ma se
+            # il candidato migliore e' un SOPRAINSIEME PROPRIO di una riga gia' scelta si riapre
+            # fino a `SOPRAINSIEME_TAU_STOP` (0,02): il guadagno e' gia' netto sui semi non
+            # ancora coperti e la penale di sovrapposizione e' piena, quindi si accetta solo un
+            # guadagno residuo, non un pareggio.
+            _riapre = (eccezione_sopra and best_r >= 0 and best_gain >= tau_sopra
+                       and any(soprainsieme_proprio(candidates[best_r].seed_ids,
+                                                    candidates[s_r].seed_ids)
+                               for s_r in selected))
+            if not _riapre:
+                stopped_by_tau = True
+                break
 
         selected.append(best_r)
         selected_set.add(best_r)
         cand_best = candidates[best_r]
+        # TICKET 59 (G21) — SOSTITUZIONE B→A: se il candidato appena scelto e' un SOPRAINSIEME
+        # PROPRIO di righe gia' selezionate, quelle escono. A ne copre tutti i semi (il guadagno
+        # netto e' gia' stato misurato su `covered`) e ne aggiunge: tenerle tutte e due sarebbe
+        # la stessa riga due volte. A entra solo se il suo guadagno ha passato la soglia (normale
+        # o di riapertura, vedi sopra).
+        if eccezione_sopra:
+            _rimpiazzate = [s_r for s_r in selected
+                            if s_r != best_r
+                            and soprainsieme_proprio(cand_best.seed_ids, candidates[s_r].seed_ids)]
+            if _rimpiazzate:
+                selected = [s_r for s_r in selected if s_r not in _rimpiazzate]
+                selected_set = set(selected)
+                covered = {int(s) for s_r in selected for s in candidates[s_r].seed_ids}
+                used_labels = {candidates[s_r].label for s_r in selected if candidates[s_r].label}
+                used_colls = {candidates[s_r].dom_coll for s_r in selected
+                              if candidates[s_r].dom_coll is not None and candidates[s_r].dom_coll > 0}
+                if _trace:
+                    _debug_cluster("greedy-sostituzione", best_r=best_r, rimpiazzate=_rimpiazzate,
+                                   seeds=list(cand_best.seed_ids))
         covered.update(cand_best.seed_ids)
         if cand_best.label:
             used_labels.add(cand_best.label)
@@ -3023,12 +3152,111 @@ def cluster_correlation(
     return valid, isolated
 
 
+def _rispetta_min_size(
+    comunita: Sequence[Sequence[int]],
+    A: np.ndarray,
+    min_size: int,
+    modo: str = "isolati",
+) -> list[list[int]]:
+    """VINCOLO «nessuna comunita' sotto `min_size` semi» (ticket 61) su una partizione di Leiden.
+
+    Leiden assegna ogni nodo a una comunita' e non conosce taglie minime: su un profilo reale
+    produce anche comunita' da 1-2 semi. Questo e' il vincolo che le toglie di mezzo, con due
+    modi possibili (misurati entrambi sul profilo vero, vedi report giro 23):
+
+      · `modo="isolati"`: i membri tornano SEMI ISOLATI (una lista per seme -> la pipeline li
+        mette in `isolated`, dove agiscono le regole di aggancio e il paracadute delle mini-righe
+        gia' esistenti). Nessuna invenzione: e' lo stesso canale dei singleton di Leiden.
+      · `modo="riaggancio"`: la comunita' troppo piccola si FONDE con la comunita' abbastanza
+        grande con cui ha il PESO TOTALE maggiore (`sum_{i in piccola, j in grande} A[i,j]`). Se
+        non esiste nessuna comunita' abbastanza grande (o il peso e' zero) resta isolata.
+
+    I semi delle comunita' piccole non spariscono MAI: o finiscono in una comunita' abbastanza
+    grande, o finiscono nel canale degli isolati.
+    """
+    if min_size <= 1 or not comunita:
+        return [sorted(int(x) for x in c) for c in comunita]
+
+    tenute = [sorted(int(x) for x in c) for c in comunita if len(c) >= min_size]
+    piccole = sorted(
+        (sorted(int(x) for x in c) for c in comunita if len(c) < min_size),
+        key=lambda c: (len(c), c[0]),
+    )
+    isolate: list[list[int]] = []
+    for c in piccole:
+        agganciata = False
+        if str(modo) == "riaggancio" and tenute:
+            migliore, val = None, 0.0
+            for t in tenute:
+                w = float(A[np.ix_(c, t)].sum())
+                if w > val + 1e-12:
+                    migliore, val = t, w
+            if migliore is not None:
+                migliore.extend(c)
+                migliore.sort()
+                agganciata = True
+        if not agganciata:
+            isolate.extend([int(x)] for x in c)
+    return sorted(tenute + isolate, key=lambda c: (-len(c), c[0]))
+
+
+def _fondi_fino_a_k(
+    comunita: Sequence[Sequence[int]],
+    A: np.ndarray,
+    k_obiettivo: int,
+) -> list[list[int]]:
+    """VINCOLO «esattamente K righe-candidate» (ticket 61): fonde le comunita' piu' piccole.
+
+    Si contano le comunita' DA ALMENO DUE SEMI (le uniche che possono diventare riga: le liste da
+    un seme sono semi isolati). Finche' sono piu' di `k_obiettivo`, la piu' piccola si FONDE con la
+    comunita' con cui ha il PESO TOTALE maggiore (`sum A[i,j]`); a parita' di taglia si parte dalla
+    comunita' col primo indice piu' basso (deterministico). Se una comunita' non ha NESSUN legame
+    positivo con le altre non si fonde a caso: si prova con la successiva, e se nessuna e'
+    fondibile il ciclo si ferma (K e' un obiettivo, non un taglio arbitrario).
+
+    Le comunita' da un seme restano dove sono (non si contano e non assorbono nulla), cosi' il
+    vincolo non cambia il canale degli isolati.
+    """
+    gruppi = [sorted(int(x) for x in c) for c in comunita if len(c) > 0]
+    if k_obiettivo <= 0:
+        return sorted(gruppi, key=lambda c: (-len(c), c[0]))
+
+    def _righe(gs: list[list[int]]) -> int:
+        return sum(1 for c in gs if len(c) >= 2)
+
+    while _righe(gruppi) > k_obiettivo and len(gruppi) > 1:
+        candidate = sorted((j for j, c in enumerate(gruppi) if len(c) >= 2),
+                           key=lambda j: (len(gruppi[j]), gruppi[j][0]))
+        fatto = False
+        for i in candidate:
+            c = gruppi[i]
+            migliore, val = None, 0.0
+            for j, t in enumerate(gruppi):
+                if j == i:
+                    continue
+                w = float(A[np.ix_(c, t)].sum())
+                if w > val + 1e-12:
+                    migliore, val = j, w
+            if migliore is not None:
+                gruppi[migliore] = sorted(gruppi[migliore] + c)
+                gruppi.pop(i)
+                fatto = True
+                break
+        if not fatto:
+            break
+    return sorted(gruppi, key=lambda c: (-len(c), c[0]))
+
+
 def cluster_leiden_cpm(
     S: np.ndarray,
     gamma: float | None = None,
     per_cluster: int | None = None,
     max_comunita: int = 14,
     seed: int | None = None,
+    k: int | None = None,
+    min_size: int | None = None,
+    min_mode: str | None = None,
+    k_mode: str | None = None,
 ) -> list[list[int]]:
     """Comunita' di Leiden con partizione **CPM** (Constant Potts Model).
 
@@ -3050,9 +3278,28 @@ def cluster_leiden_cpm(
     DETERMINISMO. `seed` fisso (default `CLUSTERING_LEIDEN_SEED`) e bisezione deterministica: due
     esecuzioni sulla stessa S danno la stessa partizione (verificato dal test).
 
+    DUE VINCOLI (ticket 61, default = comportamento storico: nessun vincolo).
+
+      · `CLUSTERING_LEIDEN_MIN_SIZE` = m > 1: nessuna comunita' con meno di m semi diventa riga.
+        `CLUSTERING_LEIDEN_MIN_MODE` sceglie dove finiscono i membri: `"isolati"` (default) o
+        `"riaggancio"` — vedi `_rispetta_min_size`. Con m = 1 (default) nulla cambia.
+      · `CLUSTERING_LEIDEN_K` = K > 0: il NUMERO DI RIGHE-CANDIDATE e' PREFISSATO (per medium: la
+        pipeline chiama il clustering una volta per film e una per serie). Due modi, scelti da
+        `CLUSTERING_LEIDEN_K_MODO`:
+          - `"merge"` (default): si parte dalla partizione alla gamma attiva (quella fissa, o la
+            ricerca automatica) e si FONDONO le comunita' piu' piccole in quella con cui hanno il
+            peso totale maggiore finche' ne restano K (vedi `_fondi_fino_a_k`). I semi isolati non
+            si contano e non si fondono: K parla delle righe, non dei semi orfani.
+          - `"bisection"`: si cerca per bisezione (stessa ricerca deterministica, stesso seme) la
+            gamma che produce esattamente K comunita' — la leva che il giro 22 aveva gia' bocciato.
+        Con K = 0 (default) nulla cambia.
+
+    ORDINE DEI VINCOLI. Partizione -> taglia minima (`MIN_SIZE`) -> numero prefissato (`K`).
+
     Returns:
         Comunita' come liste di indici posizionali (0..n-1) in `S`, ordinate per dimensione
-        decrescente.
+        decrescente. Con `min_size > 1` e modo `"isolati"` le comunita' troppo piccole escono come
+        liste da UN seme (la pipeline le manda in `isolated`).
     """
     import igraph as ig  # import locale: la metrica e' opzionale, il modulo non pretende igraph
     import leidenalg
@@ -3073,11 +3320,22 @@ def cluster_leiden_cpm(
     seme = int(_param("CLUSTERING_LEIDEN_SEED", 42)) if seed is None else int(seed)
     perc = int(_param("CLUSTERING_LEIDEN_PER_CLUSTER", 6)) if per_cluster is None else int(per_cluster)
     perc = max(1, perc)
+    # I DUE VINCOLI DEL TICKET 61 (default = nessun vincolo, comportamento storico).
+    k_fisso = int(_param("CLUSTERING_LEIDEN_K", 0)) if k is None else int(k)
+    modo_k = str(_param("CLUSTERING_LEIDEN_K_MODO", "merge")) if k_mode is None else str(k_mode)
+    taglia_min = int(_param("CLUSTERING_LEIDEN_MIN_SIZE", 1)) if min_size is None else int(min_size)
+    taglia_min = max(1, taglia_min)
+    modo_min = str(_param("CLUSTERING_LEIDEN_MIN_MODE", "isolati")) if min_mode is None else str(min_mode)
     if gamma is None:
         gamma_par = float(_param("CLUSTERING_LEIDEN_GAMMA", 0.14))
         gamma = float(gamma_par) if gamma_par > 0 else None
     target = min(int(max_comunita), max(2, int(round(n / perc))))
     target = max(1, min(target, n // 2))
+    if k_fisso > 0 and modo_k == "bisection":
+        # K chiesto in comunita' di Leiden: la gamma non e' piu' un valore fisso ma il mezzo per
+        # arrivarci (bisezione identica a quella del target automatico).
+        target = max(1, min(int(k_fisso), n))
+        gamma = None
 
     cache: dict[tuple[float, int], list[list[int]]] = {}
 
@@ -3099,19 +3357,20 @@ def cluster_leiden_cpm(
 
     if gamma is not None:
         comunita = [list(c) for c in _part(float(gamma), -1)]
+        gamma_usata = float(gamma)
     else:
         # CPM: gamma ha le unita' del peso (coseno, 0..1), non un numero puro come in RB.
         lo, hi = 1e-4, 1.0
         migliore = _part(0.05, 2)
         gamma_migliore = 0.05
         for _ in range(14):
-            k = len(migliore)
-            if k == target or hi / lo < 1.02:
+            k_ = len(migliore)
+            if k_ == target or hi / lo < 1.02:
                 break
             medio = math.sqrt(lo * hi)
             cand = _part(medio, 2)
             kc = len(cand)
-            if abs(kc - target) < abs(k - target):
+            if abs(kc - target) < abs(k_ - target):
                 migliore, gamma_migliore = cand, medio
             if kc == target:
                 migliore, gamma_migliore = cand, medio
@@ -3121,15 +3380,24 @@ def cluster_leiden_cpm(
             else:
                 hi = medio
         comunita = [list(c) for c in _part(gamma_migliore, -1)]
+        gamma_usata = float(gamma_migliore)
 
     comunita.sort(key=lambda c: (-len(c), c[0]))
+    if taglia_min > 1:
+        comunita = _rispetta_min_size(comunita, A, taglia_min, modo_min)
+    if k_fisso > 0 and modo_k != "bisection":
+        comunita = _fondi_fino_a_k(comunita, A, int(k_fisso))
     _debug_cluster(
         "leiden-cpm",
         semi=n,
         target=target,
         comunita=[len(c) for c in comunita],
-        gamma=round(float(gamma if gamma is not None else gamma_migliore), 4),
+        gamma=round(float(gamma_usata), 4),
         seed=seme,
+        k=k_fisso,
+        k_modo=modo_k,
+        min_size=taglia_min,
+        min_mode=modo_min,
     )
     return comunita
 
@@ -4082,8 +4350,10 @@ def clusters(
     #   · TEMA (`RIGHE_DA_TEMA`, default acceso): se due semi NON condividono nessuna keyword
     #     NOMINABILE — una keyword che ha un'etichetta in `ETICHETTE_KW`, cioe' la stessa
     #     definizione che poi da' il nome alla riga (ticket 07) — la coppia viene azzerata.
+    #   · GATE DEL SOLO CLUSTERING (`CLUSTERING_TEMA_GATE`, ticket 60): spegne il veto precedente
+    #     SENZA toccare `RIGHE_DA_TEMA`, cioe' senza toccare guardia e nomina a valle.
     con_tema: np.ndarray | None = None
-    _tema_on = righe_da_tema()
+    _tema_on = righe_da_tema() and bool(_param("CLUSTERING_TEMA_GATE", True))
     if bool(_param("CLUSTERING_PROVA_CATALOGO", True)) or _tema_on:
         _car_p = _carica_tfidf_keywords()
         if _car_p is not None:
@@ -4131,10 +4401,18 @@ def clusters(
     # 2. PARTIZIONATORE (fase 2): Correlation Clustering (storico) oppure Leiden-CPM
     partizionatore = str(_param("CLUSTERING_PARTIZIONATORE", "correlation"))
     if partizionatore in ("leiden-cpm", "leiden"):
-        # Leiden assegna OGNI nodo a una comunita': l'orfano di un passo sparisce per costruzione.
-        valid = cluster_leiden_cpm(S)
-        isolated = []
-        _debug_cluster("partizionatore", tipo="leiden-cpm", comunita=[len(c) for c in valid])
+        # Leiden assegna OGNI nodo a una comunita': nessun seme esce dalla partizione. Una comunita'
+        # di UN seme pero' non e' un cluster: e' un seme ISOLATO. Va nel canale degli isolati
+        # (`isolated`), perche' e' li' che agiscono le regole di aggancio (ibrido, lucchetto freddi,
+        # soccorso di catalogo) e il paracadute delle mini-righe dei profili corti. Senza questa
+        # separazione, sotto Leiden quelle regole non giravano MAI (`isolated` era sempre vuoto per
+        # costruzione): misurato sul caso sintetico di `test_miniriga_watched_scatta_sotto_il_floor`,
+        # dove un seme `watched` a 3 semi totali riceveva una riga da UN seme invece del paracadute.
+        _comunita = cluster_leiden_cpm(S)
+        valid = [c for c in _comunita if len(c) >= 2]
+        isolated = [int(c[0]) for c in _comunita if len(c) == 1]
+        _debug_cluster("partizionatore", tipo="leiden-cpm", comunita=[len(c) for c in valid],
+                       isolati=len(isolated))
     else:
         if metrica == "ancore":
             valid, isolated = cluster_ancore(
@@ -5373,7 +5651,6 @@ def scaffali(
                 _fac_semi = int(_param("FACCETTE_SEMI_MIN", 5))
                 _fac_bac = int(_param("FACCETTE_BACINO_MIN", 120))
                 _seme_solo_lift = float(_param("CONCETTO_SEME_SOLO_LIFT", 6.0))
-                _max_bp = int(_param("BLUEPRINT_MAX", 64))
                 _anno_arr = years
                 _tono_arr = getattr(engine, "tono", None)
                 _bps: list[dict[str, Any]] = []
@@ -5545,13 +5822,29 @@ def scaffali(
                 # 4. ordine deterministico + FILTRO DI CONFLITTO + taglio al budget PPR
                 _bps.sort(key=lambda b: (
                     -round(b["p"] * math.log1p(b["w"]), 8), -b["ret"], b["id"]))
-                # TICKET 29 (M4): due concetti in conflitto nello stesso strato (containment
-                # >= 0,40, artefatto del ticket 28) non pagano due colonne PPR: entra il primo
-                # dell'ordine (il piu' probabile), il secondo si scarta. Vince la piu'
-                # SPECIFICA quando i due si scontrano a parita' di famiglia.
-                if bool(_param("CONFLITTO_FRA_CONCETTI", True)):
+                # TICKET 58 (G20): la diagnostica del campo `bp-fasi` (attiva solo con
+                # `YACA_DEBUG_CLUSTER=1`) — i blueprint PRIMA del conflitto, dopo, e dopo il cap.
+                _dbg_bp = os.environ.get("YACA_DEBUG_CLUSTER", "") in ("1", "true", "yes")
+                _bp_gen = ([(str(b["id"]), len(b.get("members") or ())) for b in _bps]
+                           if _dbg_bp else None)
+                # TICKET 58 (G20) — BUDGET SEPARATI + CONFLITTI ISOLATI FRA I DUE TIPI.
+                # I blueprint strutturali (`X_struct`) e quelli keyword hanno budget DISGIUNTI
+                # (`STRUTT_BLUEPRINT_MAX` / `KW_BLUEPRINT_MAX`) e il filtro di conflitto gira
+                # DENTRO ciascun gruppo: un concetto strutturale non puo' MAI far uscire un
+                # blueprint keyword dal batch PPR (ne' viceversa).
+                _kw_max = int(_param("KW_BLUEPRINT_MAX", _param("BLUEPRINT_MAX", 32)))
+                _bp_kw_all = [b for b in _bps if b.get("struct_col") is None]
+                _bp_st_all = [b for b in _bps if b.get("struct_col") is not None]
+
+                def _filtra_conflitti_bp(_lista: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                    # TICKET 29 (M4): due concetti in conflitto nello stesso strato (containment
+                    # >= 0,40, artefatto del ticket 28) non pagano due colonne PPR: entra il primo
+                    # dell'ordine (il piu' probabile), il secondo si scarta. Vince la piu'
+                    # SPECIFICA quando i due si scontrano a parita' di famiglia.
+                    if not bool(_param("CONFLITTO_FRA_CONCETTI", True)):
+                        return list(_lista)
                     _tenuti_bp: list[dict[str, Any]] = []
-                    for _b in _bps:
+                    for _b in _lista:
                         if any(
                             _o["stratum"] == _b["stratum"]
                             and concetti_in_conflitto(str(_b["kw"]), str(_o["kw"]), str(_b["stratum"]))
@@ -5559,10 +5852,12 @@ def scaffali(
                         ):
                             continue
                         _tenuti_bp.append(_b)
-                    _bps = _tenuti_bp
-                _bp_kw = [b for b in _bps if b.get("struct_col") is None][:_max_bp]
-                _bp_st = [b for b in _bps if b.get("struct_col") is not None]
-                _bp_st = _bp_st[: int(_param("STRUTT_BLUEPRINT_MAX", 12))]
+                    return _tenuti_bp
+
+                _bp_kw = _filtra_conflitti_bp(_bp_kw_all)[:_kw_max]
+                _bp_st = _filtra_conflitti_bp(_bp_st_all)[: int(_param("STRUTT_BLUEPRINT_MAX", 12))]
+                _bp_confl = ([(str(b["id"]), len(b.get("members") or ()))
+                              for b in (_bp_kw + _bp_st)] if _dbg_bp else None)
                 # TICKET 50 (G13-4) — I BLUEPRINT STRUTTURALI PRIMA, quando rivendicano il
                 # `catalog_id` dei semi. Il bp strutturale e' PROIETTATO sulla maschera del
                 # concetto (`_concetto_struct`, Purity@12 100% per costruzione) e il suo nome e' il
@@ -5571,6 +5866,11 @@ def scaffali(
                 # strutturale -> 5/5). Con i keyword davanti, il secondo perdeva il `catalog_id`
                 # (`if _cat_id is None: continue`) e spariva: ne restava zero.
                 _bps = _bp_st + _bp_kw
+                if _dbg_bp:
+                    _debug_cluster("bp-fasi", medio=str(medium),
+                                   generati=_bp_gen, dopo_conflitto=_bp_confl,
+                                   dopo_cap=[(str(b["id"]), len(b.get("members") or ()))
+                                             for b in _bps])
                 # Diagnostica (solo con `YACA_DEBUG_CLUSTER=1`): i blueprint strutturali di questa
                 # chiamata con la loro ritenzione e probabilita' stimata (ticket 49/50).
                 if _bp_st:
@@ -6313,6 +6613,36 @@ def scaffali(
             _debug_cluster("testa-non-conferma", scartate=_scartate_testa, tenute=len(_tenute),
                            testa=[_testa_min, _testa_n])
         eligible_cands = _tenute
+        if _tenute:
+            _debug_cluster("righe-dopo-testina", righe=[
+                (str(getattr(sh, "_concetto_label", None) or _nome_previsto(sh) or "?"),
+                 len(sh.seeds_indices), int(getattr(sh, "_conferme", 0) or 0),
+                 "struct" if getattr(sh, "_concetto_struct", None) is not None else "kw")
+                for sh in _tenute])
+        # TICKET 58 (G20) — LA REGOLA DELLE RIGHE A UN SEME, applicata PRIMA del selettore:
+        # un candidato con UN solo seme che non ha titolo (`un_seme_ammesso`) non entra in
+        # selezione: `library` mai, `watched` solo su mezzo freddo, `liked` solo se il medium ha
+        # meno di 6 righe, mai contenitori larghi (Thriller, Harem, ...). `loved` resta sempre.
+        if eligible_cands:
+            _n_righe_med: dict[str, int] = {}
+            for _sh_g in eligible_cands:
+                if len(_sh_g.seeds_indices) >= 2:
+                    _n_righe_med[_sh_g.medium] = _n_righe_med.get(_sh_g.medium, 0) + 1
+            _tenute_u: list[Shelf] = []
+            for _sh_g in eligible_cands:
+                if len(_sh_g.seeds_indices) == 1:
+                    _i_g = int(_sh_g.seeds_indices[0])
+                    _t_g = (_tipo_segnale(spec_validi[_i_g])
+                            if 0 <= _i_g < len(spec_validi) else "watched")
+                    _lab_g_u = str(getattr(_sh_g, "_concetto_label", None)
+                                   or getattr(_sh_g, "nome", "") or "")
+                    _rg_med = int(_n_righe_med.get(_sh_g.medium, 0))
+                    if not un_seme_ammesso(_t_g, _lab_g_u, _rg_med):
+                        _debug_cluster("un-seme-scartato", nome=_lab_g_u, tipo=_t_g,
+                                       righe_medium=_rg_med)
+                        continue
+                _tenute_u.append(_sh_g)
+            eligible_cands = _tenute_u
         if not eligible_cands:
             # Nessuna riga con la testa che conferma: il ripescaggio (sotto) e le mini-righe
             # tengono in piedi il profilo.
@@ -6366,6 +6696,7 @@ def scaffali(
                         if (getattr(sh, "_concetto_col", None) is not None
                             or getattr(sh, "_concetto_struct", None) is not None) else 0.0
                     ),
+                    is_struct=bool(getattr(sh, "_concetto_struct", None) is not None),
                 )
             )
 
@@ -6383,6 +6714,11 @@ def scaffali(
                               len(x.seeds_indices)) for x in eligible_cands])
         selected_pos_set = set(selected_pos)
         chosen = [eligible_cands[p] for p in selected_pos]
+        _debug_cluster("selezione-scelti", nomi=[
+            (str(getattr(x, "_concetto_label", None) or x.nome or "?"),
+             len(x.seeds_indices), str(x.catalog_id),
+             "struct" if getattr(x, "_concetto_struct", None) is not None else "kw")
+            for x in chosen])
         if _concetti_stima:
             _concetti_stima["scelti"] = sum(
                 1 for sh in chosen if getattr(sh, "_concetto_col", None) is not None)
@@ -7017,6 +7353,9 @@ def scaffali(
                 # entrava nemmeno fra i candidati dello Stadio A.
                 _orf_a.append(((2, -float(plays_arr[_i]), _i), _i))
         _orf_a.sort(key=lambda x: x[0])
+        _debug_cluster("stadio-a-orfani", n=len(_orf_a),
+                       lista=[(str(chiavi[int(_i)]),
+                               _tipo_segnale(spec_validi[int(_i)])) for _ch, _i in _orf_a[:12]])
         _assorbiti_a = 0
         _assorbiti_ids: set[int] = set()
         for _chi, _i in _orf_a:
@@ -7024,6 +7363,7 @@ def scaffali(
                 break
             _m_ta = "series" if chiavi[_i].startswith("tv:") else "movie"
             _r_s = int(righe_arr[_i])
+            _ts_s = _tipo_segnale(spec_validi[_i]) if 0 <= int(_i) < len(spec_validi) else ""
             _nbr_s = _nbr_a(_r_s)
             # TICKET 50 (G13-4) — LE RIGHE OSPITI, IN ORDINE DI PUNTEGGIO.
             # `struttura_compatibile` e' False -> violazione strutturale: MAI assorbibile.
@@ -7040,6 +7380,19 @@ def scaffali(
                     continue
                 _verd_s, _compat_s = _verd_struttura_nome(
                     str(_sh.nome), _r_s, bool(getattr(_sh, "anime", False)) or None)
+                # TICKET 58 (G20) — `loved` su NOME COMPOSTO `A · B`: basta che il seme confermi
+                # UNA parte del nome (es. *Witch Hat Atelier* -> `Magia` di «Isekai · Magia»).
+                # Vale SOLO per i `loved` e solo per l'attribuzione passiva in `semi_membri`.
+                _parte_loved = False
+                if _compat_s and _ts_s == "loved":
+                    _parti_l = [_p for _p in _Tparti_a(str(_sh.nome)) if _p not in _Tqual_a]
+                    if len(_parti_l) >= 2:
+                        for _pl in _parti_l:
+                            if _conferma_titolo_nome(
+                                _pl, _r_s, bool(getattr(_sh, "anime", False)) or None
+                            ) == 1:
+                                _parte_loved = True
+                                break
                 if os.environ.get("YACA_DEBUG_CLUSTER", "") in ("1", "true", "yes"):
                     _t12_d = _top12_a[_pos_sh] if _pos_sh < len(_top12_a) else set()
                     _diag_a.append((str(_sh.nome), int(_verd_s), bool(_compat_s),
@@ -7054,6 +7407,11 @@ def scaffali(
                 )
                 _amm_a, _dir_a, _sc_a0 = regola_stadio_a(
                     _verd_s, _compat_s, _hit_top, _w_graph, min_vicini_top12=_min_vic_a)
+                if (not _amm_a and _parte_loved
+                        and _hit_top >= int(_param("ORFANI_STADIO_A_VICINI_LOVED", 1))):
+                    _amm_a, _dir_a, _sc_a0 = True, False, float(_w_graph) + float(_hit_top)
+                    _debug_cluster("stadio-a-loved-composto", seme=chiavi[int(_i)],
+                                   riga=str(_sh.nome), vicini12=int(_hit_top))
                 if not _amm_a:
                     continue
                 _cand_a.append((_sc_a0, _dir_a, _sh, _hit_top))
@@ -7259,12 +7617,36 @@ def scaffali(
                             _presi_x += 1
                             if _presi_x >= _concetti_max:
                                 break
+            # TICKET 58 (G20, risp6 §2.2) — IL FILTRO DEI GRUPPI A UN SEME ORFANO: le stesse
+            # regole di `un_seme_ammesso` applicate qui, dove il numero di righe del medium e'
+            # quello delle righe gia' scelte (`chosen`). `library` mai, `watched` solo su
+            # profilo freddo, `liked` solo se il medium ha < 6 righe, mai contenitori larghi.
+            _n_righe_orf: dict[str, int] = {}
+            for _sh_o in chosen:
+                if getattr(_sh_o, "is_miniriga", False):
+                    continue
+                if len(getattr(_sh_o, "seeds_indices", ()) or ()) >= 2:
+                    _n_righe_orf[_sh_o.medium] = _n_righe_orf.get(_sh_o.medium, 0) + 1
+            _gruppi_u: dict[str, list[int]] = {}
+            for _lab_u, _semi_u in _gruppi.items():
+                if len(_semi_u) == 1:
+                    _i_u = int(_semi_u[0])
+                    _m_u = "series" if chiavi[_i_u].startswith("tv:") else "movie"
+                    _t_u = (_tipo_segnale(spec_validi[_i_u])
+                            if 0 <= _i_u < len(spec_validi) else "watched")
+                    _rg_u = int(_n_righe_orf.get(_m_u, 0))
+                    if not un_seme_ammesso(_t_u, _lab_u, _rg_u):
+                        _debug_cluster("orfano-un-seme-vietato", gruppo=_lab_u, tipo=_t_u,
+                                       righe_medium=_rg_u)
+                        continue
+                _gruppi_u[_lab_u] = _semi_u
+            _gruppi = _gruppi_u
             # L'ORDINE: prima i concetti che la home NON ha ancora, poi i gruppi piu' numerosi, poi il
-            # seme piu' forte. Un concetto che nessuna riga porta dice qualcosa di nuovo (ed e' una
-            # riga nominata in piu'); un concetto che una riga gia' porta finirebbe nella FUSIONE per
-            # impronta (`_fonde_due_righe`, ticket 15) e diventerebbe una riga esistente piu' grande
-            # invece di una riga nuova — legittimo, ma allora non ha senso spendere un seme orfano
-            # per farlo.
+            # seme piu' forte (e a parita' di segnale, piu' plays). Un concetto che nessuna riga
+            # porta dice qualcosa di nuovo (ed e' una riga nominata in piu'); un concetto che una
+            # riga gia' porta finirebbe nella FUSIONE per impronta (`_fonde_due_righe`, ticket 15)
+            # e diventerebbe una riga esistente piu' grande invece di una riga nuova — legittimo,
+            # ma allora non ha senso spendere un seme orfano per farlo.
             _nomi_presenti = {str(sh.nome) for sh in chosen if sh.nome}
             _ordine_gruppi = sorted(
                 _gruppi,
@@ -7272,6 +7654,7 @@ def scaffali(
                     int(any(g in n for n in _nomi_presenti)),
                     -len(_gruppi[g]),
                     min(_prio_tipo.get(_tipo_segnale(spec_validi[i_]), 4) for i_ in _gruppi[g]),
+                    -max(float(plays_arr[i_]) for i_ in _gruppi[g]),
                     g,
                 ),
             )
@@ -7389,7 +7772,15 @@ def scaffali(
                     _cn_or = _conferme_nome_testa(_sh)
                     _sh._conferme = int(_cn_or.conferme)
                     if not confermato(int(_cn_or.conferme), int(_cn_or.valutabili), int(_cn_or.ignoti)):
+                        _debug_cluster("orfano-non-conferma", gruppo=_lab_sh,
+                                       conf=int(_cn_or.conferme), val=int(_cn_or.valutabili),
+                                       ign=int(_cn_or.ignoti),
+                                       nome=str(getattr(_sh, "_concetto_label", None)
+                                                or _lab_sh))
                         continue
+                    _debug_cluster("orfano-aggiunto", gruppo=_lab_sh,
+                                   semi=[str(chiavi[int(i_)]) for i_ in _sh.seeds_indices],
+                                   cat=str(_sh.catalog_id))
                     chosen.append(_sh)
                     covered_seeds.update(_sh.seeds_indices)
                     _semi_orf_presi.update(int(i_) for i_ in _sh.seeds_indices)
@@ -7688,8 +8079,11 @@ def scaffali(
             # TICKET 47: anche qui la lista servita si RICOSTRUISCE (testa ripulita + coda di soli
             # TRUE), altrimenti la coda resta quella sporca della PPR.
             _n_slot12 = int(_param("FINESTRA_12_SLOT", 20))
-            _tieni = [i for i, v in enumerate(_veri12)
-                      if not (i < _n_slot12 and int(v) == 0)]
+            # TICKET 58 (G20): `_tieni` tiene SOLO i titoli non-FALSE, in QUALUNQUE posizione
+            # (prima, oltre `FINESTRA_12_SLOT`, i FALSE rientravano nella testa: la riga
+            # ripescata «West» di `047_crumb4life` serviva 6 FALSE su 12 — il gate «0 FALSE
+            # sull'intera sh.titoli» dell'hold-out cadeva per questo).
+            _tieni = [i for i, v in enumerate(_veri12) if int(v) != 0]
             _testa_rip = _tieni[:12]
             if _testa_rip:
                 sh.titoli = applica_filtro_testa_e_coda(
@@ -7697,9 +8091,10 @@ def scaffali(
                 # TICKET 52 — la testa e' cambiata: lo strato si rilegge da quella (vedi sotto).
                 sh.anime = _anime_riga(sh)
             _testa12 = sh.titoli[:12]
-            _nt = sum(1 for i in range(min(len(_veri12), 12)) if int(_veri12[i]) == 1)
-            _ni = sum(1 for i in range(min(len(_veri12), 12)) if int(_veri12[i]) < 0)
-            _ev = max(min(len(_testa12), 12) - _ni, 1)
+            _nt = sum(1 for i in _testa_rip if int(_veri12[i]) == 1)
+            _ni = sum(1 for i in _testa_rip if int(_veri12[i]) < 0)
+            _ev = max(len(_testa_rip) - _ni, 1)
+            sh._purity_12 = round(_nt / _ev, 4)
             return True, {"ok": True, "motivo": "ripescata",
                           "purity_12": round(_nt / _ev, 4),
                           "tenuti": len(sh.titoli)}
@@ -7877,6 +8272,9 @@ def scaffali(
     # diversificazione e ordinamento. `collisione_pool` controlla insieme overlap@5, overlap@12,
     # OverlapCoefficient@12 e RBO@20; se due righe collidono si prova l'Exclusive Peeling, poi si
     # scarta. Il dedup del giro 7 girava solo sulla strada del pool (board), non qui.
+    _debug_cluster("righe-prima-del-cancello", n=len(ordered_shelves),
+                   righe=[(str(getattr(sh_, "nome", "") or "?"), len(sh_.seeds_indices))
+                          for sh_ in ordered_shelves])
     if ordered_shelves and bool(_param("CANCELLO_FINALE_ATTIVO", True)):
         _prima_del_cancello = len(ordered_shelves)
         _accettate_fin, _scarti_fin = cancello_finale_righe(ordered_shelves)

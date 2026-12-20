@@ -538,6 +538,12 @@ SCHEDA = [
      "(ticket 29, M6): la latenza del giro 6 era 3.040 ms, e i blueprint sono la voce di costo "
      "principale (~25-40 ms a colonna PPR). 40 non bastava (2.428 ms misurati sul banco): 32.",
      "ticket 29 di `tema-prima`, giro 7"),
+    ("KW_BLUEPRINT_MAX", 32, "DICHIARATO",
+     "TICKET 58 (G20) — tetto dei SOLI blueprint KEYWORD nel batch PPR, separato da "
+     "`STRUTT_BLUEPRINT_MAX` (12): i due budget sono DISGIUNTI e il filtro di conflitto gira "
+     "dentro ciascun gruppo, cosi' un concetto strutturale non puo' mai far uscire un blueprint "
+     "keyword dal batch. Stesso valore del vecchio `BLUEPRINT_MAX` (32).",
+     "ticket 58 di `tema-prima`, giro 20"),
     ("NAMING_LIFT_MIN", 5.0, "MISURATO",
      "Lift di quartiere minimo perche' un'etichetta possa NOMINARE una riga (ticket 22). Il lift e' "
      "P(un vicino porta k | il titolo porta k) / P(porta k), calcolato una volta sul grafo in "
@@ -918,6 +924,17 @@ SCHEDA = [
      "legame forte resta intatto, uno debole senza nessuna parola in comune scende sotto theta.",
      "coppie del profilo reale, 12/12/2026"),
 
+    ("CLUSTERING_TEMA_GATE", True, "DICHIARATO",
+     "L'INTERRUTTORE DEL SOLO GATE TEMA DEL CLUSTERING (ticket 60). Acceso (default): dentro il "
+     "clustering due semi senza keyword nominabile in comune hanno la coppia azzerata — la stessa "
+     "regola di `RIGHE_DA_TEMA`, ma questa leva la spegne DA SOLA. Spento: il clustering torna a "
+     "vedere il solo grafo (pesi degli archi + moltiplicatore di catalogo) e anche le regole che "
+     "agganciano gli isolati (ibrido, lucchetto freddi, soccorso) non chiedono piu' un tema in "
+     "comune. La GUARDIA e la NOMINA a valle non si toccano: restano quelle di `RIGHE_DA_TEMA` "
+     "(predicato CNF + 4/5 sulla testa). E' la leva della griglia del ticket 60, non un rollback "
+     "di prodotto: per quello c'e' `RIGHE_DA_TEMA`.",
+     "griglia ticket 60 sul profilo vero, 2026"),
+
     ("CLUSTERING_TEMA_IDF_MIN", 5.0, "MISURATO",
      "Soglia di RARITA' del tema. Dal ticket 07 NON e' piu' il criterio di ammissione (lo e' la "
      "mappa: una keyword senza etichetta in `ETICHETTE_KW` non forma una riga) — serve solo a "
@@ -1157,10 +1174,22 @@ SCHEDA = [
      "services/graph/interessi.py"),
     ("CLUSTERING_PARTIZIONATORE", "correlation", "SCELTO",
      "'correlation' = Correlation Clustering storico (MILP <= 16, greedy+LS sopra); 'leiden-cpm' = "
-     "comunita' di Leiden con partizione CPM. Leiden assegna OGNI nodo a una comunita', quindi i semi "
-     "isolati spariscono per costruzione; CPM e non RB perche' in RB il termine di risoluzione dipende "
-     "dalla densita' del grafo e due profili diversi non sarebbero confrontabili.",
-     "services/graph/interessi.py"),
+     "comunita' di Leiden con partizione CPM. Leiden assegna OGNI nodo a una comunita' (le comunita' "
+     "di UN seme vanno negli isolati: non sono cluster), quindi i semi isolati spariscono per "
+     "costruzione; CPM e non RB perche' in RB il termine di risoluzione dipende dalla densita' del "
+     "grafo e due profili diversi non sarebbero confrontabili. "
+     "MISURATO E BOCCIATO DAL TICKET 60 (giro 22): su `payload_tutti60.json` leiden-cpm copre piu' "
+     "semi di correlation (43/60 contro 42/60, 0 nomi non confermati), ma sul banco 40 «sporca» le "
+     "liste servite (45 FALSE su 19.623 titoli contro 0) e porta `tema_in_3dei5` da 86,5% a 86,4% "
+     "sotto il gate; la latenza media per chiamata va da 999 ms a 1283 ms. Resta la leva di "
+     "esperimento (env/attributo), NON il default. "
+     "MISURATO E BOCCIATO ANCHE COL TICKET 61 (giro 23): con i due vincoli — taglia minima 3 semi "
+     "(riaggancio o isolati) e numero di righe-candidate prefissato K (per fusione o per bisezione), "
+     "a qualunque gamma — leiden-cpm non arriva al baseline: la taglia minima 3 perde l'Epica e "
+     "Witch Hat (massimo 39/60), K o e' inerte (K >= 10) o perde l'Epica (K 3-9), e le uniche "
+     "configurazioni sopra 42/60 (43 e 44) portano la riga `Harem` che il ticket non vuole. "
+     "Fase 2 non eseguita: default invariato a `correlation`.",
+     "profilo vero + banco 40, giri 22-23"),
     ("CLUSTERING_LEIDEN_GAMMA", 0.14, "SCELTO",
      "Risoluzione di CPM = la stessa soglia di pareggio del Correlation Clustering (0,14): con CPM "
      "l'arco di peso w entra nella funzione obiettivo come w - gamma, quindi gamma = theta significa "
@@ -1176,6 +1205,45 @@ SCHEDA = [
      "Semi medi per comunita' usato per calcolare il numero target di comunita' di Leiden (in Home si "
      "servono al massimo ~14 righe): e' 'quanti semi stanno in una riga', non 'quante righe voglio'.",
      "services/graph/interessi.py"),
+    ("CLUSTERING_LEIDEN_K", 0, "SCELTO",
+     "TICKET 61 (G23) — NUMERO DI RIGHE-CANDIDATE PREFISSATO per medium (film e serie separate, "
+     "come fa gia' la pipeline). 0 = spento, cioe' il comportamento storico. Il vincolo conta le "
+     "comunita' da ALMENO DUE SEMI (le uniche che possono diventare riga); i semi isolati restano "
+     "nel loro canale. Ha effetto solo con `CLUSTERING_PARTIZIONATORE=leiden-cpm`. MISURATO E "
+     "BOCCIATO SUL PROFILO VERO (giro 23): con K in 3-9 si perde l'Epica o si scende a 27-40/60, con "
+     "K >= 10 il vincolo e' inerte (43/60 come senza K); nessun valore batte il baseline 42/60 "
+     "senza la riga `Harem`. Resta spento di default.",
+     "profilo vero, griglia giro 23"),
+    ("CLUSTERING_LEIDEN_K_MODO", "merge", "SCELTO",
+     "TICKET 61 (G23) — COME si arriva a K. 'merge': si parte dalla partizione alla gamma attiva e "
+     "si FONDONO le comunita' piu' piccole in quella con cui hanno il peso totale maggiore finche' "
+     "ne restano K (`interessi._fondi_fino_a_k`). 'bisection': si cerca per bisezione la gamma che "
+     "produce K comunita' di Leiden — la leva che il giro 22 aveva gia' bocciato (sul profilo vero "
+     "non raggiunge K sotto il numero di componenti connesse del grafo, e ad alta risoluzione perde "
+     "l'Epica). MISURATO (giro 23): 'merge' e' la meno peggio, 'bisection' con K = 3-4 mette tutto "
+     "negli isolati (0 righe servite) e con K = 10-13 scende a 37/60 con un nome non confermato. "
+     "Ha effetto solo con `CLUSTERING_LEIDEN_K` > 0.",
+     "profilo vero, griglia giro 23"),
+    ("CLUSTERING_LEIDEN_MIN_SIZE", 1, "SCELTO",
+     "TICKET 61 (G23) — TAGLIA MINIMA DI UNA COMUNITA' DI LEIDEN: nessuna comunita' con meno di "
+     "questi semi diventa riga. 1 = spento, cioe' il comportamento storico (anche le comunita' di "
+     "un seme escono dalla partizione; la pipeline le manda negli isolati). Con m > 1 i membri "
+     "delle comunita' troppo piccole non spariscono mai: o si fondono in una comunita' abbastanza "
+     "grande (`CLUSTERING_LEIDEN_MIN_MODE='riaggancio'`) o tornano SEMI ISOLATI "
+     "(`'isolati'`), dove agiscono le regole di aggancio e il paracadute delle mini-righe. "
+     "MISURATO E BOCCIATO SUL PROFILO VERO (giro 23): con m = 3 si scende a 39/60 (`isolati`) e "
+     "38/60 (`riaggancio`) a qualunque gamma fra 0,04 e 0,30, perdendo l'Epica 4 e Witch Hat. "
+     "Vedi `interessi._rispetta_min_size`.",
+     "profilo vero, griglia giro 23"),
+    ("CLUSTERING_LEIDEN_MIN_MODE", "isolati", "SCELTO",
+     "TICKET 61 (G23) — DOVE FINISCONO I MEMBRI DI UNA COMUNITA' SOTTO `CLUSTERING_LEIDEN_MIN_SIZE`: "
+     "'isolati' = una lista per seme, cosi' la pipeline li mette in `isolated` (regole di "
+     "aggancio esistenti); 'riaggancio' = la comunita' piccola si FONDE con la comunita' "
+     "abbastanza grande con cui ha il peso totale maggiore (`sum A[i,j]`), e solo se non ce n'e' "
+     "nessuna resta isolata. MISURATO (giro 23): con m = 3 `isolati` 39/60 contro `riaggancio` "
+     "38/60; con m = 2 `riaggancio` arriva a 44/60 ma con la riga `Harem` e il film ribattezzato "
+     "«Animazione d'autore». Ha effetto solo con `CLUSTERING_LEIDEN_MIN_SIZE` > 1.",
+     "profilo vero, griglia giro 23"),
     ("CLUSTERING_AMMISSIONE_POTA", False, "SCELTO",
      "SPENTO di default. Se acceso, `ammetti_e_pota_cluster` sostituisce `_cluster_ammesso`: scarta le "
      "comunita' con un nodo a grado interno 0 e quelle con conduttanza sopra soglia, e i membri "
@@ -1223,6 +1291,23 @@ SCHEDA = [
     ("SELEZIONE_TAU_STOP", 0.04, "DICHIARATO",
      "Soglia minima di guadagno marginale per il budget dinamico (Ticket 05 / §B.6-B.7): dalla seconda "
      "riga in poi, una candidata si aggiunge solo se Delta_U >= SELEZIONE_TAU_STOP.",
+     "services/graph/interessi.py"),
+    ("SOPRAINSIEME_RBO_ECCEZIONE", True, "DICHIARATO",
+     "TICKET 59 (G21) — REGOLA DEL SOPRAINSIEME nel selettore greedy. Quando il candidato A ha come "
+     "semi un SOPRAINSIEME PROPRIO dei semi di un candidato B gia' scelto (B ⊂ A), la collisione "
+     "RBO fra i due non e' un divieto: A resta in gara, e se entra B esce (sostituzione: A ne "
+     "copre tutti i semi e ne aggiunge). Il guadagno di A e' gia' netto (`new_cov` conta solo i "
+     "semi non ancora coperti) e la penale di sovrapposizione resta piena; sotto "
+     "`SELEZIONE_TAU_STOP` la scelta si riapre fino a `SOPRAINSIEME_TAU_STOP`. La collisione RBO "
+     "fra candidati sovrapposti SENZA contenimento resta un divieto, e un sottoinsieme di una "
+     "riga gia' scelta resta vietato. Con `False` si torna al comportamento del giro 20.",
+     "services/graph/interessi.py"),
+    ("SOPRAINSIEME_TAU_STOP", 0.02, "DICHIARATO",
+     "TICKET 59 (G21) — soglia di RIAPERTURA della regola del soprainsieme: una candidata che e' "
+     "soprainsieme proprio di una riga gia' scelta entra anche sotto `SELEZIONE_TAU_STOP` (0,04) "
+     "se il suo guadagno netto arriva a 0,02. Misurato sul payload60: `Epica storica e medievale` "
+     "(4 semi) ha guadagno netto 0,0316 contro il sottoinsieme da 2 semi gia' scelto — sopra 0,02, "
+     "sotto 0,04.",
      "services/graph/interessi.py"),
     ("MMR_GAMMA", 0.30, "DICHIARATO",
      "Peso della penalita' di ridondanza RBO rispetto agli ultimi 2 slot piazzati nell'ordinamento "
@@ -1531,6 +1616,12 @@ SCHEDA = [
      "nella riga solo in `semi_membri` se ha almeno questi vicini diretti in `W_aff` fra i primi "
      "12 titoli della riga — copertura senza toccare i titoli serviti.",
      "ticket 50 di `tema-prima`, giro 13"),
+    ("ORFANI_STADIO_A_VICINI_LOVED", 1, "DICHIARATO",
+     "TICKET 58 (G20) — un seme `loved` orfano su un NOME COMPOSTO `A · B` entra in "
+     "`semi_membri` (peso 0 nel restart) se conferma ALMENO UNA parte del nome e ha almeno "
+     "questo numero di vicini diretti fra i primi 12 titoli della riga (*Witch Hat Atelier* -> "
+     "`Magia` di «Isekai · Magia»).",
+     "ticket 58 di `tema-prima`, giro 20"),
     ("ORFANI_BRIDGE_XSTRUCT", True, "DICHIARATO",
      "TICKET 45 — STADIO B: il raggruppamento dei semi orfani usa anche le colonne di `X_struct` "
      "tematica (due orfani nello stesso concetto = una riga col nome del concetto).",

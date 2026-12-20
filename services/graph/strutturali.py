@@ -256,9 +256,23 @@ CONCETTI_STRUTTURALI_V2: tuple[ConcettoStrutturale, ...] = (
     ConcettoStrutturale(
         "intelligenza_artificiale", "Intelligenza artificiale", "intelligenza_artificiale",
         anime=False, req_genres_any=frozenset({878, 10765}),
-        forbid_genres=frozenset({16, 10751, 35, 99}),
+        # TICKET 57 (G19): via `16` (Animation), `10751` (Family) e `35` (Comedy) dai divieti.
+        # *Il robot selvaggio* e' Animazione + Famiglia e *Figli dell'intelligenza artificiale*
+        # e' una Commedia: il filtro di genere li scartava PRIMA della firma, e i due semi
+        # restavano fuori. La firma resta l'IA (robot / synthetic human), che e' il tema.
+        # TICKET 58 (G20): `16` (Animation) TORNA nel divieto — l'invariante del giro 10
+        # (`0 animazione dentro righe live-action`) non si rompe per 1 seme di watchlist.
+        # Restano fuori i soli `16` e `99`: passano Commedia (35, *Figli dell'IA*) e Famiglia.
+        forbid_genres=frozenset({16, 99}),
+        # TICKET 57 (G19): la firma cresce del solo `synthetic human` (la keyword che
+        # *Figli dell'intelligenza artificiale* porta e *Il robot selvaggio* no). Le altre
+        # (`artificial intelligence` senza `(a.i.)`, `clone`, `replicant`, `humanoid robot`,
+        # `sentient machine`) sono state MISURATE E TOLTE: allargavano il primo scaffale del
+        # profilo reale film e ci facevano entrare *TRON: Ares* in top-5
+        # (`test_rarita_diversita.py::test_caso_2026_e_bmovie_spenti_su_profilo_reale`).
         req_keywords_any=frozenset({"artificial intelligence (a.i.)", "android", "robot",
-                                    "cyborg"}),
+                                    "cyborg", "synthetic human"}),
+        forbid_keywords=frozenset({"spoof", "parody", "superhero"}),
     ),
     ConcettoStrutturale(
         "true_crime", "Documentari true crime", "true_crime",
@@ -273,6 +287,64 @@ CONCETTI_STRUTTURALI_V2: tuple[ConcettoStrutturale, ...] = (
         req_keywords_any=frozenset({"nature", "wildlife", "ocean", "animal",
                                     "national park", "planet earth"}),
         is_documentary=True,
+    ),
+    # --- 5. TICKET 57 (G19) + TICKET 58 (G20): i concetti ad ALTA SPECIFICITA' per i semi
+    # esclusi del caso reale (`payload_solo28`). Bacini stretti, zero rischio di contenitore
+    # largo. `sitcom` ed `epica_storica_medievale` sono i due del ramo `tentativi/g16-17`
+    # (ticket 54), riportati qui senza la blacklist ne' lo split `lgbtq` di quel ramo.
+    # `anime_scifi_distopia` (il terzo di quel ramo) e' stato riaperto dal ticket 58 dopo il
+    # fix di budget/conflitti dei blueprint: prima il suo blueprint toglieva 4 semi al
+    # grappolo isekai (`Isekai · Magia` 9 -> 5, il test del ticket 50 su *Overlord* cadeva).
+    ConcettoStrutturale(
+        "sitcom", "Sitcom", "sitcom", medium="series",
+        anime=False, req_genres_all=frozenset({35}),
+        forbid_genres=frozenset({16, 27, 80, 99, 10764, 10766}),
+        req_keywords_any=frozenset({
+            "sitcom", "roommates", "group of friends", "workplace comedy",
+            "family comedy", "mockumentary", "dysfunctional family",
+        }),
+        forbid_keywords=frozenset({"stand-up comedy", "sketch comedy", "anime"}),
+    ),
+    ConcettoStrutturale(
+        "epica_storica_medievale", "Epica storica e medievale", "epica_storica", medium="series",
+        anime=False, req_genres_any=frozenset({10759, 18, 10765, 10768}),
+        forbid_genres=frozenset({16, 35, 99, 10764, 10766}),
+        # TICKET 58 (G20, risp6 §2.3): bacino 51 -> ~130. La coda (regno/esercito/guerriero/
+        # duello/historical epic) allarga ai grandi affreschi storici tenendo fuori le epoche
+        # moderne e la fantascienza (`world war*`, `victorian era`, `regency`, `space`).
+        req_keywords_any=frozenset({
+            "middle ages", "medieval", "knight", "gladiator", "ancient rome",
+            "roman empire", "viking", "vikings", "sword and sandal", "sword and sorcery",
+            "11th century", "12th century", "13th century", "feudal", "crusades",
+            "kingdom", "empire", "warrior", "sword fight", "historical epic",
+        }),
+        forbid_keywords=frozenset({"space", "spaceship", "cyberpunk", "superhero",
+                                    "high school", "world war ii", "world war i",
+                                    "victorian era", "regency"}),
+    ),
+    # TICKET 58 (G20): `anime_shonen` da demografia a SHONEN D'AZIONE (risp6 §2.3).
+    # `shounen` da solo e' una demografia editoriale: sul banco prendeva commedie (*Nichijou*)
+    # e seinen/horror (*Hellsing*). La firma d'azione + i divieti la tengono sui 5 semi veri.
+    ConcettoStrutturale(
+        "anime_shonen", "Anime shōnen", "anime_shonen", medium="series",
+        anime=True, req_genres_any=frozenset({10759, 28}), forbid_genres=frozenset({27}),
+        req_keywords_any=frozenset({"shounen", "martial arts", "super power", "tournament"}),
+        forbid_keywords=frozenset({
+            "isekai", "harem", "ecchi", "slice of life", "gag", "parody",
+            "seinen", "shoujo", "josei", "romantic comedy", "sports",
+        }),
+    ),
+    # TICKET 58 (G20): `anime_scifi_distopia` (la voce del ramo `tentativi/g16-17`). Riaperto
+    # dopo il fix dell'interferenza fra blueprint (budget separati + conflitti isolati).
+    ConcettoStrutturale(
+        "anime_scifi_distopia", "Anime sci-fi e distopia", "anime_scifi",
+        anime=True, req_genres_any=frozenset({16}),
+        req_keywords_any=frozenset({
+            "android", "robot", "cyborg", "cyberpunk", "mecha",
+            "post-apocalyptic", "post-apocalyptic future", "dystopia",
+            "artificial intelligence (a.i.)",
+        }),
+        forbid_keywords=frozenset({"isekai", "harem", "ecchi", "slice of life"}),
     ),
 )
 
