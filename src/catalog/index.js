@@ -152,7 +152,6 @@ module.exports = {
     get resolveCatalogDefinition() { return require('./catalogDefinition').resolveCatalogDefinition; },
     get DAILY_WINDOW_CATALOG_IDS() { return require('./registry').DAILY_WINDOW_CATALOG_IDS; },
     get isDailyWindowCatalog() { return require('./registry').isDailyWindowCatalog; },
-    get applyCatalogSpecialOrdering() { return require('./catalogSorting').applyCatalogSpecialOrdering; },
 
     // Debito Ticket 42 / Fetta 3: Esposizione controllata tramite lazy getter.
     // L'export eager spalmato è deliberatamente evitato per due motivi:

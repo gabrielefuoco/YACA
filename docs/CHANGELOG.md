@@ -4,6 +4,12 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Novembre – Dicembre 2026]
 
+### Cataloghi in modalità, watchlist disattivabili e ordinamenti coerenti
+
+**Manifest (`MODI_ABILITATI=1`).** `config.cataloghi[modo]` è l'unica verità dei cataloghi attivi: il manifest non filtra più gli scaffali hero con i vecchi `selectedPresets` statici (`yaca_mondi_*`) né ricade su «mostra tutte le righe» quando l'intersezione è vuota. Chiave della modalità **assente** = seed di default (watchlist applicabili in testa, scaffali correnti del grafo per slot, preset legacy mappabili); array **vuoto** = niente attivo. Le due ricerche restano fisse in testa, poi l'ordine utente di `cataloghi[modo].ordine`. Le tre watchlist sono voci normali della whitelist (seed in testa, disattivabili e riordinabili). Il primo toggle materializza il seed effettivo e poi applica +/-1 (`src/profile/cataloghiDefault.js`, `src/stremio/manifest.js`, `src/profile/cataloghiEsplora.js`, `src/profile/modo.js`).
+
+**Ordinamento Stremio.** `preset_new_series_eps` non è più ordinabile e ordina in SQL su `last_air_date DESC NULLS LAST, id ASC` prima di `LIMIT/OFFSET` (rimosso `applyCatalogSpecialOrdering` post-slice; colonna `last_air_date` aggiunta anche allo schema di fallback DuckDB). Il menu `sortBy` dipende dal tipo: le serie non espongono più «Incassi» (nessun fallback silenzioso a popolarità). Le creazioni con `testo`/`intenti` applicano davvero `sortBy`, che vince anche sul multi-blocco (consensus+popolarità solo di default). «Solo in italiano» viene normalizzato a `onlyIta: true` + `sortBy: 'popularity.desc'` canonico con extra ripulito da `lingua`: `sortBy=Solo in italiano` e `lingua=Solo italiano` condividono la stessa chiave di cache (`src/catalog/catalogSorting.js`, `src/stremio/catalogHandler.js`, `src/ricerca/compilatore.js`, `src/ricerca/registry.js`, `src/stremio/providers/AiDiscoveryProvider.js`).
+
 ### Il nome è un predicato a firma: i giri 8-13 di «tema-prima» (16/12/2026)
 
 La sequenza «tema-prima» porta il banco di prova (40 profili sintetici da 180 semi, più il profilo

@@ -23,8 +23,7 @@ graph TD
         I -->|"findSourceForCatalog (6 fonti)"| J[Fonte competente]
         J -->|"Boundary Anime: normalizeAnimeMarker → _isAnime"| K["Filtro post-fetch + paginazione a monte (MAX_PAGES)"]
         K -->|Badge Episodi| L[MetadataHydrator.js]
-        L -->|Ordine speciale| M[applyCatalogSpecialOrdering]
-        M -->|Formatta| N[StremioFormatter.js]
+        L -->|Formatta| N[StremioFormatter.js]
     end
 
     N -->|Salva L2 Cache| G
@@ -38,16 +37,16 @@ graph TD
 | Fase | Modulo e righe | Cosa fa | Punto rispetto alla cache |
 |---|---|---|---|
 | 1. Ingresso HTTP | [src/api/stremio.js:128-197](../src/api/stremio.js#L128-L197) | Estrae `type`, `id`, `extra` (`parseExtra` + `req.query`), forza `skip >= 0`, preserva `SORT_ITA`, risolve `userConfig.context` | Prima della cache |
-| 2. Normalizzazione e definizione | [catalogHandler.js:54-117](../src/stremio/catalogHandler.js#L54-L117) | Piegatura `lingua`/`SORT_ITA` su `onlyIta: true`, chiamata `resolveCatalogDefinition` | Prima della cache |
+| 2. Normalizzazione e definizione | [catalogHandler.js:54-117](../src/stremio/catalogHandler.js#L54-L117) | Piegatura `lingua`/`SORT_ITA` su `onlyIta: true`, normalizzazione dell'extra (`lingua` via, `sortBy: 'popularity.desc'` canonico), chiamata `resolveCatalogDefinition` | Prima della cache |
 | 3. Guardie conformità | [catalogHandler.js:122-137](../src/stremio/catalogHandler.js#L122-L137) | Verifica `conformeAlModo` (se `MODI_ABILITATI=1`) e `isCatalogConformant`; su esito negativo esce con `{ metas: [] }` | Prima della cache (non scrive) |
 | 4. Lettura cache / bypass | [catalogHandler.js:139-165,325-357](../src/stremio/catalogHandler.js#L139-L165) | Costruisce `catalogDesc` (con `graphVersions` sugli hero), calcola `ttlEffettivo` e legge `cache.leggi` (`catalogRequestCache`). Ricerche e hero con `versioniGrafoIgnote` bypassano la cache | **Scatta la cache L2 (`tmdb_catalog`)** |
 | 5. Dispatch alla fonte | [CatalogRouter.js:20-63](../src/stremio/CatalogRouter.js#L20-L63), [src/ricerca/registry.js:359-406](../src/ricerca/registry.js#L359-L406) | `findSourceForCatalog` seleziona la prima fonte applicabile in `CATALOG_EVALUATION_ORDER` ed esegue `source.serveCatalog` | Dentro `fetchCatalog` (solo su miss/bypass) |
 | 6. Filtri post-fetch e loop `skip` | [catalogHandler.js:176-287](../src/stremio/catalogHandler.js#L176-L287) | Applica `normalizeAnimeMarker`, filtro medium, `kidsMode` e selettori anime (con loop fino a `MAX_PAGES` se `hasPostFetchFilter`), deduplica e taglia `[0, 20]` | Dentro `fetchCatalog` (prima della scrittura) |
-| 7. Idratazione, ordine e formato | [catalogHandler.js:289-310](../src/stremio/catalogHandler.js#L289-L310) | `hydrateEpisodeBadgesFromCache` (se `shouldBadge`), `applyCatalogSpecialOrdering`, `formatStremioCatalog` → poi `CacheManager.set` scrive su Redis | Dentro `fetchCatalog` → **Scrittura cache L2** |
+| 7. Idratazione e formato | [catalogHandler.js:289-310](../src/stremio/catalogHandler.js#L289-L310) | `hydrateEpisodeBadgesFromCache` (se `shouldBadge`), `formatStremioCatalog` → poi `CacheManager.set` scrive su Redis. L'ordine è già deciso dalla sorgente (SQL `ORDER BY` / provider), prima di `LIMIT/OFFSET` | Dentro `fetchCatalog` → **Scrittura cache L2** |
 | 8. Post-cache e allineamento | [catalogHandler.js:373-382](../src/stremio/catalogHandler.js#L373-L382), [badges.js:80-180](../src/stremio/badges.js#L80-L180), [meta.js:541-554](../src/stremio/meta.js#L541-L554) | `applyPostCacheBadges` applica badge `ITA` e `airing_state` da snapshot in RAM; `allineaIdFilm` converte gli id film verso `_imdbId` (`tt…`) | **Dopo la lettura/scrittura cache** |
 
 1. **Routing Iniziale ([stremio.js](../src/api/stremio.js#L128-L197))**: L'endpoint `/catalog/:type/:id(.json|/:extra.json)` estrae `type`, `id` ed `extra`, forza `skip >= 0` e traduce `extra.sortBy` tramite `getSortByValue(sortBy, type)` — **lasciando passare intatta** la voce `'Solo in italiano'` (`SORT_ITA`) affinché `catalogHandler` possa riconoscerla ([stremio.js:172](../src/api/stremio.js#L172)). Costruisce quindi `userConfig.context` tramite `contestoDi`.
-2. **Normalizzazione `SORT_ITA` & Impostazioni ([catalogHandler.js](../src/stremio/catalogHandler.js#L54-L99))**: `linguaSoloIta(extra)` e `sortSoloIta(extra)` convergono su `activeProfileSettings.onlyIta = true` per la singola richiesta. Quando il segnale arriva dal menu `sortBy`, `catalogHandler` consuma `'Solo in italiano'` e lo sostituisce con `'Popolarità'`, evitando errori di binder SQL (`ORDER BY "Solo in italiano"`) e garantendo che le due porte producano la stessa chiave di cache.
+2. **Normalizzazione `SORT_ITA` & Impostazioni ([catalogHandler.js](../src/stremio/catalogHandler.js#L54-L99))**: `linguaSoloIta(extra)` e `sortSoloIta(extra)` convergono su `activeProfileSettings.onlyIta = true` per la singola richiesta. `catalogHandler` consuma `'Solo in italiano'` e normalizza l'extra: via `lingua`, `sortBy: 'popularity.desc'` canonico (salvo un altro ordinamento esplicito), così SQL non riceve `ORDER BY "Solo in italiano"` e `sortBy=Solo in italiano` / `lingua=Solo italiano` producono la stessa chiave di cache.
 3. **Risoluzione della Definizione ([catalogDefinition.js](../src/catalog/catalogDefinition.js#L39-L76))**: `resolveCatalogDefinition(id, userConfig, baseId)` cerca in ordine nei preset di codice (`getPresets()`), nei cataloghi del profilo attivo, in `customCatalogs` e negli scaffali dinamici del grafo (`shelvesList`).
 4. **Guardie di Conformità ([catalogHandler.js](../src/stremio/catalogHandler.js#L122-L137))**:
    - Se `MODI_ABILITATI=1` (`modoAttivo` valorizzato), verifica `conformeAlModo(daValutare, leve)`.
@@ -65,7 +64,7 @@ graph TD
    - **Selettori di tipo & `isAnimeCatalog`**: con `anime: 'exclude'` escono gli item `isItemAnime(item)`, con `'only'` (o su preset `isAnime: true`) restano i soli anime.
    - **Paginazione a monte**: quando `hasPostFetchFilter` è attivo (Kids Mode, selettore anime su cataloghi soggetti o `isAnimeCatalog`), `catalogHandler` itera su `CatalogRouter.routeCatalogRequest` fino a riempire `CATALOG_PAGE_SIZE` (20) o esaurire la fonte, con tetto `MAX_PAGES = Math.ceil(TARGET_PAGE_SIZE / 20) + 3` ([catalogHandler.js:215-281](../src/stremio/catalogHandler.js#L215-L281)).
 8. **Idratazione, Formattazione & Badge Post-Cache**:
-   - Prima della scrittura in cache: `hydrateEpisodeBadgesFromCache` ([MetadataHydrator.js:7](../src/stremio/processors/MetadataHydrator.js#L7)), `applyCatalogSpecialOrdering` per `preset_new_series_eps` ([catalogSorting.js:380-414](../src/catalog/catalogSorting.js#L380-L414)) e `formatStremioCatalog` ([StremioFormatter.js:497](../src/stremio/formatters/StremioFormatter.js#L497)).
+   - Prima della scrittura in cache: `hydrateEpisodeBadgesFromCache` ([MetadataHydrator.js:7](../src/stremio/processors/MetadataHydrator.js#L7)) e `formatStremioCatalog` ([StremioFormatter.js:497](../src/stremio/formatters/StremioFormatter.js#L497)). Non c'è più alcun riordino post-slice: `preset_new_series_eps` ordina in SQL su `last_air_date` nella sorgente.
    - **Dopo** la lettura/scrittura di cache: `applyPostCacheBadges` ([badges.js:80-180](../src/stremio/badges.js#L80-L180)) applica i badge `ITA` e `airing_state` leggendo gli snapshot freschi in RAM (così la cache di pagina a 14 giorni non congela i badge), e `allineaIdFilm` ([meta.js:541-554](../src/stremio/meta.js#L541-L554)) allinea gli id dei film a IMDb quando disponibile.
 
 ### 1.1 Il selettore `Solo Anime` / `No Anime`
@@ -216,7 +215,7 @@ Il segnale italiano ha un'unica sorgente di verità, il file `ita_annotations.js
 2. **Filtro `onlyIta` / «Solo in italiano» (SQL pre-`LIMIT`)**:
    - In [scripts/convert_to_parquet.js:73](../scripts/convert_to_parquet.js#L73) il merge nel parquet usa **`CASE` e mai `COALESCE`** per preservare `null`; in DuckDB `syncItaAnnotationsLive` ([src/indice/duckDbStore.js](../src/indice/duckDbStore.js)) riallinea la colonna `ita` leggendo `ita_annotations.jsonl` a caldo (con `CHECKPOINT` dopo gli `UPDATE`).
    - `F.onlyIta(strict = false)` in [filters.js:98-100](../src/indice/filters.js#L98-L100) genera `("ita" IS NOT FALSE OR "original_language" = 'it')` (o `"ita" IS TRUE OR ...` con `strict = true`), includendo sempre i titoli di lingua originale italiana anche se l'artefatto è vecchio o assente.
-   - Il filtro si attiva sia **per profilo** (`profile.settings.onlyIta`, [profileProcessor.js:58](../src/api/configure/profileProcessor.js#L58)), sia **per riga** dal manifest tramite le due porte equivalenti in `presetExtra` ([manifest.js:20-25](../src/stremio/manifest.js#L20-L25)): il menu `lingua` (`'Solo italiano'`) e la voce `SORT_ITA` (`'Solo in italiano'`) dentro `sortBy`. Entrambe vengono piegate su `onlyIta: true` in `catalogHandler` e applicate nella `where` SQL prima di `LIMIT` ([src/ricerca/registry.js:146-156](../src/ricerca/registry.js#L146-L156)). Hero, watchlist e ricerca restano esclusi dal filtro.
+   - Il filtro si attiva sia **per profilo** (`profile.settings.onlyIta`, [profileProcessor.js:58](../src/api/configure/profileProcessor.js#L58)), sia **per riga** dal manifest tramite le due porte equivalenti in `presetExtra`: il menu `lingua` (`'Solo italiano'`) e la voce `SORT_ITA` (`'Solo in italiano'`) dentro `sortBy`. Entrambe vengono piegate su `onlyIta: true` + `sortBy: 'popularity.desc'` canonico in `catalogHandler` e applicate nella `where` SQL prima di `LIMIT` ([src/ricerca/registry.js:146-156](../src/ricerca/registry.js#L146-L156)). Hero, watchlist e ricerca restano esclusi dal filtro.
 
 ---
 

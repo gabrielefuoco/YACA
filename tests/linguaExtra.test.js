@@ -144,8 +144,8 @@ describe('menu Lingua: dalla richiesta alla riga servita', () => {
             );
             const [argomenti, , , , impostazioni] = spy.mock.calls.at(-1);
             expect(impostazioni.onlyIta).toBe(true);
-            // La voce non è un ordinamento: al router arriva quello che significa, la popolarità.
-            expect(argomenti.extra.sortBy).toBe('Popolarità');
+            // La voce non è un ordinamento: al router arriva la chiave canonica, la popolarità.
+            expect(argomenti.extra.sortBy).toBe('popularity.desc');
         } finally {
             spy.mockRestore();
         }

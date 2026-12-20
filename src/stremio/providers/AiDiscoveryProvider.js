@@ -4,6 +4,7 @@ const { getDuckDbCatalogFromFilters } = require('../../indice');
 const { hydrateResultsFromLocalDetailsCache } = require('../processors/MetadataHydrator');
 const { G } = require('../../indice/filters');
 const { normalizza } = require('../../infra/testo');
+const { sortItemsBySort } = require('../../catalog/catalogSorting');
 
 function getTmdbVoteScore(item) {
     const rawVote = item?.rawTMDB?.vote_average ?? item?.vote_average ?? item?.imdbRating;
@@ -126,7 +127,7 @@ function collectManualListItems(queries) {
 }
 
 // Fase 2: Processa qualsiasi catalogo tramite array "queries" (LookAhead, Consensus)
-async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey, type, skip, settings, cacheOptions) {
+async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey, type, skip, settings, cacheOptions, sortBy = null) {
     const queries = universalCatalog.queries || [];
 
     if (queries.length === 0) return [];
@@ -155,6 +156,7 @@ async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey
 
     if (queries.length === 1) {
         let query = { ...queries[0] };
+        if (sortBy) query.sort_by = sortBy;
         if (!query.strategy) query.strategy = 'discovery';
         query = applyAiQualityFilters(query);
 
@@ -198,6 +200,7 @@ async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey
         const queryResults = await Promise.all(
             queries.map(async (queryDef) => {
                 let query = { ...queryDef };
+                if (sortBy) query.sort_by = sortBy;
                 if (!query.strategy) query.strategy = 'discovery';
                 query = applyAiQualityFilters(query);
 
@@ -232,7 +235,12 @@ async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey
         );
 
         const finalItems = applyConsensusScoring(queryResults);
-        
+
+        if (sortBy) {
+            finalResults = sortItemsBySort(finalItems, sortBy, type).slice(skip, skip + PAGE_SIZE);
+            return finalResults;
+        }
+
         finalItems.sort((a, b) => {
             const bonusDiff = (b.consensusBonus || 0) - (a.consensusBonus || 0);
             if (bonusDiff !== 0) return bonusDiff;

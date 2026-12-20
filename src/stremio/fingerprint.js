@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { modiAbilitati, leggiModoAttivo, derivaLeve, selettoriDaLeve, cataloghiDelModo } = require('../profile/modo');
+const { modiAbilitati, leggiModoAttivo, derivaLeve, selettoriDaLeve } = require('../profile/modo');
+const { statoCataloghiModo } = require('../profile/cataloghiDefault');
 
 const FINGERPRINT_SCHEMA_VERSION = 1;
 
@@ -266,10 +267,20 @@ function buildManifestFingerprint(userConfig = {}, options = {}) {
     if (modiAbilitati()) {
         const activeModo = leggiModoAttivo(userConfig);
         fingerprintInput.activeModo = activeModo;
-        // Anche l'elenco attivo del modo: cambiare i cataloghi attivi di una
-        // modalità è un cambio di manifest e deve propagarsi.
-        fingerprintInput.cataloghi = cataloghiDelModo(userConfig, activeModo)
-            .map(voce => ({ id: voce.id, ordine: voce.ordine }));
+        const activeProfile = profiles.find(p => p && String(p.id) === String(activeProfileId));
+        const shelvesList = rootShelves || activeProfile?.shelves || activeProfile?.scaffali || [];
+        // L'elenco attivo EFFETTIVO del modo: la chiave assente (seed di default)
+        // e un array vuoto (niente attivo) danno manifest diversi e devono battere
+        // su `configVersion` in modo diverso.
+        const stato = statoCataloghiModo({
+            userConfig,
+            modo: activeModo,
+            profile: activeProfile,
+            shelves: shelvesList,
+            leve: derivaLeve(activeModo)
+        });
+        fingerprintInput.cataloghi = stato.voci.map(voce => ({ id: voce.id, ordine: voce.ordine }));
+        fingerprintInput.cataloghiEspliciti = stato.esplicito;
     }
 
     const canonicalJson = JSON.stringify(normalizeForJson(fingerprintInput));

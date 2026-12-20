@@ -85,6 +85,9 @@ const SORT_OPTIONS = Object.freeze([
 const SORT_ITA = 'Solo in italiano';
 /** Le voci del menu `sortBy` nel manifest: gli ordinamenti veri più il filtro ITA. */
 const SORT_OPTIONS_ITA = Object.freeze([...SORT_OPTIONS, SORT_ITA]);
+/** «Incassi» non esiste per le serie (`tv` non ha `revenue`): il menu serie non lo espone. */
+const SORT_OPTIONS_SERIES = Object.freeze(SORT_OPTIONS.filter(o => o !== 'Incassi'));
+const SORT_OPTIONS_ITA_SERIES = Object.freeze([...SORT_OPTIONS_SERIES, SORT_ITA]);
 
 /**
  * Mappatura chiavi utente Stremio -> TMDB sort_by canonico.
@@ -194,8 +197,8 @@ function translateSort(sortVoice, options = {}) {
         tmdbSortBy = isTv ? 'first_air_date.desc' : 'primary_release_date.desc';
         sql = isTv ? S.NEWEST_TV : S.NEWEST_MOVIE;
         comparator = (a, b) => {
-            const dateA = String(a?.release_date ?? a?.first_air_date ?? a?.year ?? a?.releaseInfo ?? '');
-            const dateB = String(b?.release_date ?? b?.first_air_date ?? b?.year ?? b?.releaseInfo ?? '');
+            const dateA = String(a?.release_date ?? a?.first_air_date ?? a?.rawTMDB?.release_date ?? a?.rawTMDB?.first_air_date ?? a?.year ?? a?.releaseInfo ?? '');
+            const dateB = String(b?.release_date ?? b?.first_air_date ?? b?.rawTMDB?.release_date ?? b?.rawTMDB?.first_air_date ?? b?.year ?? b?.releaseInfo ?? '');
             return dateB.localeCompare(dateA);
         };
     } else if (resolvedKey === 'primary_release_date.asc' || resolvedKey === 'first_air_date.asc' || resolvedKey === 'release_date.asc') {
@@ -203,8 +206,8 @@ function translateSort(sortVoice, options = {}) {
         tmdbSortBy = isTv ? 'first_air_date.asc' : 'primary_release_date.asc';
         sql = isTv ? '"first_air_date" ASC NULLS LAST' : '"release_date" ASC NULLS LAST';
         comparator = (a, b) => {
-            const dateA = String(a?.release_date ?? a?.first_air_date ?? a?.year ?? a?.releaseInfo ?? '');
-            const dateB = String(b?.release_date ?? b?.first_air_date ?? b?.year ?? b?.releaseInfo ?? '');
+            const dateA = String(a?.release_date ?? a?.first_air_date ?? a?.rawTMDB?.release_date ?? a?.rawTMDB?.first_air_date ?? a?.year ?? a?.releaseInfo ?? '');
+            const dateB = String(b?.release_date ?? b?.first_air_date ?? b?.rawTMDB?.release_date ?? b?.rawTMDB?.first_air_date ?? b?.year ?? b?.releaseInfo ?? '');
             return dateA.localeCompare(dateB);
         };
     } else {
@@ -232,6 +235,22 @@ function translateSort(sortVoice, options = {}) {
  */
 function mapSortBy(s, type = 'movie') {
     return translateSort(s, { type, target: 'sql' });
+}
+
+/**
+ * Ordina in memoria una lista di meta/candidati con lo stesso vocabolario del
+ * serving (chiave TMDB o etichetta utente), con tie-breaker deterministico sull'id.
+ */
+function sortItemsBySort(items, sortKey, type = 'movie') {
+    if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? items : [];
+    if (!sortKey || !isMappedSortBy(sortKey)) return items;
+    const cmp = translateSort(sortKey, { type, target: 'comparator' });
+    const keyOf = (item) => String(item?.id ?? item?.tmdbId ?? item?._tmdbId ?? '');
+    return [...items].sort((a, b) => {
+        const diff = Number(cmp(a, b)) || 0;
+        if (diff !== 0) return diff;
+        return keyOf(a).localeCompare(keyOf(b));
+    });
 }
 
 /**
@@ -374,50 +393,17 @@ function applySortWithTieBreakers(catalogMeta, sortBy, type = 'movie') {
 }
 
 /**
- * Ordinamento post-fetch specifico per preset Stremio (es. preset_new_series_eps).
- * Mantiene la logica di dominio dentro il modulo catalogo.
+ * Ordinamento post-fetch specifico per preset Stremio: rimosso.
+ * `preset_new_series_eps` ordina in SQL su last_air_date prima di LIMIT/OFFSET.
  */
-function applyCatalogSpecialOrdering(items, baseId) {
-    if (!Array.isArray(items) || items.length === 0) return items;
-    if (baseId === 'preset_new_series_eps') {
-        items.forEach(item => {
-            let latestDateStr = null;
-            if (item.videos && item.videos.length > 0) {
-                for (const vid of item.videos) {
-                    if (vid.released) {
-                        const dStr = vid.released instanceof Date ? vid.released.toISOString() : String(vid.released);
-                        if (!latestDateStr || dStr > latestDateStr) {
-                            latestDateStr = dStr;
-                        }
-                    }
-                }
-            }
-            if (!latestDateStr && item.rawTMDB) {
-                const lastEp = item.rawTMDB.last_episode_to_air;
-                if (lastEp && lastEp.air_date) {
-                    latestDateStr = String(lastEp.air_date);
-                }
-            }
-            item._latestAirDate = latestDateStr;
-        });
-
-        items.sort((a, b) => {
-            if (a._latestAirDate && b._latestAirDate) {
-                return b._latestAirDate.localeCompare(a._latestAirDate);
-            }
-            if (a._latestAirDate) return -1;
-            if (b._latestAirDate) return 1;
-            return 0;
-        });
-    }
-    return items;
-}
 
 module.exports = {
     FAMILY_SORT_DEFAULTS,
     SORT_OPTIONS,
+    SORT_OPTIONS_SERIES,
     SORT_ITA,
     SORT_OPTIONS_ITA,
+    SORT_OPTIONS_ITA_SERIES,
     USER_SORT_MAP,
     SORT_MAP: USER_SORT_MAP,
     SUPPORTED_SORT_BY,
@@ -426,8 +412,8 @@ module.exports = {
     translateSort,
     mapSortBy,
     getSortComparator,
+    sortItemsBySort,
     getSortByValue,
     extractSecondaryTieBreakers,
-    applySortWithTieBreakers,
-    applyCatalogSpecialOrdering
+    applySortWithTieBreakers
 };

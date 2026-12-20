@@ -29,6 +29,10 @@ describe('Preset Sorting, Coverage and Simulcast Data-Driven Rule', () => {
                 expect(preset.orderBy).toBeUndefined();
                 expect(preset.where).toBeUndefined();
                 expect(preset.sortable).toBe(false);
+            } else if (preset.id === 'preset_new_series_eps') {
+                // «Episodi recenti»: non ordinabile, ordine globale in SQL sulla colonna last_air_date
+                expect(preset.sortable).toBe(false);
+                expect(preset.orderBy).toContain('last_air_date');
             } else {
                 expect(typeof preset.orderBy).toBe('string');
                 expect(preset.orderBy.trim().length).toBeGreaterThan(0);

@@ -597,7 +597,7 @@ class DuckDbStore {
                         await this._exec(buildCon, `CREATE TABLE tv AS SELECT * FROM read_parquet('${this.tvParquetPath.replace(/\\/g, '/')}');`);
                         await this._exec(buildCon, `PRAGMA create_fts_index('tv', 'id', 'name', 'original_name');`);
                     } else {
-                        await this._exec(buildCon, `CREATE TABLE IF NOT EXISTS tv (id BIGINT, name VARCHAR, original_name VARCHAR, overview VARCHAR, poster_path VARCHAR, backdrop_path VARCHAR, first_air_date VARCHAR, vote_average DOUBLE, vote_count BIGINT, popularity DOUBLE, genres VARCHAR, keywords VARCHAR, watch_providers_it VARCHAR, watch_providers_us VARCHAR, networks VARCHAR, production_companies VARCHAR, production_countries VARCHAR, original_language VARCHAR, number_of_seasons INTEGER, number_of_episodes INTEGER, status VARCHAR, adult BOOLEAN, name_en VARCHAR);`);
+                        await this._exec(buildCon, `CREATE TABLE IF NOT EXISTS tv (id BIGINT, name VARCHAR, original_name VARCHAR, overview VARCHAR, poster_path VARCHAR, backdrop_path VARCHAR, first_air_date VARCHAR, last_air_date VARCHAR, vote_average DOUBLE, vote_count BIGINT, popularity DOUBLE, genres VARCHAR, keywords VARCHAR, watch_providers_it VARCHAR, watch_providers_us VARCHAR, networks VARCHAR, production_companies VARCHAR, production_countries VARCHAR, original_language VARCHAR, number_of_seasons INTEGER, number_of_episodes INTEGER, status VARCHAR, adult BOOLEAN, name_en VARCHAR);`);
                     }
 
                     await this._exec(buildCon, `DROP TABLE IF EXISTS anime_mappings;`);
@@ -607,6 +607,7 @@ class DuckDbStore {
                     await this._exec(buildCon, 'ALTER TABLE tv ADD COLUMN IF NOT EXISTS watch_providers_us VARCHAR;');
                     await this._exec(buildCon, 'ALTER TABLE movies ADD COLUMN IF NOT EXISTS title_en VARCHAR;');
                     await this._exec(buildCon, 'ALTER TABLE tv ADD COLUMN IF NOT EXISTS name_en VARCHAR;');
+                    await this._exec(buildCon, 'ALTER TABLE tv ADD COLUMN IF NOT EXISTS last_air_date VARCHAR;');
 
                     console.log(`[DuckDB Store] Tabelle caricate in RAM e indici FTS creati con successo.`);
 
@@ -772,6 +773,7 @@ class DuckDbStore {
         try {
             await this._exec(this.con, 'ALTER TABLE movies ADD COLUMN IF NOT EXISTS ita BOOLEAN DEFAULT false;');
             await this._exec(this.con, 'ALTER TABLE tv ADD COLUMN IF NOT EXISTS ita BOOLEAN DEFAULT false;');
+            await this._exec(this.con, 'ALTER TABLE tv ADD COLUMN IF NOT EXISTS last_air_date VARCHAR;');
             // Il WAL è legato al PATH: se resta in giro, lo swap del daemon lo rigioca contro il
             // database nuovo. Il CHECKPOINT lo consuma qui.
             await this._exec(this.con, 'CHECKPOINT;');

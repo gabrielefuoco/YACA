@@ -168,8 +168,8 @@ describe('GET /api/profilo/cataloghi', () => {
             nome: 'I tuoi mondi',
             tipo: 'film',
             fonte: 'grafo',
-            attivo: false,
-            ordine: null
+            attivo: true,
+            ordine: 1
         });
         expect(res.body.gruppi.watchlist.map(v => v.id)).toEqual(['yaca_watchlist_movies']);
         expect(res.body.gruppi).not.toHaveProperty('creazioni');
@@ -196,9 +196,17 @@ describe('POST /api/profilo/cataloghi/attiva', () => {
 
         expect(res.status).toBe(200);
         expect(res.body.attivo).toBe(true);
-        expect(res.body.attivi).toEqual(['preset_pop_movies']);
+        expect(res.body.attivi).toEqual([
+            'yaca_watchlist_movies',
+            'yaca_mondi_movies',
+            'preset_pop_movies'
+        ]);
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([{ id: 'preset_pop_movies', ordine: 0 }]);
+        expect(set['config.cataloghi'].film).toEqual([
+            { id: 'yaca_watchlist_movies', ordine: 0 },
+            { id: 'yaca_mondi_movies', ordine: 1 },
+            { id: 'preset_pop_movies', ordine: 2 }
+        ]);
         expect(set['config.pendingStremioResync']).toBe(true);
         expect(set['config.manifestFingerprint']).not.toBe('fp-vecchia');
         // la propagazione è fire-and-forget: un tick basta a vederla partire
@@ -217,7 +225,10 @@ describe('POST /api/profilo/cataloghi/attiva', () => {
         expect(res.body.attivo).toBe(true);
         expect(res.body.manifestChanged).toBe(false);
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].serie).toEqual([{ id: 'preset_pop_series', ordine: 0 }]);
+        expect(set['config.cataloghi'].serie).toEqual([
+            { id: 'yaca_watchlist_series', ordine: 0 },
+            { id: 'preset_pop_series', ordine: 1 }
+        ]);
         expect(set['config.pendingStremioResync']).toBeUndefined();
         await new Promise(resolve => setTimeout(resolve, 10));
         expect(updateStremioAddonCollection).not.toHaveBeenCalled();

@@ -82,6 +82,10 @@ describe('Test di Proprietà dei Documenti (Ticket 26, Decisione 6)', () => {
             'src/profile/ProfileBuilder.js',
             'src/profile/ProfileScorer.js',
             'src/profile/modo.js',
+            // Seed dei cataloghi per modalità: legge i profili per ricavare la lista di default
+            // quando `config.cataloghi[modo]` è assente (stessa lettura di manifest/Esplora).
+            'src/profile/cataloghiDefault.js',
+            'src/profile/cataloghiEsplora.js',
             'src/profile/models/ProfileUiState.js',
 
             // Definizione del modello schema AddonConfig

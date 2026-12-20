@@ -33,7 +33,7 @@ const {
     buildCatalogDesc,
     getPresetIds
 } = require('../catalog/catalogDefinition');
-const { applyCatalogSpecialOrdering, SORT_ITA } = require('../catalog/catalogSorting');
+const { SORT_ITA } = require('../catalog/catalogSorting');
 const { isDailyWindowCatalog, isHeroCatalogId } = require('../catalog/registry');
 const { applyPostCacheBadges } = require('./badges');
 const { allineaIdFilm } = require('./meta');
@@ -66,14 +66,29 @@ function sortSoloIta(extra) {
     return v === String(SORT_ITA).toLowerCase();
 }
 
+/** La `lingua` nel manifest serve solo al filtro ITA: nella chiave di cache è rumore. */
+
 async function catalogHandler(rawArgs, userConfig, hostUrl) {
-    // La voce ITA di `sortBy` non è un ordinamento: la si consuma qui, prima che finisca nel
-    // compilatore SQL (dove produrrebbe `ORDER BY "Solo in italiano"` e un errore di binder).
-    // Il valore residuo è quello che la voce significa: popolarità decrescente.
+    // «Solo in italiano» (menu lingua o voce dentro sortBy) non è un ordinamento: si
+    // consuma qui prima del compilatore SQL. La semantica effettiva è sempre
+    // `onlyIta: true` + `popularity.desc` canonico (se non c'è già un ordinamento
+    // esplicito scelto dall'utente), e l'extra viene normalizzato — via la `lingua`,
+    // che non ha altri significati — così le due porte producono la stessa chiave
+    // di cache. Senza `sortBy` esplicito anche il menu Lingua ordina per popolarità.
     const itaDaMenuLingua = linguaSoloIta(rawArgs?.extra);
     const itaDaSort = sortSoloIta(rawArgs?.extra);
-    const args = itaDaSort
-        ? { ...rawArgs, extra: { ...rawArgs.extra, sortBy: 'Popolarità' } }
+    const soloIta = itaDaMenuLingua || itaDaSort;
+    const extraNormalizzato = { ...(rawArgs?.extra || {}) };
+    const avevaLingua = Object.prototype.hasOwnProperty.call(extraNormalizzato, 'lingua');
+    if (Object.prototype.hasOwnProperty.call(extraNormalizzato, 'lingua')) delete extraNormalizzato.lingua;
+    if (soloIta) {
+        const sortEsplicito = !itaDaSort && extraNormalizzato.sortBy
+            ? String(extraNormalizzato.sortBy).trim()
+            : null;
+        extraNormalizzato.sortBy = sortEsplicito || 'popularity.desc';
+    }
+    const args = (soloIta || avevaLingua)
+        ? { ...rawArgs, extra: extraNormalizzato }
         : rawArgs;
     const { id, type, extra, filters: directFilters } = args;
     const skip = extra?.skip || 0;
@@ -89,12 +104,12 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
             // La scelta per riga («Solo italiano» nel menu Lingua, o «Solo in italiano» nel menu
             // degli ordinamenti) vince come richiesta esplicita sulla riga; è locale a questa
             // richiesta e non tocca il profilo.
-            ...(itaDaMenuLingua || itaDaSort ? { onlyIta: true } : {}),
+            ...(soloIta ? { onlyIta: true } : {}),
             sliders: userConfig.context.sliders || userConfig.context.slider || rawSettings.sliders || rawSettings.slider
         }
         : {
             ...rawSettings,
-            onlyIta: Boolean(rawSettings.onlyIta) || itaDaMenuLingua || itaDaSort,
+            onlyIta: Boolean(rawSettings.onlyIta) || soloIta,
             sliders: rawSettings.sliders || rawSettings.slider
         };
     
@@ -291,8 +306,6 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
             if (shouldBadge) {
                 await hydrateEpisodeBadgesFromCache(finalResults, tmdbApiKey);
             }
-
-            applyCatalogSpecialOrdering(finalResults, baseId);
 
             // 4. FORMATTAZIONE (STREMIO)
             const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;

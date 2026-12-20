@@ -214,6 +214,28 @@ describe('POST attiva: idempotenza e coda', () => {
         expect(set['config.pendingStremioResync']).toBe(true);
     });
 
+    it('con la lista assente il primo toggle materializza i default e poi applica', async () => {
+        const user = utente({ modo: 'film' });
+
+        await attivaCatalogo({ userConfig: user, id: 'yaca_watchlist_movies', attivo: false });
+
+        const set = AddonConfig.updateOne.mock.calls[0][1].$set;
+        expect(set['config.cataloghi'].film).toEqual([
+            { id: 'yaca_mondi_movies', ordine: 0 }
+        ]);
+    });
+
+    it('con lista esplicita vuota il toggle scrive solo quell\'id (vuoto = niente)', async () => {
+        const user = utente({ modo: 'film', cataloghi: { film: [] } });
+
+        await attivaCatalogo({ userConfig: user, id: 'preset_pop_movies', attivo: true });
+
+        const set = AddonConfig.updateOne.mock.calls[0][1].$set;
+        expect(set['config.cataloghi'].film).toEqual([
+            { id: 'preset_pop_movies', ordine: 0 }
+        ]);
+    });
+
     it('è idempotente: la seconda attivazione non scrive e non bumpa', async () => {
         const user = utente({ modo: 'film', cataloghi: { film: voci('preset_pop_movies') } });
 
@@ -318,7 +340,9 @@ describe('Liste di una modalità non attiva', () => {
         expect(Object.keys(aggiornamento.$set)).toEqual(['config.cataloghi']);
         expect(aggiornamento.$set['config.pendingStremioResync']).toBeUndefined();
         expect(aggiornamento.$set['config.cataloghi'].film).toEqual([
-            { id: 'preset_pop_movies', ordine: 0 }
+            { id: 'yaca_watchlist_movies', ordine: 0 },
+            { id: 'yaca_mondi_movies', ordine: 1 },
+            { id: 'preset_pop_movies', ordine: 2 }
         ]);
         expect(aggiornamento.$set['config.configVersion']).toBeUndefined();
     });

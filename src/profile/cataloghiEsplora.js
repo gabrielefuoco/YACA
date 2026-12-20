@@ -28,7 +28,6 @@ const {
     isModoValido,
     normalizzaModo,
     leggiModoAttivo,
-    cataloghiDelModo,
     conformeAlModo
 } = require('./modo');
 const { AccountNonTrovatoError } = require('./attivazioneModi');
@@ -38,6 +37,7 @@ const { catalogDefinitionsFromShelves, isHeroCatalogId } = require('../catalog/r
 const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
 const { getCatalogKind } = require('../catalog/catalogKind');
 const { resolveProfileShelves } = require('../stremio/shelvesResolver');
+const { servibileWatchlist, statoCataloghiModo } = require('./cataloghiDefault');
 
 /** Ordine dei tipi dentro «Tutti» (ticket 05: intestazioni per tipo). */
 const ORDINE_TIPI = Object.freeze(['film', 'serie', 'anime', 'bambini']);
@@ -150,27 +150,9 @@ function servibileNelModo(definizione, fonte, leve, presetMap) {
 
 /**
  * La watchlist segue il modo come dice il ticket 05 («film / serie / anime
- * secondo il modo»): a differenza del manifest — dove le tre righe sono
- * `alwaysVisible` e il contenuto si filtra al serving — qui elenchiamo solo la
- * riga del medium/anime della modalità. In Bambini restano tutte e tre: le righe
- * sono della persona e il contenuto è filtrato (ticket 05, decisione esplicita).
- *
- * @param {object} definizione
- * @param {{medium: 'movie'|'series'|null, anime: string, kids: boolean}} leve
- * @returns {boolean}
+ * secondo il modo»). La funzione vive in `cataloghiDefault.js` perché è la
+ * stessa regola usata dal seed dei cataloghi assenti nel manifest.
  */
-function servibileWatchlist(definizione, leve) {
-    if (!definizione) return false;
-    const kind = getCatalogKind(definizione);
-    const anime = Array.isArray(kind?.mediaSet) && kind.anime === 'yes';
-
-    if (leve.anime === 'only') return anime;
-    if (leve.anime === 'exclude' && anime) return false;
-    if (!leve.medium) return true;
-
-    const voluto = leve.medium === 'movie' ? 'film' : 'serie';
-    return Array.isArray(kind?.mediaSet) && kind.mediaSet.includes(voluto);
-}
 
 const WATCHLIST_PER_ID = new Map(WATCHLIST_CATALOGS.map(c => [c.id, c]));
 
@@ -203,9 +185,39 @@ async function contestoEsplora(userConfig, modoRichiesto = null) {
     ]);
     const definizioniGrafo = catalogDefinitionsFromShelves(shelves);
     const presetMap = mappaPreset();
-    const attive = new Map(cataloghiDelModo(userConfig, modo).map(v => [v.id, v.ordine]));
+    const profili = Array.isArray(userConfig.profiles) ? userConfig.profiles : [];
+    const profilePerModo = profili.find(p => p && normalizzaModo(p.modo) === modo)
+        || profili.find(p => p && String(p.id) === String(userConfig.activeProfileId))
+        || profili[0]
+        || null;
+    const stato = statoCataloghiModo({ userConfig, modo, profile: profilePerModo, shelves, leve });
+    const attive = new Map(stato.voci.map(v => [v.id, v.ordine]));
 
-    return { userConfig, modo, leve, shelves, definizioniGrafo, presetMap, attive };
+    return {
+        userConfig,
+        modo,
+        leve,
+        shelves,
+        definizioniGrafo,
+        presetMap,
+        attive,
+        voci: stato.voci,
+        esplicito: stato.esplicito
+    };
+}
+
+/**
+ * Le voci attive effettive della modalità. Con `config.cataloghi[modo]`
+ * dichiarato sono quelle (anche vuoto); con chiave assente sono il seed di
+ * default, filtrato sugli elementi davvero servibili nella modalità (un preset
+ * serie legacy non viene materializzato in Film).
+ */
+function vociAttiveEffettive(contesto) {
+    if (contesto.esplicito) return contesto.voci;
+    return contesto.voci.filter(voce => {
+        const trovato = trovaDefinizione(voce.id, contesto);
+        return Boolean(trovato) && servibileNelModo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap);
+    });
 }
 
 /**
@@ -350,9 +362,9 @@ async function salvaCataloghi({ userConfig, modo, voci }) {
     const uuid = userConfig?.addonUuid || null;
     if (!uuid) throw new AccountNonTrovatoError();
 
-    const cataloghiPrima = userConfig?.cataloghi && typeof userConfig.cataloghi === 'object'
-        ? userConfig.cataloghi
-        : {};
+    const cataloghiPrima = userConfig?.config?.cataloghi && typeof userConfig.config.cataloghi === 'object'
+        ? userConfig.config.cataloghi
+        : (userConfig?.cataloghi && typeof userConfig.cataloghi === 'object' ? userConfig.cataloghi : {});
     const cataloghi = { ...cataloghiPrima };
     cataloghi[modo] = voci.map((voce, idx) => ({ id: voce.id, ordine: idx }));
 
@@ -420,7 +432,7 @@ async function attivaCatalogo({ userConfig, id, attivo, modo = null } = {}) {
         throw errore('catalogo_non_servibile', `Il catalogo ${id} non è servibile nella modalità ${contesto.modo}.`);
     }
 
-    const attive = cataloghiDelModo(userConfig, contesto.modo);
+    const attive = vociAttiveEffettive(contesto);
     const presente = attive.some(voce => voce.id === id.trim());
     let voci = attive;
     if (attivo && !presente) {
@@ -469,7 +481,7 @@ async function riordinaCataloghi({ userConfig, ids, modo = null } = {}) {
     }
 
     const contesto = await contestoEsplora(userConfig, modo);
-    const attive = cataloghiDelModo(userConfig, contesto.modo);
+    const attive = vociAttiveEffettive(contesto);
     const idAttivi = attive.map(voce => voce.id);
 
     const estranei = ids.filter(id => !idAttivi.includes(id));

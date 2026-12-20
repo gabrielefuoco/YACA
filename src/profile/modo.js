@@ -290,6 +290,26 @@ function profiloDelModo(addonConfig, modo = null) {
 }
 
 /**
+ * I cataloghi dichiarati per una modalità: `null` quando la chiave è ASSENTE
+ * (default non ancora materializzato), array (anche vuoto) quando è presente.
+ *
+ * L'assenza e la lista vuota hanno significati diversi: assente = seed di default,
+ * vuoto = l'utente ha spento tutto. `cataloghiDelModo` resta la lettura ordinata
+ * che tratta l'assenza come lista vuota (per i chiamanti storici).
+ *
+ * @param {object|null} addonConfig
+ * @param {string} [modo]
+ * @returns {Array|null}
+ */
+function cataloghiModoDichiarati(addonConfig, modo = null) {
+    const cercato = isModoValido(modo) ? normalizzaModo(modo) : leggiModoAttivo(addonConfig);
+    const mappa = addonConfig?.config?.cataloghi || addonConfig?.cataloghi || null;
+    if (!mappa || typeof mappa !== 'object') return null;
+    if (!Object.prototype.hasOwnProperty.call(mappa, cercato)) return null;
+    return Array.isArray(mappa[cercato]) ? mappa[cercato] : null;
+}
+
+/**
  * I cataloghi attivi di una modalità, nell'ordine dichiarato (`ordine`), dalla
  * forma d'account `config.cataloghi[modo]`.
  *
@@ -476,6 +496,7 @@ module.exports = {
     leggiModoAttivo,
     profiloDelModo,
     cataloghiDelModo,
+    cataloghiModoDichiarati,
     conformeAlModo,
     opzioniGrafoDi,
     modoDaSelettori,

@@ -83,7 +83,8 @@ async function serveCatalogoScritto({ testo, intenti, ctx }) {
             type: ctx.type,
             skip: ctx.skip || 0,
             cap: 20,
-            contesto: ctx.activeProfileSettings
+            contesto: ctx.activeProfileSettings,
+            sortBy: ctx.sortBy || null
         });
 
         const tutti = [...motivi, ...compilato.motivi, ...(esecuzione.motivi || [])];
@@ -334,7 +335,8 @@ const aiDiscoverySourceEntry = defineSourceEntry({
                 ctx.type,
                 ctx.skip || 0,
                 { ...ctx.activeProfileSettings, noFallback },
-                ctx.tmdbFetchOptions
+                ctx.tmdbFetchOptions,
+                ctx.sortBy || null
             );
         }
 

@@ -41,14 +41,14 @@ Tutte le rotte Stremio sono montate su `/` in [index.js:110](../index.js#L110) (
   - `WATCHLIST_IDS`: `Set(['yaca_watchlist_movies', 'yaca_watchlist_series', 'yaca_watchlist_anime'])` ([manifest.js:10](../src/stremio/manifest.js#L10)).
   - `defaultExtra`: `[{ name: 'skip' }]` ([manifest.js:13](../src/stremio/manifest.js#L13)).
   - `LINGUA_OPTIONS`: `['Tutte', 'Solo italiano']` ([manifest.js:20](../src/stremio/manifest.js#L20)).
-  - `presetExtra`: `[{ name: 'sortBy', isRequired: false, options: SORT_OPTIONS_ITA }, { name: 'lingua', isRequired: false, options: LINGUA_OPTIONS }, { name: 'skip' }]` ([manifest.js:21-25](../src/stremio/manifest.js#L21-L25)).
+  - `presetExtra`: forma costruita da `buildPresetExtra(type)` ([manifest.js:18-27](../src/stremio/manifest.js#L18-L27)): per i film `sortBy` con `SORT_OPTIONS_ITA` (`['Popolarità','Voto Medio','Data di Uscita','Incassi','Solo in italiano']`); per le serie `SORT_OPTIONS_ITA_SERIES` senza «Incassi» (`['Popolarità','Voto Medio','Data di Uscita','Solo in italiano']`), poi `lingua` con `LINGUA_OPTIONS` e `skip`.
   - `searchExtra`: `[{ name: 'search', isRequired: true }, { name: 'skip' }]` ([manifest.js:28](../src/stremio/manifest.js#L28)).
   - `VERSIONE_MANIFEST`: `'1.4.0'` ([manifest.js:38](../src/stremio/manifest.js#L38)).
   - `WATCHLIST_CATALOGS`: array congelato delle 3 righe watchlist ([manifest.js:46-53](../src/stremio/manifest.js#L46-L53)).
 - **Campi del manifest che variano per profilo / `userConfig` in `buildManifest`** ([manifest.js:119-309](../src/stremio/manifest.js#L119-L309)):
   - `version`: `'1.4.0+<configVersion>'` (con `_` sostituiti da `-`) se `userConfig.configVersion` è presente, altrimenti `'1.4.0'` ([manifest.js:120-121,291](../src/stremio/manifest.js#L120-L121)).
   - `configurationURL`: `${hostUrl}/${configHandle}/configure` dove `configHandle = userHandle || userConfig?.userHandle || userConfig?.addonUuid || 'unknown'` ([manifest.js:288,307](../src/stremio/manifest.js#L288)).
-  - `catalogs`: dipende da `activeProfileId` (`risolviProfiloAttivo`), eventuale modalità attiva (`MODI_ABILITATI=1` → `leggiModoAttivo` + `derivaLeve` + `cataloghiDelModo`), `typeSelectors`, `selectedPresets` (`profile.uiState.selectedPresets || profile.raw_ui_state.selectedPresets`), `shelvesList` (`options` / `userConfig` / `profile` / `getCachedProfileShelves`), `shelvesOnly`, `profile.catalogs` (se `MODI_ABILITATI` spento) e `userConfig.customCatalogs` ([manifest.js:132-286,300](../src/stremio/manifest.js#L132-L286)).
+  - `catalogs`: dipende da `activeProfileId` (`risolviProfiloAttivo`), dalle modalità attive (`MODI_ABILITATI=1` → `leggiModoAttivo` + `derivaLeve` + `statoCataloghiModo`), da `typeSelectors`, `shelvesList`, `shelvesOnly`; con `MODI_ABILITATI=1` la lista attiva viene da `config.cataloghi[modo]` (whitelist; chiave assente = seed di default, array vuoto = niente), con il flag spento resta il percorso legacy (`selectedPresets`/`profile.catalogs`/`customCatalogs`) ([manifest.js:132-360](../src/stremio/manifest.js#L132-L360), [cataloghiDefault.js](../src/profile/cataloghiDefault.js)).
 
 ### 1.1 Composizione per profilo e per modalità
 
@@ -59,10 +59,9 @@ Tutte le rotte Stremio sono montate su `/` in [index.js:110](../index.js#L110) (
    - `yaca_watchlist_movies` (`type: 'movie'`)
    - `yaca_watchlist_series` (`type: 'series'`)
    - `yaca_watchlist_anime` (`type: 'series'`) — dichiara `type: 'series'` e non `'anime'`: in Stremio dichiarare `type: 'anime'` sulla watchlist faceva ricadere l'apertura su `movie` e apriva un'altra opera in caso di collisione numerica TMDB.
-   - Le tre righe rispettano il selettore `anime` del profilo/modalità ([manifest.js:165-174,211-220](../src/stremio/manifest.js#L211-L220)): `only` tiene solo `yaca_watchlist_anime`, `exclude` la nasconde.
-3. **Righe hero / scaffali dinamici** ([shelvesResolver.js:80-263](../src/stremio/shelvesResolver.js#L80-L263), `catalogDefinitionsFromShelves` in [src/catalog/registry.js:311-328](../src/catalog/registry.js#L311-L328)): filtrate da `selectedPresets` (con fallback a tutte le righe hero disponibili se l'intersezione con gli id correnti è vuota, [manifest.js:189-198](../src/stremio/manifest.js#L189-L198)) e dal predicato di conformità. Se il flag `MODI_ABILITATI=1` è attivo ([src/profile/modo.js:44-48](../src/profile/modo.js#L44-L48)), `shelvesResolver.js` filtra gli scaffali `anime` quando la modalità esclude gli anime (`filtraScaffaliPerModo`, [shelvesResolver.js:43-48](../src/stremio/shelvesResolver.js#L43-L48)).
-4. **Preset / cataloghi del profilo o della modalità**: con `MODI_ABILITATI=1`, `buildManifest` legge `cataloghiDelModo(userConfig, modo)` e risolve ogni id via `resolveCatalogDefinition`; a flag spento legge `profile.catalogs` ([manifest.js:233-269](../src/stremio/manifest.js#L233-L269)).
-5. **Cataloghi custom** (`userConfig.customCatalogs`), deduplicati tramite `seenCatalogIds` ([manifest.js:272-286](../src/stremio/manifest.js#L272-L286)).
+   - Le tre righe rispettano il selettore `anime`/medium della modalità (`servibileWatchlist` in [cataloghiDefault.js](../src/profile/cataloghiDefault.js)). Con `MODI_ABILITATI=1` sono voci normali della whitelist `config.cataloghi[modo]`: seminate in testa e accese quando la chiave è assente, disattivabili e riordinabili; non sono più aggiunte incondizionatamente al manifest.
+3. **Righe hero / scaffali dinamici** ([shelvesResolver.js:80-263](../src/stremio/shelvesResolver.js#L80-L263), `catalogDefinitionsFromShelves` in [src/catalog/registry.js:311-328](../src/catalog/registry.js#L311-L328)): con `MODI_ABILITATI=1` il manifest dichiara **solo** gli id presenti in `config.cataloghi[modo]` (o il seed di default quando la chiave è assente: watchlist + scaffali correnti per slot + preset legacy mappabili), nell'ordine utente, dopo le due ricerche fisse. Non esiste più il filtro su `selectedPresets` né il fallback «mostra tutte le righe» in modalità: uno scaffale ruotato dal grafo che non è nella lista non compare. `shelvesResolver.js` continua a filtrare gli scaffali `anime` quando la modalità esclude gli anime (`filtraScaffaliPerModo`, [shelvesResolver.js:43-48](../src/stremio/shelvesResolver.js#L43-L48)).
+4. **Preset / cataloghi / creazioni**: con `MODI_ABILITATI=1` il ciclo della whitelist risolve ogni id (watchlist, scaffale, preset, profilo, custom) via `resolveCatalogDefinition` e lo dichiara solo se conforme alla modalità; l'ordine è quello di `cataloghi[modo].ordine` dopo le due ricerche. Con il flag spento restano il percorso legacy (`profile.catalogs`, poi `customCatalogs`).
 
 > [!NOTE]
 > **Come ci si è arrivati — storia della versione manifest (`1.0.4` → `1.4.0`)**:
@@ -76,14 +75,14 @@ Tutte le rotte Stremio sono montate su `/` in [index.js:110](../index.js#L110) (
 
 Ogni catalogo dichiarabile ha uno di questi tre `extra` ([manifest.js:13-28,70-88](../src/stremio/manifest.js#L13-L28)):
 
-- `defaultExtra`: `[{ name: 'skip' }]` — usato su watchlist, hero e cataloghi non ordinabili (`sortable === false` o `_provider` `airing_state` / `anilist_simulcast`).
+- `defaultExtra`: `[{ name: 'skip' }]` — usato su watchlist, hero e cataloghi non ordinabili (`sortable === false` o `_provider` `airing_state` / `anilist_simulcast`), inclusi `preset_anime_simulcast` e `preset_new_series_eps`.
 - `searchExtra`: `[{ name: 'search', isRequired: true }, { name: 'skip' }]`.
-- `presetExtra`:
-  1. `sortBy` (`options: SORT_OPTIONS_ITA` = `['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi', 'Solo in italiano']`, [catalogSorting.js:70-87](../src/catalog/catalogSorting.js#L70-L87));
+- `presetExtra` (dipendente dal tipo di catalogo, [manifest.js:18-27](../src/stremio/manifest.js#L18-L27)):
+  1. `sortBy`: film = `SORT_OPTIONS_ITA` = `['Popolarità', 'Voto Medio', 'Data di Uscita', 'Incassi', 'Solo in italiano']`; serie = `SORT_OPTIONS_ITA_SERIES` = stesse voci **senza** «Incassi» (`tv` non ha la colonna `revenue`, quindi il menu non la promette);
   2. `lingua` (`options: ['Tutte', 'Solo italiano']`, [manifest.js:20-25](../src/stremio/manifest.js#L20-L25));
   3. `skip`.
 
-In `stremio-web` (`src/routes/Discover/styles.less`) la regola CSS `.select-input:nth-child(n+4) { display: none; }` nasconde dal quarto selettore in poi. Con `[Tipo, Catalogo, ...extra]`, i tre posti inline visibili sono **Tipo, Catalogo e `sortBy`**, mentre `lingua` finisce dietro l'icona a imbuto («Filtri»). Per questo la scelta «Solo in italiano» vive in **entrambi** i menu (`sortBy` e `lingua`): in ingresso a `catalogHandler` ([src/stremio/catalogHandler.js:54-99](../src/stremio/catalogHandler.js#L54-L99)) entrambe le porte accendono `onlyIta: true` per la richiesta corrente, e [src/api/stremio.js:166-173](../src/api/stremio.js#L166-L173) evita di tradurre `SORT_ITA` con `getSortByValue` prima che `catalogHandler` lo consumi (altrimenti finirebbe tradotto in `popularity.desc` o in un `ORDER BY` invalido).
+In `stremio-web` (`src/routes/Discover/styles.less`) la regola CSS `.select-input:nth-child(n+4) { display: none; }` nasconde dal quarto selettore in poi. Con `[Tipo, Catalogo, ...extra]`, i tre posti inline visibili sono **Tipo, Catalogo e `sortBy`**, mentre `lingua` finisce dietro l'icona a imbuto («Filtri»). Per questo la scelta «Solo in italiano» vive in **entrambi** i menu (`sortBy` e `lingua`): in ingresso a `catalogHandler` ([src/stremio/catalogHandler.js:54-99](../src/stremio/catalogHandler.js#L54-L99)) entrambe le porte accendono `onlyIta: true` per la richiesta corrente e normalizzano l'extra — via `lingua`, `sortBy: 'popularity.desc'` **canonico** se non c'è un altro ordinamento esplicito. In tal modo `sortBy=Solo in italiano` e `lingua=Solo italiano` producono la stessa chiave di cache. [src/api/stremio.js:166-173](../src/api/stremio.js#L166-L173) evita di tradurre `SORT_ITA` con `getSortByValue` prima che `catalogHandler` lo consumi.
 
 ### 1.3 Riconciliazione all'avvio, `userHandle` e tetto di 8 KB
 
@@ -96,6 +95,7 @@ In `stremio-web` (`src/routes/Discover/styles.less`) la regola CSS `.select-inpu
   - boilerplate 0 cataloghi: **654 B**; catalogo base con solo `skip`: **~95 B**; catalogo preset con `sortBy` + `skip`: **~204 B**;
   - **27 preset** (43 cataloghi): **8.181 B** (sotto 8.192); **28 preset** (44 cataloghi): **8.382 B** (oltre il tetto).
   - Dal 30/11–01/12/2026 `presetExtra` include anche `lingua` (`+73 B`/preset indicato in [manifest.js:14](../src/stremio/manifest.js#L14)) e `SORT_ITA` (`+19 B`/preset misurato nel commit `f21ee184`: 17 preset → 6,0 KB), quindi il margine massimo di preset è più basso (~20–24 preset a seconda delle righe hero attive; soglia esatta post-1.4.0 da rimisurare).
+- **Ordinamento delle creazioni**: `serveCatalogoScritto` passa `ctx.sortBy` a `eseguiPiani`; un `sortBy` esplicito di Stremio sovrascrive l'`ordina` del testo. Su più blocchi la finestra viene fusa e riordinata con `sortItemsBySort` (consensus+popolarità solo quando nessun `sortBy` è scelto). Anche `executeUniversalPipeline` applica lo stesso ordinamento finale quando riceve `sortBy`.
 
 ### 1.4 Profili, `anime` e `other`
 

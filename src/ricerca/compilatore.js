@@ -185,7 +185,7 @@ function idNumerico(item) {
  * @returns {Promise<{items: Array, motivi: string[]}|null>} `null` quando il grafo non può
  *   rispondere (servizio giù, semi fuori canone, lista vuota): chi chiama ripiega sulla colonna.
  */
-async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini }) {
+async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini, sortBy = null }) {
     const medium = type === 'series' ? 'series' : 'movie';
     const semi = (piano.semi || []).slice(0, 5).map(seme => ({ tmdbId: Number(seme), medium }));
     if (semi.length === 0 || semi.some(seme => !Number.isFinite(seme.tmdbId))) return null;
@@ -208,7 +208,12 @@ async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini }) 
     if (ids.length === 0) return null;
 
     const needed = Math.max(0, (Number(skip) || 0) + (Number(cap) || 0));
-    const headIds = needed > 0 && ids.length > needed ? ids.slice(0, needed) : ids;
+    // Con un `sortBy` esplicito il taglio avviene DOPO l'ordinamento sull'intero
+    // insieme dei vicini: prendere solo i primi `needed` del grafo darebbe una
+    // pagina ordinata su un sottoinsieme arbitrario.
+    const headIds = sortBy
+        ? ids
+        : (needed > 0 && ids.length > needed ? ids.slice(0, needed) : ids);
 
     const perId = new Map();
     const indicizzaMetas = (metas) => {
@@ -221,7 +226,10 @@ async function semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini }) 
     indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: headIds, uniqueById: true }, type, 0, headIds.length, contesto));
     let ordinati = headIds.map(id => perId.get(id)).filter(Boolean);
 
-    if (ordinati.length < needed && headIds.length < ids.length) {
+    if (sortBy) {
+        const { sortItemsBySort } = require('../catalog/catalogSorting');
+        ordinati = sortItemsBySort(ordinati, sortBy, type);
+    } else if (ordinati.length < needed && headIds.length < ids.length) {
         const tailIds = ids.slice(headIds.length);
         indicizzaMetas(await cerca({ ...piano.filtri, tmdbIds: tailIds, uniqueById: true }, type, 0, tailIds.length, contesto));
         ordinati = ids.map(id => perId.get(id)).filter(Boolean);
@@ -252,7 +260,8 @@ async function eseguiPiano(piano, {
     cap = 20,
     contesto = {},
     cerca = null,
-    vicini = null
+    vicini = null,
+    sortBy = null
 } = {}) {
     const cercaLocale = cerca || ((filtri, tipo, salto, limite, ctx) => {
         const { getDuckDbCatalogFromFilters } = require('../indice');
@@ -261,13 +270,20 @@ async function eseguiPiano(piano, {
 
     if (!piano || piano.modo === 'nessuno') return { items: [], motivi: [] };
 
+    // Il sortBy esplicito di Stremio sovrascrive il `ordina` del testo: lo si
+    // scrive nei filtri del piano (vale per discovery/testo) e lo si passa al
+    // percorso semi per l'ordinamento in memoria sui vicini.
+    const pianoEseguito = sortBy && piano.filtri
+        ? { ...piano, filtri: { ...piano.filtri, sort_by: sortBy } }
+        : piano;
+
     try {
-        if (piano.modo === 'semi') {
-            return await eseguiSemi(piano, { type, skip, cap, contesto, cerca: cercaLocale, vicini });
+        if (pianoEseguito.modo === 'semi') {
+            return await eseguiSemi(pianoEseguito, { type, skip, cap, contesto, cerca: cercaLocale, vicini, sortBy });
         }
 
-        const items = await cercaLocale(piano.filtri, type, skip, cap, contesto) || [];
-        if (items.length > 0 || skip > 0 || !piano.filtri || !piano.filtri.text_search) {
+        const items = await cercaLocale(pianoEseguito.filtri, type, skip, cap, contesto) || [];
+        if (items.length > 0 || skip > 0 || !pianoEseguito.filtri || !pianoEseguito.filtri.text_search) {
             return { items, motivi: [] };
         }
 
@@ -278,13 +294,13 @@ async function eseguiPiano(piano, {
         // solo per riparare un vuoto, quindi quando la ricerca normale trova non cambia nulla.
         // Misurato su 181 richieste: 11 pagine vuote su 12 erano esattamente questo.
         const { risolviSemeDettagliato } = require('./semiTitoli');
-        const riparato = await risolviSemeDettagliato(piano.filtri.text_search, { type });
+        const riparato = await risolviSemeDettagliato(pianoEseguito.filtri.text_search, { type });
         if (!riparato) return { items: [], motivi: [] };
 
         // Gli ALTRI filtri restano: `titolo spiderman anno 1990` riparava il testo e poi cercava
         // per solo id, restituendo Spider-Man (2002) — l'anno sparito. Si toglie solo la condizione
         // di testo, che il seme ha appena sostituito.
-        const { text_search: _testoRiparato, ...altriFiltri } = piano.filtri;
+        const { text_search: _testoRiparato, ...altriFiltri } = pianoEseguito.filtri;
         const ripescati = await cercaLocale({ ...altriFiltri, ids: [riparato.id] }, type, 0, cap, contesto) || [];
         if (ripescati.length === 0) return { items: [], motivi: [] };
 
@@ -305,8 +321,8 @@ async function eseguiPiano(piano, {
  * nostro indice), si ripiega sulla colonna `recommendations` del parquet: una query per seme, poi
  * il consensus già in uso nel resto del motore. Il motivo dice quale delle due ha risposto.
  */
-async function eseguiSemi(piano, { type, skip, cap, contesto, cerca, vicini }) {
-    const viaGrafo = await semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini });
+async function eseguiSemi(piano, { type, skip, cap, contesto, cerca, vicini, sortBy = null }) {
+    const viaGrafo = await semiDaGrafo(piano, { type, skip, cap, contesto, cerca, vicini, sortBy });
     if (viaGrafo) return viaGrafo;
 
     const semi = (piano.semi || []).slice(0, 5);
@@ -320,6 +336,10 @@ async function eseguiSemi(piano, { type, skip, cap, contesto, cerca, vicini }) {
 
     const { applyConsensusScoring } = require('../infra');
     const fusi = applyConsensusScoring(liste);
+    if (sortBy) {
+        const { sortItemsBySort } = require('../catalog/catalogSorting');
+        return { items: sortItemsBySort(fusi, sortBy, type).slice(0, cap), motivi: ['simile:colonna'] };
+    }
     fusi.sort((a, b) => {
         const bonus = (b.consensusBonus || 0) - (a.consensusBonus || 0);
         if (bonus !== 0) return bonus;
@@ -374,6 +394,10 @@ async function eseguiPiani(piani, opzioni = {}) {
     const motivi = [...new Set(esiti.flatMap(esito => esito.motivi || []))];
     const { applyConsensusScoring } = require('../infra');
     const fusi = applyConsensusScoring(esiti.map(esito => esito.items || []));
+    if (opzioni.sortBy) {
+        const { sortItemsBySort } = require('../catalog/catalogSorting');
+        return { items: sortItemsBySort(fusi, opzioni.sortBy, opzioni.type).slice(skip, skip + cap), motivi };
+    }
     fusi.sort((a, b) => {
         const bonus = (b.consensusBonus || 0) - (a.consensusBonus || 0);
         if (bonus !== 0) return bonus;
