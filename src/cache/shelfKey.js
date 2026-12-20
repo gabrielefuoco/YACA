@@ -38,7 +38,9 @@ const { modiAbilitati, isModoValido, normalizzaModo, leggiModoAttivo } = require
 // l'unico modo di buttare le righe calcolate dal codice vecchio: gli artefatti del grafo
 // (che sono gli altri ingredienti della chiave) non sono cambiati, quindi senza questo
 // incremento la cache avrebbe continuato a servire scaffali con «oggi» inventato.
-const CHIAVE_VERSIONE = 2;
+// 3: il motore ha cambiato come raggruppa e nomina (tema-prima giri 19-23: 32 concetti,
+// soprainsieme, priorità orfani): stessa impronta degli artefatti, righe diverse.
+const CHIAVE_VERSIONE = 3;
 
 /**
  * La modalità entra nella chiave solo con `MODI_ABILITATI` acceso e solo se è

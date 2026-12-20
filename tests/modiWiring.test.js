@@ -42,7 +42,9 @@ const FIXTURE_CHIAVE_SCAFFALI = Object.freeze({
 // Il valore vecchio era b1165f5a36f2feae81f80eabdce1fbd35e47bccae81e6ebf51f1b4ca76257710.
 // v2: la chiave porta CHIAVE_VERSIONE = 2 (età ignota non più riempita con l'indice).
 // v1 era 424b0007c42e3dea087cb3e94430502afa463ba5a719460dca481d2c46968b11.
-const CHIAVE_SCAFFALI_PRE_CABLAGGIO = 'fd739bed0fc7510b44d28a06b726e7d06bda93099ffe700806dacae0aa46066b';
+// v3: CHIAVE_VERSIONE = 3 (motore tema-prima giri 19-23: stesse impronte, righe diverse).
+// v2 era fd739bed0fc7510b44d28a06b726e7d06bda93099ffe700806dacae0aa46066b.
+const CHIAVE_SCAFFALI_PRE_CABLAGGIO = 'b9e67e32092c783f8ce8e7af1e6240d721118d92bbfee9d2d32b54b602b28a3b';
 
 function configConModi({ attivo = 'film' } = {}) {
     const profili = materializzaModi({ profiles: [] }).profiles;
