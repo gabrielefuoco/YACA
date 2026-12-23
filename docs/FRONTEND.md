@@ -2,7 +2,7 @@
 
 Questo documento descrive l'interfaccia web di YACA com'è implementata in [`frontend/`](../frontend/), come comunica con il backend Express, come viene compilata ed esposta in produzione, e come si comporta quando il backend rallenta o degrada. È rivolto a chi deve modificare la UI, toccare le API consumate dal client o diagnosticare problemi di sessione, salvataggio e deploy.
 
-> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: il backend non ha più il modello a cinque modalità (`MODI_ABILITATI`, `/api/profilo/modi*`, `config.cataloghi[modo]`, `activeModo`): i profili sono persone, di tipo `generale | anime | bambini`, con cataloghi e cursori propri (`/api/profilo/profili*`, `/api/profilo/cataloghi*`). Il frontend non è stato toccato da quella mappa e conserva ancora il codice delle cinque modalità (`useModoCatalogs.ts`, `activeModo`): la sezione §«Le cinque modalità dell'account» descrive quel codice, non il modello del backend. Il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
+> **Aggiornato il 23/12/2026**: il frontend è stato migrato dal vecchio modello a cinque modalità al modello a **profili-persona** con `tipo: 'generale' | 'anime' | 'bambini'` (`/api/profilo/profili*`, `/api/profilo/cataloghi?profileId=`) e integrato con il router opzionale **`/api/agent/v1`** (pannello **Cura & Istantanee**, nascosto automaticamente se `AGENT_API` è spento e le rotte rispondono `404`). Il modello di identità in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md); le rotte dell'agente sono in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md).
 
 ## 1. Stack, versioni reali e sistema visivo
 
@@ -54,7 +54,7 @@ frontend/src/
 ├── components/
 │   ├── pages/
 │   │   ├── LoginPage.tsx           # Wizard 2 step: login Stremio (/api/auth/login) + connessione opzionale Trakt
-│   │   ├── DashboardPage.tsx       # Selettore 5 modalità, switch onlyIta, slider Tonalità/Notorietà, tab Attivi/Esplora e viste Gusti/Creatore/Libreria
+│   │   ├── DashboardPage.tsx       # Selettore profili-persona (crea/rinomina/cambia tipo/elimina/attiva), switch onlyIta, slider Tonalità/Notorietà, tab Attivi/Esplora/Cura e viste Gusti/Creatore/Libreria
 │   │   └── SettingsPage.tsx        # Pannello Impostazioni (Installa in Stremio, Account, Trakt, Logout) + pillole condivise
 │   ├── layout/
 │   │   ├── Header.tsx              # Barra sticky superiore con logo e slot navigazione
@@ -62,6 +62,7 @@ frontend/src/
 │   ├── dashboard/
 │   │   ├── ActiveCatalogsPanel.tsx # Lista ordinabile dei cataloghi attivi (drag su desktop, frecce su mobile, skeleton loading)
 │   │   ├── ExplorePanel.tsx        # 19 pillole di categoria + gruppi dinamici (Raccomandazioni, Creazioni, Tutti, Anime) + ricerca interna
+│   │   ├── CuraPanel.tsx           # Pannello Cura & Istantanee su /api/agent/v1 (righe vive, istruzioni, storico, compila, ripristina; nascosto se 404)
 │   │   ├── CreatorPanel.tsx        # Costruttore cataloghi: sintassi deterministica (LEGENDA), discovery, simili, lista manuale
 │   │   ├── UserLibraryPanel.tsx    # Griglia libreria: aggiunta TMDB, selezione multipla, «Rimuovi visti», modalità «Ordina», «⋯» ActionSheet
 │   │   ├── CatalogLivePreview.tsx  # Anteprima live su POST /api/configurazione/anteprima (fino a 20 poster con % Match)
@@ -84,7 +85,8 @@ frontend/src/
 │   ├── useAuth.ts                  # Verifica sessione /api/auth/me; mantiene stato stremioAuth/traktToken senza token in localStorage
 │   ├── useConfig.ts                # Segnale di mount lato client (isLoaded)
 │   ├── useProfiles.ts              # Stato profili, preset selezionati, ordine cataloghi/libreria, helper refreshSync
-│   ├── useModoCatalogs.ts          # Stato delle 5 modalità e cataloghi Esplora/Attivi con aggiornamenti ottimistici e rollback
+│   ├── useProfileCatalogs.ts       # Stato profili-persona (/api/profilo/profili*) e cataloghi Esplora/Attivi (?profileId=) con aggiornamenti ottimistici e rollback
+│   ├── useCura.ts                  # Lettura stato/righe/cure/istantanee e azioni compila/ripristina su /api/agent/v1 (silenzioso su 404)
 │   ├── usePresets.ts               # Carica GET /api/configurazione/preset ed estrae le categorie
 │   ├── useFinePointer.ts           # Media query (hover: hover) and (pointer: fine) per abilitare drag HTML5 solo con mouse
 │   └── useBackgroundSync.ts        # Stub no-op: la sync in background è gestita dal server
@@ -186,8 +188,9 @@ Fissata nei ticket 03 e 11 della mappa `confini` ([`frontend/README.md`](../fron
 | Esempio giusto (superficie di dominio) | Esempio vietato (infrastruttura / IDOR) | Chi usa la rotta di dominio |
 |---|---|---|
 | `GET /api/profilo` | `GET /api/user/:userId`, `POST /api/check-user` | [`app/page.tsx`](../frontend/src/app/page.tsx#L100), [`api.ts`](../frontend/src/lib/api.ts#L141-L156) |
-| `GET /api/profilo/modi`, `POST /api/profilo/modi/attiva` | `POST /api/profiles/:id/...` | [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L43-L88) |
-| `GET /api/profilo/cataloghi?modo=...`, `POST .../cataloghi/{attiva,ordine}` | `POST /api/profiles/:id/...` | [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L30-L177) |
+| `GET /api/profilo/profili`, `POST /api/profilo/profili`, `PATCH\|DELETE .../profili/:profileId`, `POST .../profili/:profileId/attiva` | `GET /api/profilo/modi`, `POST /api/profilo/modi/attiva` (rimosse) | [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) |
+| `GET /api/profilo/cataloghi?profileId=...`, `POST .../cataloghi/{attiva,ordine}` | `GET /api/profilo/cataloghi?modo=...` | [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) |
+| `GET /api/agent/v1/{state,rows,cure,istantanee}`, `POST .../compile`, `POST .../istantanee/:id/attiva` | — | [`useCura.ts`](../frontend/src/hooks/useCura.ts), [`CuraPanel.tsx`](../frontend/src/components/dashboard/CuraPanel.tsx) |
 | `GET\|POST /api/profilo/libreria`, `DELETE .../libreria/:id`, `PUT .../libreria/ordine`, `GET\|POST .../libreria/visti` | `GET\|POST\|DELETE /api/profiles/:id/library*` | [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L51-L175) |
 | `GET\|POST /api/profilo/sincronizzazione` | `POST /api/sync/global-queue`, `/api/sync/enrich`, `/api/profiles/:id/sync-vectors`, `/api/profiles/:id/convert-library` | [`useProfiles.ts`](../frontend/src/hooks/useProfiles.ts#L335), [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L68) |
 | `POST /api/profilo/aggiorna` | `POST /api/clear-cache` | [`api.ts`](../frontend/src/lib/api.ts#L161-L162) |
@@ -220,12 +223,21 @@ Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](.
 | `stremioAddonUpdate` ([L133-134](../frontend/src/lib/api.ts#L133)) | `POST /api/configurazione` | `POST /api/configurazione` | [index.js:174](../index.js#L174) → [configurazione.js:27](../src/api/configurazione.js#L27) |
 | `validateTmdbKey` ([L135-136](../frontend/src/lib/api.ts#L135)) | `POST /api/configurazione/verifica` | `POST /api/configurazione/verifica` | [index.js:174](../index.js#L174) → [configurazione.js:296](../src/api/configurazione.js#L296) |
 | `generateMergedName` ([L137-138](../frontend/src/lib/api.ts#L137)) | `POST /api/configurazione/nome` | `POST /api/configurazione/nome` | [index.js:174](../index.js#L174) → [configurazione.js:366](../src/api/configurazione.js#L366) |
-| `getProfile` ([L141-142](../frontend/src/lib/api.ts#L141)) | `GET /api/profilo` | `GET /api/profilo` | [index.js:173](../index.js#L173) → [profilo.js:33](../src/api/profilo.js#L33) |
-| `getModi` ([L143-144](../frontend/src/lib/api.ts#L143)) | `GET /api/profilo/modi` | `GET /api/profilo/modi` | [index.js:173](../index.js#L173) → [profilo.js:98](../src/api/profilo.js#L98) |
-| `attivaModo` ([L145-146](../frontend/src/lib/api.ts#L145)) | `POST /api/profilo/modi/attiva` | `POST /api/profilo/modi/attiva` | [index.js:173](../index.js#L173) → [profilo.js:125](../src/api/profilo.js#L125) |
-| `getCataloghi` ([L147-148](../frontend/src/lib/api.ts#L147)) | `GET /api/profilo/cataloghi?modo=...` | `GET /api/profilo/cataloghi` | [index.js:173](../index.js#L173) → [profilo.js:183](../src/api/profilo.js#L183) |
-| `attivaCatalogo` ([L149-150](../frontend/src/lib/api.ts#L149)) | `POST /api/profilo/cataloghi/attiva` | `POST /api/profilo/cataloghi/attiva` | [index.js:173](../index.js#L173) → [profilo.js:206](../src/api/profilo.js#L206) |
-| `riordinaCataloghi` ([L151-152](../frontend/src/lib/api.ts#L151)) | `POST /api/profilo/cataloghi/ordine` | `POST /api/profilo/cataloghi/ordine` | [index.js:173](../index.js#L173) → [profilo.js:229](../src/api/profilo.js#L229) |
+| `getProfile` | `GET /api/profilo` | `GET /api/profilo` | [index.js](../index.js) → [profilo.js](../src/api/profilo.js) |
+| `getProfili` | `GET /api/profilo/profili` | `GET /api/profilo/profili` | [profilo.js](../src/api/profilo.js) → `elencaProfili` ([anagrafica.js](../src/profile/anagrafica.js)) |
+| `creaProfilo` | `POST /api/profilo/profili` | `POST /api/profilo/profili` | [profilo.js](../src/api/profilo.js) → `creaProfilo` ([anagrafica.js](../src/profile/anagrafica.js)) |
+| `aggiornaProfilo` | `PATCH /api/profilo/profili/:profileId` | `PATCH /api/profilo/profili/:profileId` | [profilo.js](../src/api/profilo.js) → `rinominaProfilo` / `cambiaTipoProfilo` ([anagrafica.js](../src/profile/anagrafica.js)) |
+| `eliminaProfilo` | `DELETE /api/profilo/profili/:profileId` | `DELETE /api/profilo/profili/:profileId` | [profilo.js](../src/api/profilo.js) → `eliminaProfilo` ([anagrafica.js](../src/profile/anagrafica.js)) |
+| `attivaProfilo` | `POST /api/profilo/profili/:profileId/attiva` | `POST /api/profilo/profili/:profileId/attiva` | [profilo.js](../src/api/profilo.js) → `attivaProfilo` ([anagrafica.js](../src/profile/anagrafica.js)) |
+| `getCataloghi` | `GET /api/profilo/cataloghi?profileId=...` | `GET /api/profilo/cataloghi` | [profilo.js](../src/api/profilo.js) → `elencaEsplora` ([cataloghiEsplora.js](../src/profile/cataloghiEsplora.js)) |
+| `attivaCatalogo` | `POST /api/profilo/cataloghi/attiva` (`{ id, attivo, profileId }`) | `POST /api/profilo/cataloghi/attiva` | [profilo.js](../src/api/profilo.js) → `attivaCatalogo` |
+| `riordinaCataloghi` | `POST /api/profilo/cataloghi/ordine` (`{ ids, profileId }`) | `POST /api/profilo/cataloghi/ordine` | [profilo.js](../src/api/profilo.js) → `riordinaCataloghi` |
+| `agentGetState` | `GET /api/agent/v1/state[?profileId=...]` | `GET /api/agent/v1/state` | [agent/index.js](../src/api/agent/index.js) → `cura.leggiStato` |
+| `agentGetRows` | `GET /api/agent/v1/rows[?profileId=...]` | `GET /api/agent/v1/rows` | [agent/index.js](../src/api/agent/index.js) → `cura.leggiRighe` |
+| `agentGetCure` | `GET /api/agent/v1/cure[?profileId=...]` | `GET /api/agent/v1/cure` | [agent/index.js](../src/api/agent/index.js) → `cura.leggiCura` |
+| `agentGetIstantanee` | `GET /api/agent/v1/istantanee[?profileId=...]` | `GET /api/agent/v1/istantanee` | [agent/index.js](../src/api/agent/index.js) → `cura.elencaIstantanee` |
+| `agentCompile` | `POST /api/agent/v1/compile` (`{ profileId }`) | `POST /api/agent/v1/compile` | [agent/index.js](../src/api/agent/index.js) → `cura.compila` |
+| `agentAttivaIstantanea` | `POST /api/agent/v1/istantanee/:id/attiva` (`{ profileId }`) | `POST /api/agent/v1/istantanee/:id/attiva` | [agent/index.js](../src/api/agent/index.js) → `cura.tornaAIstantanea` |
 | `checkUser` ([L153-154](../frontend/src/lib/api.ts#L153)) | `GET /api/profilo` | `GET /api/profilo` | [index.js:173](../index.js#L173) → [profilo.js:33](../src/api/profilo.js#L33) |
 | `getProfileAnalytics` ([L155-156](../frontend/src/lib/api.ts#L155)) | `GET /api/profilo[?profileId=...]` | `GET /api/profilo` | [index.js:173](../index.js#L173) → [profilo.js:33](../src/api/profilo.js#L33) |
 | `getSyncStatus` ([L157-158](../frontend/src/lib/api.ts#L157)) | `GET /api/profilo/sincronizzazione?profileId=...` | `GET /api/profilo/sincronizzazione` | [index.js:173](../index.js#L173) → [profilo.js:512](../src/api/profilo.js#L512) |
@@ -257,21 +269,31 @@ Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/t
 
 ---
 
-## 5. Modalità, cursori, creator e contratti UI
+## 5. Profili-persona, Cura (`/api/agent/v1`), cursori, creator e contratti UI
 
-### Le cinque modalità dell'account
+### Profili-persona e tipi
 
-> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: le rotte `/api/profilo/modi*` non esistono più nel backend (i profili sono persone, di tipo `generale | anime | bambini`). Il codice del frontend qui descritto (`useModoCatalogs.ts`, `activeModo`) è ancora quello vecchio: il frontend non è stato toccato da quella mappa. Il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
+[`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx) e [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) gestiscono i **profili come persone** tramite `/api/profilo/profili*` e `/api/profilo/cataloghi*`:
 
-[`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L57-L71) e [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L10-L209) organizzano la dashboard attorno a cinque modalità mutually-exclusive gestite via `/api/profilo/modi*` e `/api/profilo/cataloghi*`:
+- Ogni profilo ha `id`, `name` (in scrittura il body accetta `nome`), `emoji`, `tipo: 'generale' | 'anime' | 'bambini'`, `sliders`, `settings` e `attivo`.
+- **Operazioni dalla UI**:
+  - **Crea** (`POST /api/profilo/profili`): dialog con nome, emoji (selettore rapido o testo libero) e tipo.
+  - **Modifica** (`PATCH /api/profilo/profili/:profileId`): rinomina, cambia emoji o cambia `tipo`. Se cambia `tipo`, il dialog mostra un avviso esplicito: le istantanee curate del profilo vengono eliminate, mentre le istruzioni di cura restano.
+  - **Elimina** (`DELETE /api/profilo/profili/:profileId`): disabilitato sull'ultimo profilo rimasto; eliminando il profilo attivo la selezione passa al primo rimasto.
+  - **Attiva** (`POST /api/profilo/profili/:profileId/attiva`): rende il profilo quello servito da Stremio.
+- I cataloghi attivi e di Esplora sono interrogati per profilo (`?profileId=`), con aggiornamenti ottimistici locali e ricarica silenziosa (`fetchCataloghi(profileId, { silenzioso: true })`).
 
-- **`generale` (`🏠`)**: film, serie TV e anime.
-- **`film` (`🎬`)**: solo film.
-- **`serie` (`📺`)**: solo serie TV.
-- **`anime` (`🏮`)**: solo anime (film e serie anime).
-- **`bambini` (`🧸`)**: solo contenuti adatti a bambini e famiglie.
+### Pannello Cura & Istantanee (`/api/agent/v1`)
 
-Ogni modalità conserva i propri cataloghi attivi e il relativo ordine ([`ActiveCatalogsPanel.tsx`](../frontend/src/components/dashboard/ActiveCatalogsPanel.tsx), [`ExplorePanel.tsx`](../frontend/src/components/dashboard/ExplorePanel.tsx)), con aggiornamenti ottimistici locali seguiti da ricarica silenziosa (`fetchCataloghi(modo, { silenzioso: true })`). Nella scheda della modalità selezionata, [`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L392-L436) espone anche il checkbox `onlyIta` (*«Solo contenuti in italiano»*) con nota espandibile sui cataloghi che scendono sotto una pagina (20 titoli).
+[`useCura.ts`](../frontend/src/hooks/useCura.ts) e [`CuraPanel.tsx`](../frontend/src/components/dashboard/CuraPanel.tsx) integrano le rotte di `/api/agent/v1` autenticandosi con lo stesso cookie di sessione `yaca_session` (`richiedeSessione` accetta sia cookie che Bearer):
+
+- La scheda **Cura** nella barra interna del profilo compare **solo se `GET /api/agent/v1/state` risponde OK**. Se `AGENT_API` è spento e le rotte rispondono `404`, la scheda si nasconde silenziosamente senza errori in pagina.
+- Mostra: stato compatto (`versione` cura, numero operazioni, ultima compilazione con esito e durata, badge `+N segnali nuovi` se `segnaliDopo > 0`), elenco delle righe dell'istantanea viva (`GET /api/agent/v1/rows`, espandibile sui primi 20 titoli), istruzioni di cura (`GET /api/agent/v1/cure`), e storico istantanee (`GET /api/agent/v1/istantanee`, con badge `Viva`/`OK`/`Errore`).
+- Azioni disponibili: **«Compila cura»** (`POST /api/agent/v1/compile`), **«Aggiorna»**, e **«Ripristina»** (`POST /api/agent/v1/istantanee/:id/attiva`) sulle istantanee `ok` non vive.
+
+### Le cinque modalità dell'account (storico)
+
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api` e dalla migrazione frontend del 23/12/2026: le cinque modalità (`generale`, `film`, `serie`, `anime`, `bambini`), le rotte `/api/profilo/modi*`, `useModoCatalogs.ts` e il parametro `?modo=` sono stati rimossi sia dal backend sia dal frontend. Il modello in vigore è §«Profili-persona e tipi» qui sopra e [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
 
 ### Cursori di raccomandazione (`tonalita` e `notorieta`)
 
@@ -313,7 +335,8 @@ Nel client convivono due flussi di salvataggio e propagazione verso Stremio:
 | **Cataloghi ancora in arrivo («non ancora» ≠ «zero cataloghi»)** | Commit `6d71ac43` (29/11/2026): [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L29-L37) imposta `cataloghiLoading = true` sui caricamenti non silenziosi; [`ActiveCatalogsPanel.tsx`](../frontend/src/components/dashboard/ActiveCatalogsPanel.tsx#L87-L92) e [`ExplorePanel.tsx`](../frontend/src/components/dashboard/ExplorePanel.tsx#L327-L330) ricevono `loading`; lato server [`src/api/profilo.js`](../src/api/profilo.js#L65-L73) non attende il grafo se gli scaffali non sono in cache | In *Cataloghi Attivi*: **3 righe skeleton animate** al posto di *«Nessun catalogo attivo nella modalità selezionata»*. In *Esplora*: spinner `Loader2` se la lista filtrata è ancora vuota. Sui refresh silenziosi post-toggle/riordino la lista ottimistica resta visibile |
 | **Sessione assente o scaduta (`/api/auth/me` 401 o errore)** | [`api.ts`](../frontend/src/lib/api.ts#L108-L111) ritorna `{ authenticated: false }`; [`app/page.tsx`](../frontend/src/app/page.tsx#L116-L122) ripiega su `createDefaultProfiles()` | Schermata [`LoginPage`](../frontend/src/components/pages/LoginPage.tsx) (`!isLoggedIn`) |
 | **Backend non risponde su `GET /api/profilo` o `GET /api/configurazione/preset`** | [`app/page.tsx`](../frontend/src/app/page.tsx#L159-L166) fa fallback a `createDefaultProfiles()`; [`usePresets.ts`](../frontend/src/hooks/usePresets.ts#L19) imposta `error` locale e `presets = []` | La dashboard si apre con profilo locale di default (`Generale`); in *Esplora* mancano le pillole di categoria preset ma restano i gruppi restituiti dall'API |
-| **Errore su `/api/profilo/modi` o `/api/profilo/cataloghi`** | [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L34-L55) logga `console.warn`; su errore in mutazione (`:143-148`, `:184-188`) ricarica dal server | `cataloghiData` resta `null` (mostra stato vuoto con invito ad andare in Esplora) o esegue rollback dell'aggiornamento ottimistico |
+| **Errore su `/api/profilo/profili` o `/api/profilo/cataloghi`** | [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) logga `console.warn` / rilancia l'errore alle modali CRUD; su errore in mutazione cataloghi ricarica dal server | Le modali Crea/Modifica/Elimina mostrano il messaggio di errore del dominio; i toggle/riordini eseguono rollback |
+| **`AGENT_API` spento (`404` su `/api/agent/v1/*`)** | [`useCura.ts`](../frontend/src/hooks/useCura.ts) imposta `available = false` e azzera `error` quando `err.status === 404` | La scheda **Cura** non viene mostrata; nessun errore o warning in pagina, il resto della dashboard funziona normalmente |
 | **Errore su `PUT /api/profilo/libreria/ordine`** | [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L176-L188) ripristina `items`, `libraryOrder` e `profile.raw_ui_state.libraryOrder` precedenti | La griglia libreria torna all'ordine precedente il drag/spostamento |
 | **Errore anteprima (`POST /api/configurazione/anteprima`)** | [`PosterRow.tsx`](../frontend/src/components/shared/PosterRow.tsx#L38-L45); [`CatalogLivePreview.tsx`](../frontend/src/components/dashboard/CatalogLivePreview.tsx#L53-L60) (ignora `AbortError`) | In `PosterRow`: box *«Nessun titolo disponibile in anteprima al momento»*. In `CatalogLivePreview`: *«Impossibile caricare la preview»* |
 | **Poster mancante o 404/URL rotto** | [`PosterImage.tsx`](../frontend/src/components/shared/PosterImage.tsx#L33-L45) lega l'errore a `failedSrc === src` | Box placeholder con icona `ImageOff` (e titolo se `showFallbackTitle` è true); ritenta automaticamente se `src` cambia |
