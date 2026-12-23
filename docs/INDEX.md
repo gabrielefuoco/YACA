@@ -100,7 +100,7 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 * **[PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md)**
   * *Descrizione*: Architettura dei domini Profilo (`src/profile/`) e Configurazione (`src/configurazione/`): proprietà esclusiva di `UserAccount` e test statici (`proprietaDocumenti.test.js`), contesto `contestoDi`, **profili-persone** (più profili per account, tipi `generale | anime | bambini`, anagrafica e leve derivate dal tipo), Esplora (`cataloghiEsplora.js`), risoluzione pura delle chiavi (`chiaveEffettiva`/`chiaveGlobale`), staleness e impressioni. Il modello a cinque modalità (`MODI_ABILITATI`) è marcato **superato** nel documento.
 * **[CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md)**
-  * *Descrizione*: Le regole che valgono della mappa `cura-e-api`: contratto di `/api/agent/v1` (token proprietario, Bearer, `/state`, `/cure`, `/compile`, `/istantanee`, `/seeds`, `/rows`, `/signals`), cura / compilazione / istantanea, lista chiusa delle operazioni, limiti dichiarati (24 righe, 32 caratteri, 20 semi, 30 operazioni), campo `gruppi` del motore, scala di precedenza dei segnali e tabella degli errori.
+  * *Descrizione*: Riferimento completo della mappa `cura-e-api` (ticket 01–23): quickstart `curl` e variabili (`AGENT_API=on`, `GRAPH_SERVICE_URL`), modello cura / compilazione / istantanea e profili-persone, tutte le rotte `/api/agent/v1` (incluse `/explain` e `/neighbors`), forma estesa di `/state`, lista chiusa delle 10 operazioni e macro, comportamento in Stremio, limiti dichiarati, errori, contratto del motore (`gruppi` su `POST /scaffali` e `POST /spiegazione`) e cosa resta fuori perimetro.
 
 ### 4. 🦆 Motore Dati, Ricerca & Frontend
 * **[DUCKDB_ARCHITECTURE.md](DUCKDB_ARCHITECTURE.md)**
