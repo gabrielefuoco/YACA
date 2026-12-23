@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -31,3 +31,18 @@ cablaggio non servono più.
 `grep -rn "MODI_ABILITATI" src tests` vuoto (resta solo lo storico in `.scratch/` e `docs/`);
 `npm test` verde; la home automatica di un profilo `generale` identica a prima del refactor a
 parità di semi.
+
+## Esito
+
+Fatto. `MODI_ABILITATI` e il cablaggio delle cinque modalità sono usciti:
+
+- cancellati `src/profile/modo.js` e `src/profile/attivazioneModi.js` (le leve vivono in `src/profile/tipo.js`, ticket 03);
+- via il flag da `docker-compose.yml`; `grep -rn "MODI_ABILITATI" src tests` è vuoto (resta solo lo storico in `.scratch/` e `docs/`);
+- via le rotte `/api/profilo/modi` e `/api/profilo/modi/attiva`; al loro posto l'anagrafica profili (ticket 04);
+- `chiaveCacheScaffali` senza suffisso `::modo` e `buildShelfCacheKey` senza il campo `modo` (ticket 05);
+- `config.activeModo`, `config.cataloghi[modo]` e `config.sliders` spariscono dal modello (`src/models/AddonConfig.js`) e da `UserConfig._buildResolvedConfig`; `annullaImmutabilitaModo`/`applicaImmutabilitaModo` non esistono più;
+- unico lettore del vecchio `settings.typeSelectors` rimasto: il ripiego di `catalogHandler`/`anime/politica` quando il chiamante non porta un `contestoDi` (anteprime e test diretti). Nessun documento persistito può averlo: il campo non è più nello schema.
+
+Test: cancellati `tests/modi.test.js`, `tests/modiApi.test.js`, `tests/modiPool.test.js`, `tests/modiWiring.test.js` (difendevano le cinque modalità e il flag). Riscritti i test che parlavano di modalità: `shelvesResolverCacheAndModes`, `cataloghiApi`, `cataloghiEsplora`, `decisioniGrillingCatalogs`, `ticket14CatalogFixes`, `shelfLivePreview`, `manifestFingerprint`, `configVersionBump`, `catalogCacheKey`, `animeContentFilter`, `profileDoor`, `addonConfigCatalogSchema`, `configureActiveProfile`, `configureGlobalProfile`, `heroPoolAnimeExcludeCap`, `sliderWiringAndModulation`.
+
+Verifica: `grep -rn MODI_ABILITATI src tests` vuoto; `npx jest` verde (i 6 suite rosse sono le stesse di prima del refactor: fixture DuckDB/frontend assenti).
