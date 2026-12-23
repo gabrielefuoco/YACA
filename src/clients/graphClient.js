@@ -8,6 +8,7 @@
  * - GET /health       -> versioni di artefatto e ricetta (cache in RAM ~60s, E3)
  * - POST /scaffali    -> le righe del feed (v2, il motore vivo)
  * - POST /vicini      -> i vicini di uno o più titoli, dalla matrice precalcolata
+ * - POST /spiegazione -> contributi per seme di un candidato (ticket 19)
  * - Degrado / E5      -> Timeout 10s, nessun salvataggio 7gg in cache su guasto
  *
  * `POST /raccomanda` (v1) non c'è più: nessun client lo chiamava e il payload
@@ -243,6 +244,65 @@ async function scaffali(semiOrPayload = [], opts = {}, conf = {}) {
     throw new Error(`Servizio grafo ha risposto con stato ${response.status}`);
 }
 
+/**
+ * Spiega perché un candidato è tirato da un insieme di semi (POST /spiegazione, ticket 19).
+ *
+ * I contributi sono l'attivazione PPR lineare sui semi (prima delle modulazioni di riga:
+ * rarità, qualità, gate del profilo). Il payload accetta gli stessi semi di `/scaffali` e
+ * un `candidato` (`{ key?, tmdbId?, medium? }` o `tmdbId`).
+ *
+ * Risposta: `{ ok: true, punteggio, contributi: [{ key, tmdbId, peso, attivazione, contributo }],
+ * versioni: { artefatto, ricetta } }`.
+ */
+async function spiegazione(
+    { semi = [], candidato = null } = {},
+    { baseUrl = GRAPH_SERVICE_URL, timeout = GRAPH_TIMEOUT_MS } = {}
+) {
+    const semiSanitizzati = (Array.isArray(semi) ? semi : [])
+        .map((s, idx) => sanitizeScaffaliSeed(s, idx));
+
+    let candidatoNorm = null;
+    if (candidato && typeof candidato === 'object') {
+        candidatoNorm = {};
+        if (candidato.key !== undefined && candidato.key !== null) {
+            candidatoNorm.key = String(candidato.key);
+        }
+        if (candidato.tmdbId !== undefined && candidato.tmdbId !== null) {
+            candidatoNorm.tmdbId = Number(candidato.tmdbId);
+        }
+        if (candidato.medium !== undefined && candidato.medium !== null) {
+            candidatoNorm.medium = candidato.medium === 'tv' ? 'series' : String(candidato.medium);
+        }
+    } else if (candidato !== undefined && candidato !== null) {
+        candidatoNorm = { tmdbId: Number(candidato) };
+    }
+
+    const payload = {
+        semi: semiSanitizzati,
+        candidato: candidatoNorm
+    };
+
+    const response = await axios.post(`${baseUrl}/spiegazione`, payload, {
+        timeout,
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        }
+    });
+
+    if (response.status === 200 && response.data) {
+        if (response.data.versioni) {
+            cachedHealth = {
+                data: response.data.versioni,
+                expiresAt: Date.now() + HEALTH_CACHE_TTL_MS
+            };
+        }
+        return response.data;
+    }
+
+    throw new Error(`Servizio grafo ha risposto con stato ${response.status}`);
+}
+
 function resetHealthCache() {
     cachedHealth = { data: null, expiresAt: 0 };
 }
@@ -254,5 +314,6 @@ module.exports = {
     getGraphHealthVersions,
     vicini,
     scaffali,
+    spiegazione,
     resetHealthCache
 };
