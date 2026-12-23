@@ -35,6 +35,8 @@ const registerStaticPostersRoute = require('./src/api/staticPosters');
 const profiloRoutes = require('./src/api/profilo');
 const configurazioneRoutes = require('./src/api/configurazione');
 const ricercaRoutes = require('./src/api/ricerca');
+// Rotte dell'agente esterno (ticket 07-08): con AGENT_API spento restano 404 come oggi.
+const agentRoutes = require('./src/api/agent');
 
 // Connessione MongoDB
 connectDB();
@@ -170,6 +172,12 @@ const domainLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeade
 app.use('/api/profilo', cookieParser(), domainLimiter, profiloRoutes);
 app.use('/api/configurazione', cookieParser(), domainLimiter, configurazioneRoutes);
 app.use('/api/ricerca', cookieParser(), domainLimiter, ricercaRoutes);
+
+// Agente esterno: il flag `AGENT_API=on` accende la superficie. Spento, le rotte non sono
+// montate e qualunque percorso sotto /api/agent/v1 cade nel 404 di sempre.
+if (process.env.AGENT_API === 'on') {
+    app.use('/api/agent/v1', cookieParser(), agentRoutes);
+}
 
 
 

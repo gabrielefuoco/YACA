@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -38,3 +38,30 @@ suo**.
 
 Test: chiave valida ⇒ token; chiave inventata ⇒ rifiuto e nessun account creato; token revocato
 ⇒ 401; token di A non apre i dati di B.
+
+## Esito
+
+Fatto. Collezione `agenttokens` (`src/models/AgentToken.js`): `tokenHash` = sha256 esadecimale del
+Bearer (indice unico), `userId`, `label`, `createdAt`, `lastUsedAt`, `revokedAt`; il token in chiaro
+non tocca il db.
+
+Rotte in `src/api/agent/index.js`, montate in `index.js` sotto `/api/agent/v1` solo con
+`AGENT_API=on` (spento ⇒ router non montato e 404; il router ha anche una guardia che risponde 404
+`non_trovato` se montato con flag spento).
+
+- `POST /api/agent/v1/auth`: body `{ stremioAuthKey, label? }`. Verifica la chiave contro Stremio
+  con `POST /api/getUser` (`GetUser`), cerca l'account con `trovaAccountPerEmailOAuthKey`
+  (email/chiave restituite da Stremio) e **non crea account** né token se la chiave è rifiutata o
+  non esiste un account YACA. Restituisce `{ token, userId, profiles, activeProfileId }`; token =
+  `crypto.randomBytes(32).toString('base64url')`.
+- `POST /api/agent/v1/auth/revoke`: richiede il Bearer corrente, revoca solo quel token
+  (`revokedAt = now`); con un cookie di sessione risponde 401 `non_autenticato` perché non c'è un
+  token agente da revocare.
+- `lastUsedAt` aggiornato a bassa frequenza (60 s) dal middleware del Bearer (ticket 08).
+- Rate limit dedicato (20 tentativi / 15 min) su entrambe le rotte di auth, formato errore
+  `{ error: { code, message } }`.
+- Decisioni semplici non fissate dal ticket: `label` massima 80 caratteri (400
+  `richiesta_non_valida`), `stremioAuthKey` massima 1024; Stremio irraggiungibile ⇒ 503
+  `motore_giu`; chiave/account non validi ⇒ 401 `non_autenticato`; flag spento ⇒ 404 `non_trovato`.
+- Test: `tests/agentAuthTicket07.test.js` (chiave valida, inventata, senza account, rete giù,
+  flag spento, revoca e token revocato).
