@@ -23,6 +23,7 @@ const AddonConfig = require('../../models/AddonConfig');
 const AgentToken = require('../../models/AgentToken');
 const { risolviProfiloAttivo } = require('../../profile');
 const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/sessione');
+const cura = require('../../cura');
 
 const router = express.Router();
 
@@ -179,6 +180,76 @@ async function revokeHandler(req, res) {
 
 router.post('/auth', limitatoreAuth, authHandler);
 router.post('/auth/revoke', limitatoreAuth, richiedeSessione, revokeHandler);
+
+/**
+ * Le rotte della cura (ticket 13–15, 21). Tutte parlano con la porta del modulo `src/cura`:
+ * nessuna rotta tocca i modelli, e ogni errore di dominio esce nel formato unico
+ * `{ error: { code, message } }`. L'identità viene solo da `richiedeSessione`; `profileId`
+ * è verificato dalla porta come appartenente all'account (altrimenti 404 `non_trovato`).
+ */
+function eseguiRotta(handler) {
+    return async (req, res) => {
+        try {
+            const esito = await handler(req);
+            return res.json(esito);
+        } catch (err) {
+            if (err && err.name === 'ErroreCura' && err.code) {
+                return erroreDominio(res, err.status || 400, err.code, err.message);
+            }
+            console.error(`[AgentCura] ${req.method} ${req.path} fallita:`, err?.message || err);
+            return erroreDominio(res, 500, 'non_disponibile', 'Servizio non disponibile.');
+        }
+    };
+}
+
+function profiloDaRichiesta(req) {
+    const dallaQuery = req.query ? req.query.profileId : undefined;
+    const dalCorpo = req.body ? req.body.profileId : undefined;
+    return dallaQuery !== undefined ? dallaQuery : dalCorpo;
+}
+
+router.get('/cure', richiedeSessione, eseguiRotta(req => cura.leggiCura({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
+
+router.put('/cure', richiedeSessione, eseguiRotta(req => cura.scriviCura({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req),
+    operazioni: req.body ? req.body.operazioni : undefined,
+    expectedVersion: req.body ? req.body.expectedVersion : undefined
+})));
+
+router.post('/compile', richiedeSessione, eseguiRotta(req => cura.compila({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
+
+router.get('/istantanee', richiedeSessione, eseguiRotta(req => cura.elencaIstantanee({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
+
+router.post('/istantanee/:istantaneaId/attiva', richiedeSessione, eseguiRotta(req => cura.tornaAIstantanea({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req),
+    istantaneaId: req.params.istantaneaId
+})));
+
+router.get('/state', richiedeSessione, eseguiRotta(req => cura.leggiStato({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
+
+router.get('/seeds', richiedeSessione, eseguiRotta(req => cura.leggiSemi({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
+
+router.get('/rows', richiedeSessione, eseguiRotta(req => cura.leggiRighe({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req)
+})));
 
 module.exports = router;
 module.exports.agenteAbilitato = agenteAbilitato;
