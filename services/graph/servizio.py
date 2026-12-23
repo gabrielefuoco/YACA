@@ -26,6 +26,7 @@ import scipy.sparse as sp
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from graph import canon as K
+from graph import camminata as _cam
 from graph import parametri as P
 from graph import interessi as I
 from graph import assi as _assi
@@ -124,6 +125,9 @@ ALLOWED_SEED_KEYS: frozenset[str] = frozenset({
 
 # Le chiavi ammesse in un gruppo dichiarato (`gruppi` di POST /scaffali, ticket 10).
 ALLOWED_GRUPPO_KEYS: frozenset[str] = frozenset({"riga", "nome", "semi"})
+
+# Le chiavi ammesse nell'oggetto `candidato` di POST /spiegazione (ticket 19).
+ALLOWED_CANDIDATO_KEYS: frozenset[str] = frozenset({"key", "tmdbId", "tmdb_id", "medium"})
 
 
 def valida_gruppi(
@@ -1106,6 +1110,243 @@ def esegui_scaffali(
     return 200, risposta
 
 
+def _valida_riferimento_titolo(
+    item: Any,
+    etichetta: str,
+    allowed_keys: frozenset[str],
+) -> tuple[str | None, str | None]:
+    """Valida e normalizza il riferimento canonico (`movie:<id>` o `tv:<id>`) di un seme o candidato.
+
+    Ritorna `(chiave, None)` oppure `(None, messaggio_errore_italiano)`.
+    """
+    if not isinstance(item, dict):
+        return None, f"{etichetta} deve essere un oggetto JSON"
+
+    sconosciute = set(item.keys()) - allowed_keys
+    if sconosciute:
+        chiave_ignota = sorted(sconosciute)[0]
+        return None, f"chiave non riconosciuta in {etichetta}: '{chiave_ignota}'"
+
+    k = item.get("key")
+    tid = item.get("tmdbId") if "tmdbId" in item else item.get("tmdb_id")
+
+    if not k and tid is None:
+        return None, f"{etichetta} deve specificare 'key' o 'tmdbId'"
+
+    if k is not None:
+        if not isinstance(k, str) or ":" not in k:
+            return None, f"chiave {etichetta} non valida: {k!r}"
+        pref, id_str = k.split(":", 1)
+        if pref not in ("movie", "tv") or not id_str.isdigit():
+            return None, f"formato chiave {etichetta} non valido: {k!r} (atteso 'movie:<id>' o 'tv:<id>')"
+
+    if tid is not None:
+        if isinstance(tid, bool):
+            return None, f"tmdbId non valido in {etichetta}: {tid!r}"
+        try:
+            tid_int = int(tid)
+            if tid_int < 0:
+                return None, f"tmdbId non valido in {etichetta}: {tid!r}"
+        except (ValueError, TypeError):
+            return None, f"tmdbId non valido in {etichetta}: {tid!r}"
+
+    if not k:
+        m_val = item.get("medium")
+        if not m_val:
+            return None, f"il campo 'medium' è obbligatorio in {etichetta} quando si specifica 'tmdbId' senza 'key'"
+        if m_val == "tv":
+            m_val = "series"
+        elif m_val not in ("movie", "series"):
+            return None, f"medium non valido in {etichetta}: {m_val!r} (ammessi 'movie' o 'series')"
+        pref = "tv" if m_val == "series" else "movie"
+        k = f"{pref}:{tid_int}"
+
+    if "medium" in item:
+        m_val = item["medium"]
+        if m_val not in ("movie", "series", "tv"):
+            return None, f"medium non valido in {etichetta}: {m_val!r} (ammessi 'movie' o 'series')"
+
+    return k, None
+
+
+def esegui_spiegazione(
+    dati: dict,
+    engine: Engine | None = None,
+) -> tuple[int, dict]:
+    """Spiega quanto ciascun seme attiva un titolo candidato tramite PPR lineare (`POST /spiegazione`).
+
+    DEFINIZIONE ONESTA: questa misura è l'attivazione PPR **prima delle modulazioni di riga**
+    (rarità, qualità, gate del profilo). NON è il punteggio finale della riga servita da `/scaffali`.
+
+    Per ogni seme unico nel canone:
+      - `peso`: peso del seme come lo calcola il motore (`camminata.pesi_semi` tramite
+        `Engine._prepara_semi_vettore`);
+      - `attivazione`: PPR del seme **da solo** sul candidato (una colonna per seme in
+        `camminata.ppr_multi`, normalizzata a somma 1);
+      - `contributo` = `(peso / Σ pesi) * attivazione`;
+      - `punteggio` = somma dei contributi.
+
+    Sfrutta la linearità del PageRank personalizzato rispetto al vettore di riavvio: non introduce
+    alcun sidecar di canali né alcun artefatto aggiuntivo. Costo: B = numero di semi unici (≤ 20),
+    una sola chiamata batched a `ppr_multi`.
+    """
+    if not isinstance(dati, dict):
+        return 400, {"ok": False, "errore": "il corpo della richiesta deve essere un oggetto JSON"}
+
+    semi_raw = dati.get("semi")
+    if not isinstance(semi_raw, list) or len(semi_raw) == 0:
+        return 400, {"ok": False, "errore": "il campo 'semi' deve essere una lista non vuota"}
+
+    candidato_raw = dati.get("candidato")
+    if not isinstance(candidato_raw, dict):
+        return 400, {"ok": False, "errore": "il campo 'candidato' deve essere un oggetto JSON"}
+
+    cand_key, err_cand = _valida_riferimento_titolo(candidato_raw, "candidato", ALLOWED_CANDIDATO_KEYS)
+    if err_cand:
+        return 400, {"ok": False, "errore": err_cand}
+
+    # Validazione forma di ciascun seme prima di risolvere/interrogare il motore
+    semi_con_chiave: list[tuple[dict, str]] = []
+    for s in semi_raw:
+        k, err_seme = _valida_riferimento_titolo(s, "seme", ALLOWED_SEED_KEYS)
+        if err_seme:
+            return 400, {"ok": False, "errore": err_seme}
+
+        if "plays" in s:
+            if isinstance(s["plays"], bool):
+                return 400, {"ok": False, "errore": "il campo 'plays' deve essere un numero >= 0"}
+            try:
+                pl = float(s["plays"])
+                if math.isnan(pl) or pl < 0:
+                    return 400, {"ok": False, "errore": "il campo 'plays' deve essere un numero >= 0"}
+            except (ValueError, TypeError):
+                return 400, {"ok": False, "errore": "il campo 'plays' deve essere un numero >= 0"}
+
+        if "frazione" in s:
+            if isinstance(s["frazione"], bool):
+                return 400, {"ok": False, "errore": "il campo 'frazione' deve essere compreso tra 0.0 e 1.0"}
+            try:
+                fr = float(s["frazione"])
+                if math.isnan(fr) or fr < 0.0 or fr > 1.0:
+                    return 400, {"ok": False, "errore": "il campo 'frazione' deve essere compreso tra 0.0 e 1.0"}
+            except (ValueError, TypeError):
+                return 400, {"ok": False, "errore": "il campo 'frazione' deve essere compreso tra 0.0 e 1.0"}
+
+        if "eta_giorni" in s:
+            if isinstance(s["eta_giorni"], bool):
+                return 400, {"ok": False, "errore": "il campo 'eta_giorni' deve essere un numero >= 0"}
+            try:
+                eg = float(s["eta_giorni"])
+                if math.isnan(eg) or eg < 0:
+                    return 400, {"ok": False, "errore": "il campo 'eta_giorni' deve essere un numero >= 0"}
+            except (ValueError, TypeError):
+                return 400, {"ok": False, "errore": "il campo 'eta_giorni' deve essere un numero >= 0"}
+
+        if "watched" in s and not isinstance(s["watched"], bool):
+            return 400, {"ok": False, "errore": "il campo 'watched' deve essere un booleano"}
+
+        if "library_only" in s and not isinstance(s["library_only"], bool):
+            return 400, {"ok": False, "errore": "il campo 'library_only' deve essere un booleano"}
+
+        if "tipo" in s and not isinstance(s["tipo"], str):
+            return 400, {"ok": False, "errore": "il campo 'tipo' deve essere una stringa"}
+
+        if "tipi" in s and not isinstance(s["tipi"], (list, str)):
+            return 400, {"ok": False, "errore": "il campo 'tipi' deve essere una lista o stringa"}
+
+        semi_con_chiave.append((s, k))
+
+    # Risoluzione Engine (Transizione)
+    if engine is None:
+        try:
+            engine = get_engine_v45()
+        except FileNotFoundError as exc:
+            return 503, {"ok": False, "errore": str(exc)}
+        except Exception:
+            return 503, {"ok": False, "errore": MSG_ERR_TRANSIZIONE}
+
+    if engine is None or getattr(engine, "Tr", None) is None:
+        return 503, {"ok": False, "errore": MSG_ERR_TRANSIZIONE}
+
+    cand_row = engine.row_of.get(cand_key)
+    if cand_row is None:
+        return 400, {"ok": False, "errore": f"candidato non trovato nel canone: {cand_key!r}"}
+
+    semi_preparati: list[dict[str, Any]] = []
+    for s, k in semi_con_chiave:
+        r_idx = engine.row_of.get(k)
+        if r_idx is None:
+            return 400, {"ok": False, "errore": f"chiave seme non trovata nel canone: {k!r}"}
+
+        nep = float(engine.nep[r_idx]) if len(engine.nep) > r_idx else 1.0
+        if "plays" in s:
+            p_calc = float(s["plays"])
+        elif "frazione" in s:
+            p_calc = float(s["frazione"]) * nep
+        else:
+            p_calc = 1.0
+
+        seme_prep: dict[str, Any] = {"key": k, "plays": p_calc}
+        if "tipo" in s:
+            seme_prep["tipo"] = s["tipo"]
+        if "tipi" in s:
+            seme_prep["tipi"] = s["tipi"]
+        if "watched" in s:
+            seme_prep["watched"] = s["watched"]
+        if "library_only" in s:
+            seme_prep["library_only"] = s["library_only"]
+        semi_preparati.append(seme_prep)
+
+    final_rows, final_pesi, _ = engine._prepara_semi_vettore(semi_preparati)
+    if not final_rows:
+        return 400, {"ok": False, "errore": "nessun seme valido nel canone"}
+
+    somma_pesi = float(sum(final_pesi))
+    B = len(final_rows)
+    dtype = engine.Tr.dtype
+    E = np.zeros((engine.n, B), dtype=dtype)
+    for j, r_idx in enumerate(final_rows):
+        E[r_idx, j] = dtype.type(1.0)
+
+    # Una colonna per seme: PPR di ciascun seme da solo, normalizzato a somma 1.
+    R = _cam.ppr_multi(
+        engine.Tr,
+        E,
+        alpha=P.ALPHA,
+        iters=P.ITER,
+        normalizza=True,
+        tol=getattr(P, "PPR_TOL", 1e-5),
+        TrT=engine.TrT,
+    )
+
+    contributi: list[dict[str, Any]] = []
+    for j, (r_idx, peso) in enumerate(zip(final_rows, final_pesi)):
+        peso_f = float(peso)
+        attivazione = float(R[cand_row, j])
+        contributo = (peso_f / somma_pesi) * attivazione if somma_pesi > 0.0 else 0.0
+        contributi.append({
+            "key": str(engine.keys[r_idx]),
+            "tmdbId": int(engine.tmdb_ids[r_idx]),
+            "peso": peso_f,
+            "attivazione": attivazione,
+            "contributo": contributo,
+        })
+
+    # Ordinamento deterministico: prima i semi che tirano di più, a parità per chiave.
+    contributi.sort(key=lambda c: (-c["contributo"], c["key"]))
+    punteggio = float(sum(c["contributo"] for c in contributi))
+
+    return 200, {
+        "ok": True,
+        "punteggio": punteggio,
+        "contributi": contributi,
+        "versioni": {
+            "artefatto": getattr(engine, "artefatto", None),
+            "ricetta": P.impronta(),
+        },
+    }
+
+
 class ServizioHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     health_payload: bytes = None
@@ -1169,6 +1410,30 @@ class ServizioHandler(BaseHTTPRequestHandler):
                 return
 
             status, resp = esegui_scaffali(dati, engine=self.engine_v45, W_aff=self.w_aff)
+            resp_bytes = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
+
+        if self.path == "/spiegazione":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(length)
+                dati = json.loads(body.decode("utf-8"))
+            except Exception as e:
+                err_bytes = json.dumps({"ok": False, "errore": f"richiesta malformata: {e}"}, ensure_ascii=False).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_bytes)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(err_bytes)
+                return
+
+            status, resp = esegui_spiegazione(dati, engine=self.engine_v45)
             resp_bytes = json.dumps(resp, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")

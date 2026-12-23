@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -45,3 +45,13 @@ l'artefatto.
 
 `py -m pytest services/graph/tests -q` (gli stessi 7 rossi preesistenti a parte); i test nuovi
 verdi; il costo di una spiegazione misurato (una riga da 9 semi).
+
+## Esito
+
+Aggiunta la rotta `POST /spiegazione` (`esegui_spiegazione` + handler HTTP in `services/graph/servizio.py`), con helper `_valida_riferimento_titolo` per la validazione condivisa dei riferimenti a seme e candidato (`ALLOWED_CANDIDATO_KEYS`), senza modificare `/scaffali`, `/vicini`, `parametri.py`, `camminata.py` o `engine.py`.
+
+- Definizione onesta nel docstring: attivazione PPR **prima delle modulazioni di riga** (rarità, qualità, gate del profilo), non punteggio finale della riga.
+- Pesi calcolati tramite `Engine._prepara_semi_vettore` (che riusa `camminata.pesi_semi` e `camminata.calcola_peso_segnale`); attivazione per singolo seme tramite una sola chiamata batched a `camminata.ppr_multi` (una colonna per seme, normalizzata a somma 1); `contributo = (peso / Σ pesi) * attivazione`, `punteggio = Σ contributi`, ordinamento deterministico per `(-contributo, key)`.
+- Errori 400 in italiano su `semi` vuota/non lista, chiavi sconosciute, semi o candidato mancanti/malformati/fuori canone; 503 se manca la transizione. Nel ramo 400 del socket HTTP su `/spiegazione` vengono inviati `Content-Length` e `Connection: close` per evitare attese su `HTTP/1.1`.
+- Verifica: `services/graph/tests/test_spiegazione.py` **27 passed in 2.74s**; `py -m pytest services/graph/tests -q` **386 passed, 7 skipped, 7 failed** (esattamente i 7 rossi preesistenti).
+- Costo misurato (grafo reale, 9 semi, 5 esecuzioni dopo warmup): **min=115,1 ms, med=120,4 ms, max=125,8 ms**.
