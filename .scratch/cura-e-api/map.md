@@ -62,8 +62,8 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
   il motore e va online. *(ticket 14)*
 - **Letture**: REST, con **uno stato compatto** e pochi dettagli a parte. Niente GraphQL.
   *(ticket 09)*
-- **Limiti**: quelli di oggi, dichiarati (24 righe, nomi entro 32 caratteri, semi per riga
-  ragionevoli, modifiche per richiesta limitate). Oltre il tetto: errore chiaro. *(ticket 15)*
+- **Limiti**: quelli di oggi, dichiarati (24 righe, nomi entro 32 caratteri, 20 semi per riga,
+  30 modifiche per richiesta). Oltre il tetto: errore chiaro. *(ticket 15)*
 - **Ordine**: prima il refactor dei profili, poi il tubo. *(ticket 01–17)*
 
 ### Forme tecniche (grilling 2, 23/12/2026)
@@ -91,7 +91,6 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
 
 ## Not yet specified
 
-- **I numeri dei limiti** ancora da fissare: semi per riga, modifiche per richiesta. *(ticket 15)*
 - **Le spiegazioni** (`explain`/`neighbors`): si sovrappongono a `/vicini` e `assi`, si progettano
   quando servono davvero. *(ticket 19)*
 

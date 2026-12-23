@@ -121,6 +121,20 @@ const ALLOWED_SCAFFALI_SEED_KEYS = new Set([
     'tipo', 'tipi', 'eta_giorni', 'watched', 'library_only'
 ]);
 
+/**
+ * I gruppi dichiarati dalla cura (`{ riga, nome, semi: [chiavi] }`, ticket 10) si inoltrano
+ * solo se presenti e non vuoti: senza `gruppi` il payload resta esattamente quello di oggi
+ * (parità bit-per-bit). La chiave `riga` è un id opaco, `semi` sono chiavi di canone:
+ * il motore le valida di nuovo, qui si normalizza solo la forma.
+ */
+function sanitizeGruppi(gruppi) {
+    return (Array.isArray(gruppi) ? gruppi : []).map(g => ({
+        riga: String(g && g.riga !== undefined && g.riga !== null ? g.riga : ''),
+        nome: String(g && g.nome !== undefined && g.nome !== null ? g.nome : ''),
+        semi: (Array.isArray(g && g.semi) ? g.semi : []).map(k => String(k))
+    }));
+}
+
 function sanitizeScaffaliSeed(s, idx) {
     if (!s || typeof s !== 'object') return s;
     const sanitized = {};
@@ -180,7 +194,8 @@ async function scaffali(semiOrPayload = [], opts = {}, conf = {}) {
             ...(Array.isArray(o.esclusi) ? { esclusi: o.esclusi } : {}),
             ...(o.tono !== undefined ? { tono: Number(o.tono) } : {}),
             ...(o.complessita !== undefined ? { complessita: Number(o.complessita) } : {}),
-            ...(o.kids !== undefined ? { kids: Boolean(o.kids) } : (optionsMotore && optionsMotore.kids !== undefined ? { kids: Boolean(optionsMotore.kids) } : {}))
+            ...(o.kids !== undefined ? { kids: Boolean(o.kids) } : (optionsMotore && optionsMotore.kids !== undefined ? { kids: Boolean(optionsMotore.kids) } : {})),
+            ...(Array.isArray(o.gruppi) && o.gruppi.length > 0 ? { gruppi: sanitizeGruppi(o.gruppi) } : {})
         };
         config = conf && (conf.baseUrl || conf.timeout) ? conf : (o.baseUrl || o.timeout ? o : {});
     } else {
@@ -196,7 +211,10 @@ async function scaffali(semiOrPayload = [], opts = {}, conf = {}) {
             ...(Array.isArray(p.esclusi) ? { esclusi: p.esclusi } : (Array.isArray(opts.esclusi) ? { esclusi: opts.esclusi } : {})),
             ...(p.tono !== undefined ? { tono: Number(p.tono) } : (opts.tono !== undefined ? { tono: Number(opts.tono) } : {})),
             ...(p.complessita !== undefined ? { complessita: Number(p.complessita) } : (opts.complessita !== undefined ? { complessita: Number(opts.complessita) } : {})),
-            ...(p.kids !== undefined ? { kids: Boolean(p.kids) } : (opts.kids !== undefined ? { kids: Boolean(opts.kids) } : (o && o.kids !== undefined ? { kids: Boolean(o.kids) } : {})))
+            ...(p.kids !== undefined ? { kids: Boolean(p.kids) } : (opts.kids !== undefined ? { kids: Boolean(opts.kids) } : (o && o.kids !== undefined ? { kids: Boolean(o.kids) } : {}))),
+            ...(Array.isArray(p.gruppi) && p.gruppi.length > 0
+                ? { gruppi: sanitizeGruppi(p.gruppi) }
+                : (Array.isArray(opts.gruppi) && opts.gruppi.length > 0 ? { gruppi: sanitizeGruppi(opts.gruppi) } : {}))
         };
         config = opts && (opts.baseUrl || opts.timeout) ? opts : conf;
     }
@@ -231,6 +249,7 @@ function resetHealthCache() {
 
 module.exports = {
     sanitizeScaffaliSeed,
+    sanitizeGruppi,
     getGraphHealthVersionsCached,
     getGraphHealthVersions,
     vicini,
