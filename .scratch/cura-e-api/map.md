@@ -15,7 +15,7 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
 
 - Nasce da un grilling del 23/12/2026. Le decisioni di prodotto stanno qui (*Decisions so far*) e
   in `spec.md`; i ticket chiudono le **forme tecniche** rimaste aperte.
-- Riferimenti: `src/profile/modo.js` (le cinque modalità, `MODI_ABILITATI`), `src/profile/door.js`
+- Riferimenti: `src/profile/modo.js` (le cinque modalità, `MODI_ABILITATI` — **rimossi** dal ticket 02), `src/profile/door.js`
   (profilo attivo), `src/pool/index.js` (pool, assegnazione esclusiva, `assigned`),
   `src/cache/shelfKey.js` (`CHIAVE_VERSIONE`, `chiaveCacheScaffali`), `src/api/middleware/sessione.js`
   (identità in un posto solo, IDOR), `src/api/auth/index.js` (`loginHandler`, `apiKeys.stremio`),
@@ -53,9 +53,15 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
 - **La cura modifica, non sostituisce**: quello che l'agente non nomina resta, com'era al momento
   della compilazione. *(ticket 12–16)*
 - **L'agente può scrivere tutto**: cronologia, segnali, watchlist. *(ticket 18)*
-- **Conflitto con la sincronizzazione**: vince il segnale più forte (regola che esiste già,
-  `STREMIO_SIGNAL_PRECEDENCE`), e ogni scrittura dell'agente porta l'etichetta «scritto
+- **Conflitto con la sincronizzazione**: vince il segnale più forte (regola che esiste già:
+  `PRECEDENZA_SEGNALE` in `src/library/signals.js`, **una scala sola** dal ticket 22, che
+  `ProfileBuilder` importa), e ogni scrittura dell'agente porta l'etichetta «scritto
   dall'agente». *(ticket 18)*
+- **La sorgente del seme è un dato delle letture**: `/seeds` dichiara per ogni seme da dove
+  viene (`agent` | `stremio` | `manuale`), presa dal **segnale più forte** (lo stesso che dà
+  tipo e peso); `agent` e `stremio` si leggono dal `source` omonimo, tutto il resto (assente,
+  `'trakt'` di documenti vecchi, `'manual'`) si dichiara `manuale`. `/state` resta com'è
+  (forma del ticket 09). *(ticket 22)*
 - **Rotazione giornaliera**: spenta sui profili curati. Fermo vuol dire fermo. Sui profili non
   curati resta quella di oggi. *(ticket 16)*
 - **Chi compila**: un comando esplicito. Scrivere la cura è gratis; compilare è l'atto che chiama
@@ -102,3 +108,24 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
 - DuckDB, dump TMDB, `ricerca`, cataloghi Stremio **esistenti** (si aggiunge la dichiarazione
   dell'istantanea, non si riscrive il resto).
 - Profili oltre i tre tipi; profili personalizzati con nome libero.
+
+## Esito (23/12/2026)
+
+La mappa è **chiusa**. In main (sul branch `activity/cura-chiusura-my093p01`): i profili tornano
+persone (ticket 01–06, con tabula rasa), il token proprietario e il Bearer (07–08), `/state`
+(09), il motore che accetta `gruppi` (10–11, con parità bit-per-bit), cura / compilazione /
+istantanea (12–15), manifest e cataloghi che dichiarano l'istantanea (16–17), i fatti
+dell'agente (18), le letture `/state`, `/seeds`, `/rows` (21), la sorgente del seme in `/seeds`
+e la **scala di precedenza unica** in `src/library/signals.js` (22). Il distillato delle regole
+che valgono ancora è in [`docs/CURA_AND_AGENT_API.md`](../../docs/CURA_AND_AGENT_API.md);
+`docs/PROFILE_AND_IDENTITY.md` è stato rifatto sul modello profili-persone e la parte «cinque
+modalità» è marcata superata (con data, ticket e motivo) negli altri `docs/`.
+
+Verifica: `npx jest` verde a meno delle 6 suite rosse d'ambiente (`activeProfileHydration`,
+`animeOverridesCertify`, `candidateProvider`, `donghuaCatalog`, `duckDbAndMatchmaker`,
+`presetBurtonOrdering` — dump TMDB/frontend `node_modules`); `grep -rn
+"STREMIO_SIGNAL_PRECEDENCE" src` vuoto (la scala è definita una volta sola); nessun link morto
+in `docs/INDEX.md`.
+
+**Resta solo il ticket 19** (le spiegazioni: `explain`/`neighbors`), **rimandato** come già
+deciso in *Not yet specified*: si progetta quando serve davvero.

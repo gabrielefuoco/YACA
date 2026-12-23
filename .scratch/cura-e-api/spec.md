@@ -137,7 +137,8 @@ il budget `n`; senza `gruppi` tutto identico bit-per-bit.
   watchlist.
 - Ogni scrittura porta `source: "agent"`, si vede come tale in app e si può disfare.
 - Conflitto con la sincronizzazione: **vince il segnale più forte** (regola esistente in
-  `ProfileBuilder.syncStremioData`, `STREMIO_SIGNAL_PRECEDENCE`). La sincronizzazione non
+  `ProfileBuilder.syncStremioData`; dal ticket 22 la scala è una sola, `PRECEDENZA_SEGNALE` in
+  `src/library/signals.js`, importata da `ProfileBuilder`). La sincronizzazione non
   cancella: **fonde**.
 - I semi «di curiosità» dentro una riga **non** sono fatti: sono input della cura, e non scrivono
   nulla nella storia.
