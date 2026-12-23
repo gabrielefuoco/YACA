@@ -243,6 +243,19 @@ async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
         profili: profiliDopo,
         activeProfileId: risolviProfiloAttivo({ addonConfig: documento })
     });
+    // Il tipo è cambiato: le istantanee erano nate con altre leve (anime/bambini), e una
+    // istantanea viva di un tipo diverso servirebbe righe sbagliate. Si buttano tutte le
+    // istantanee del profilo; la cura resta (è un'istruzione, non una riga). Senza Mongo
+    // connesso (test, avvio degradato) non si tenta la scrittura: non c'è niente da pulire.
+    try {
+        const mongoose = require('mongoose');
+        if (mongoose.connection && mongoose.connection.readyState === 1) {
+            const Istantanea = require('../cura/models/Istantanea');
+            await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+        }
+    } catch (err) {
+        console.warn('[Anagrafica] Pulizia istantanee dopo cambio tipo fallita:', err.message);
+    }
     return { ...esito, profilo: vistaProfilo(aggiornato) };
 }
 
@@ -278,6 +291,14 @@ async function eliminaProfilo({ userId, profileId } = {}) {
         const WatchHistory = require('../library/models/WatchHistory');
         await TasteProfile.deleteMany({ owner: userId, context: String(esistente.id) });
         await WatchHistory.deleteMany({ owner: userId, context: String(esistente.id) });
+        // Cura e istantanee del profilo eliminato sono documenti suoi: nessun orfano.
+        const mongoose = require('mongoose');
+        if (mongoose.connection && mongoose.connection.readyState === 1) {
+            const Cura = require('../cura/models/Cura');
+            const Istantanea = require('../cura/models/Istantanea');
+            await Cura.deleteMany({ owner: userId, profilo: String(esistente.id) });
+            await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+        }
     } catch (err) {
         console.warn('[Anagrafica] Pulizia dati profilo eliminato fallita:', err.message);
     }
