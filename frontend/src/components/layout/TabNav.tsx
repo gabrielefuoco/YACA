@@ -1,7 +1,7 @@
 'use client';
 import { cn } from '@/lib/utils';
 
-export type AppTab = 'dashboard' | 'explore' | 'settings' | 'library' | 'creator' | 'gusti';
+export type AppTab = 'dashboard' | 'explore' | 'cura' | 'settings' | 'library' | 'creator' | 'gusti';
 
 interface TabNavProps {
   activeTab: AppTab;
@@ -9,7 +9,7 @@ interface TabNavProps {
 }
 
 export function TabNav({ activeTab, onTabChange }: TabNavProps) {
-  const isDashboardActive = activeTab === 'dashboard' || activeTab === 'explore';
+  const isDashboardActive = activeTab === 'dashboard' || activeTab === 'explore' || activeTab === 'cura';
   const isSettingsActive = !isDashboardActive;
 
   return (

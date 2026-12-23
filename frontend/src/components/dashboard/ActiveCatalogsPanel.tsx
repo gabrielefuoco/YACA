@@ -14,15 +14,15 @@ interface ActiveCatalogsPanelProps {
    * due, poi comparivano. «Non ancora» non e' «nessuno».
    */
   loading?: boolean;
-  /** Modalità di questo elenco: le anteprime vanno chieste con le sue leve. */
-  modo?: string;
+  /** Profilo di questo elenco: le anteprime vanno chieste con le sue leve. */
+  profileId?: string;
   onReorder?: (ids: string[]) => void;
   onEditCatalog?: (catalog: any) => void;
   onGoToExplore?: () => void;
 }
 
 export function ActiveCatalogsPanel({
-  modo,
+  profileId,
   catalogs,
   loading = false,
   onReorder,
@@ -69,7 +69,7 @@ export function ActiveCatalogsPanel({
             </span>
           </div>
           <p className="text-xs text-marrow-light font-medium mt-0.5">
-            L&apos;elenco effettivo dei cataloghi per questa modalità. Trascina o usa le frecce per riordinare.
+            L&apos;elenco effettivo dei cataloghi per questo profilo. Trascina o usa le frecce per riordinare.
           </p>
         </div>
 
@@ -95,7 +95,7 @@ export function ActiveCatalogsPanel({
           <div className="size-16 bg-primary/5 rounded-full flex items-center justify-center mx-auto mb-4">
             <Layers className="h-8 w-8 text-primary/40" />
           </div>
-          <p className="text-base font-black text-marrow-deep">Nessun catalogo attivo nella modalità selezionata</p>
+          <p className="text-base font-black text-marrow-deep">Nessun catalogo attivo nel profilo selezionato</p>
           <p className="text-xs text-marrow-light font-medium mt-1 max-w-sm mx-auto">
             I cataloghi attivi determinano cosa vedrai su Stremio. Attiva i cataloghi che desideri da Esplora.
           </p>
@@ -118,7 +118,7 @@ export function ActiveCatalogsPanel({
               <CatalogItem
                 key={catalog.id}
                 catalog={cardData}
-                modo={modo}
+                profileId={profileId}
                 isDragging={dragIndex === index}
                 onEdit={catalog.fonte === 'creazione' && onEditCatalog ? () => onEditCatalog(catalog) : undefined}
                 onMoveUp={canReorder ? () => handleMoveCatalog(index, 'up') : undefined}

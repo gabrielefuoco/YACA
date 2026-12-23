@@ -129,18 +129,21 @@ export interface CatalogCardData {
   semi_rappresentativi?: ShelfRepresentativeSeed[];
 }
 
-export type ModoId = 'generale' | 'film' | 'serie' | 'anime' | 'bambini';
+export type ProfileTipo = 'generale' | 'anime' | 'bambini';
 
-export interface ModoInfo {
-  modo: ModoId;
-  nome: string;
-  emoji: string;
+export interface ProfiloAnagrafica {
+  id: string;
+  name: string;
+  emoji?: string;
+  tipo: ProfileTipo;
+  sliders?: EngineSliders;
+  settings?: ProfileSettings;
   attivo: boolean;
-  leve?: {
-    medium: 'movie' | 'series' | null;
-    anime: 'only' | 'exclude' | 'allow';
-    kids: boolean;
-  };
+}
+
+export interface ProfiliListResponse {
+  profili: ProfiloAnagrafica[];
+  attivo: string;
 }
 
 export interface CatalogoEsploraVoce {
@@ -166,12 +169,15 @@ export interface CatalogoEsploraVoce {
 export interface CataloghiEsploraGruppi {
   suggerimenti?: CatalogoEsploraVoce[];
   watchlist?: CatalogoEsploraVoce[];
-  creazioni?: CatalogoEsploraVoce[];
+  creazioni?: CatalogoEsploraGruppiItem[];
   tutti?: CatalogoEsploraVoce[];
 }
 
+type CatalogoEsploraGruppiItem = CatalogoEsploraVoce;
+
 export interface CataloghiEsploraResponse {
-  modo: ModoId;
+  profiloId: string;
+  tipo: ProfileTipo;
   gruppi: CataloghiEsploraGruppi;
   configVersion?: string | null;
 }
@@ -181,7 +187,7 @@ export interface Profile {
   name: string;
   /** Emoji scelta dall'utente, separata dal nome: sopravvive al rename. */
   emoji?: string;
-  modo?: ModoId;
+  tipo?: ProfileTipo;
   raw_ui_state: {
     selectedPresets: string[];
     newPrompts: string[];
@@ -326,3 +332,126 @@ export interface TmdbMetadata {
 }
 
 export type TmdbMetadataMap = Record<number, TmdbMetadata>;
+
+// --- API AGENTE / CURA (/api/agent/v1) ---
+
+export interface CuraVersioni {
+  artefatto?: string | null;
+  ricetta?: string | null;
+  istantanea?: string | null;
+}
+
+export interface AgentStateRigaSummary {
+  rowId: string;
+  nome: string;
+  ordine: number;
+  origine: string;
+  semi: number;
+  stato: 'accesa' | 'spenta';
+}
+
+export interface AgentStateResponse {
+  versioni?: CuraVersioni;
+  profilo: {
+    id: string;
+    nome: string;
+    tipo: ProfileTipo;
+    attivo: boolean;
+  };
+  semi: Record<string, number>;
+  righe: AgentStateRigaSummary[];
+  cura: {
+    versione: number;
+    operazioni: number;
+    aggiornataIl: string | null;
+  };
+  compilata: {
+    il: string | null;
+    durataMs: number;
+    esito: 'ok' | 'errore';
+    errore?: { code: string; message: string };
+  } | null;
+  segnaliDopo: number;
+}
+
+export interface AgentRowTitle {
+  tmdbId?: number;
+  id?: string | number;
+  titolo?: string;
+  title?: string;
+  name?: string;
+  anno?: number | string;
+  medium?: string;
+  [key: string]: unknown;
+}
+
+export interface AgentRow {
+  rowId: string;
+  catalog_id: string | null;
+  nome: string;
+  ordine: number;
+  origine: string;
+  stato: 'accesa' | 'spenta';
+  medium: 'movie' | 'series';
+  semi: number[];
+  titoli: AgentRowTitle[];
+}
+
+export interface AgentRowsResponse {
+  versioni?: CuraVersioni;
+  righe: AgentRow[];
+}
+
+export interface CuraOperazione {
+  op?: string;
+  riga?: string;
+  rowId?: string;
+  nome?: string;
+  semi?: number[];
+  attiva?: boolean;
+  ordine?: string[];
+  [key: string]: unknown;
+}
+
+export interface AgentCuraResponse {
+  versioni?: CuraVersioni;
+  profileId: string;
+  versione: number;
+  operazioni: CuraOperazione[];
+  aggiornataIl: string | null;
+}
+
+export interface AgentIstantaneaRigaSummary {
+  rowId: string;
+  nome: string;
+  ordine: number;
+  origine: string;
+  stato: 'accesa' | 'spenta';
+  medium: string;
+  semi: number;
+  titoli: number;
+}
+
+export interface AgentIstantanea {
+  id: string;
+  creataIl: string | null;
+  durataMs: number;
+  esito: 'ok' | 'errore';
+  viva: boolean;
+  errore?: { code: string; message: string };
+  righe: AgentIstantaneaRigaSummary[];
+}
+
+export interface AgentIstantaneeResponse {
+  versioni?: CuraVersioni;
+  profileId: string;
+  istantanee: AgentIstantanea[];
+}
+
+export interface AgentCompileResponse {
+  versioni?: CuraVersioni;
+  id: string;
+  creataIl: string | null;
+  durataMs: number;
+  righe: AgentRow[];
+}

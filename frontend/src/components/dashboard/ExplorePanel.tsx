@@ -1,6 +1,6 @@
 'use client';
 import { useState, useMemo, useRef } from 'react';
-import { CatalogoEsploraVoce, CataloghiEsploraResponse, ModoId, Preset } from '@/types';
+import { CatalogoEsploraVoce, CataloghiEsploraResponse, Preset } from '@/types';
 import { CatalogItem } from '@/components/shared/CatalogItem';
 import { catalogoVoceToCard } from '@/lib/catalogPresentation';
 import { Search, Loader2, ChevronLeft, ChevronRight, Info } from 'lucide-react';
@@ -73,7 +73,7 @@ interface ExplorePill {
 interface ExplorePanelProps {
   data: CataloghiEsploraResponse | null;
   loading?: boolean;
-  activeModo?: ModoId;
+  profileId?: string;
   presets?: Preset[];
   onToggleActive?: (id: string, attivo: boolean) => Promise<any> | void;
   onEditCatalog?: (catalog: any) => void;
@@ -83,7 +83,7 @@ interface ExplorePanelProps {
 export function ExplorePanel({
   data,
   loading = false,
-  activeModo,
+  profileId,
   presets: propsPresets,
   onToggleActive,
   onEditCatalog,
@@ -129,13 +129,13 @@ export function ExplorePanel({
       pills.push({ id: 'raccomandazioni', label: 'Raccomandazioni', items: raccomandazioni });
     }
 
-    // 2. Le mie creazioni (gruppo creazioni servibili nel modo)
+    // 2. Le mie creazioni (gruppo creazioni servibili nel profilo)
     const creazioni = data?.gruppi?.creazioni || [];
     if (creazioni.length > 0) {
       pills.push({ id: 'creazioni', label: 'Le mie creazioni', items: creazioni });
     }
 
-    // 3. Tutti (tutto il resto nella modalità corrente)
+    // 3. Tutti (tutto il resto nel profilo corrente)
     const tutti = data?.gruppi?.tutti || [];
     if (tutti.length > 0) {
       pills.push({ id: 'tutti', label: 'Tutti', items: tutti });
@@ -239,7 +239,7 @@ export function ExplorePanel({
       <div className="flex flex-col gap-1">
         <h2 className="text-xl sm:text-2xl font-black text-marrow-deep tracking-tight">Esplora Cataloghi</h2>
         <p className="text-xs sm:text-sm text-marrow-light font-medium">
-          Tutti i cataloghi disponibili per questa modalità. Accendili per renderli visibili nella tua configurazione.
+          Tutti i cataloghi disponibili per questo profilo. Accendili per renderli visibili nella tua configurazione.
         </p>
       </div>
 
@@ -331,7 +331,7 @@ export function ExplorePanel({
       ) : filteredItems.length === 0 ? (
         <div className="py-12 text-center rounded-2xl border border-marrow-light/10 bg-white/20">
           <p className="text-sm text-marrow-light font-bold">
-            {search ? 'Nessun catalogo corrisponde alla ricerca.' : 'Nessun catalogo disponibile per questo gruppo nella modalità corrente.'}
+            {search ? 'Nessun catalogo corrisponde alla ricerca.' : 'Nessun catalogo disponibile per questo gruppo nel profilo corrente.'}
           </p>
         </div>
       ) : (
@@ -342,7 +342,7 @@ export function ExplorePanel({
               <CatalogItem
                 key={item.id}
                 catalog={cardData}
-                modo={activeModo}
+                profileId={profileId}
                 onToggleActive={onToggleActive ? (attivo) => handleToggle(item.id, attivo) : undefined}
                 onEdit={item.fonte === 'creazione' && onEditCatalog ? () => onEditCatalog(item) : undefined}
               />

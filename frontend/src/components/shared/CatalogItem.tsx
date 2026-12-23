@@ -24,8 +24,8 @@ const NOMI_FONTE_SHELF: Record<string, string> = {
 
 interface CatalogItemProps {
   catalog: CatalogCardData;
-  /** Modalità dell'elenco in cui il catalogo è mostrato: l'anteprima usa le sue leve. */
-  modo?: string;
+  /** Profilo dell'elenco in cui il catalogo è mostrato: l'anteprima usa le sue leve. */
+  profileId?: string;
   actions?: ReactNode;
   badges?: ReactNode;
   description?: string;
@@ -49,7 +49,7 @@ interface CatalogItemProps {
 
 export function CatalogItem({
   catalog,
-  modo,
+  profileId,
   actions,
   badges,
   description,
@@ -297,7 +297,7 @@ export function CatalogItem({
           type={previewType}
           filters={catalog.filters}
           prompt={catalog.testo || catalog.raw_prompt}
-          modo={modo}
+          profileId={profileId}
         />
       </div>
 

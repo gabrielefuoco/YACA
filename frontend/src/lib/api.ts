@@ -85,6 +85,20 @@ async function put(url: string, body?: object) {
   return handleResponse(res);
 }
 
+async function patch(url: string, body?: object) {
+  const csrfToken = getCsrfTokenFromCookie();
+  const headers = csrfToken
+    ? { ...JSON_HEADERS, 'X-CSRF-Token': csrfToken }
+    : JSON_HEADERS;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers,
+    credentials: 'include',
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return handleResponse(res);
+}
+
 async function del(url: string) {
   const csrfToken = getCsrfTokenFromCookie();
   const headers = csrfToken
@@ -140,16 +154,22 @@ export const api = {
   // --- PROFILO & LIBRERIA ---
   getProfile: () =>
     get('/api/profilo'),
-  getModi: () =>
-    get('/api/profilo/modi'),
-  attivaModo: (modo: string) =>
-    post('/api/profilo/modi/attiva', { modo }),
-  getCataloghi: (modo: string) =>
-    get(`/api/profilo/cataloghi?modo=${encodeURIComponent(modo)}`),
-  attivaCatalogo: (id: string, attivo: boolean, modo: string) =>
-    post('/api/profilo/cataloghi/attiva', { id, attivo, modo }),
-  riordinaCataloghi: (ids: string[], modo: string) =>
-    post('/api/profilo/cataloghi/ordine', { ids, modo }),
+  getProfili: () =>
+    get('/api/profilo/profili'),
+  creaProfilo: (body: { nome: string; emoji?: string; tipo: string }) =>
+    post('/api/profilo/profili', body),
+  aggiornaProfilo: (profileId: string, body: { nome?: string; emoji?: string; tipo?: string }) =>
+    patch(`/api/profilo/profili/${encodeURIComponent(profileId)}`, body),
+  eliminaProfilo: (profileId: string) =>
+    del(`/api/profilo/profili/${encodeURIComponent(profileId)}`),
+  attivaProfilo: (profileId: string) =>
+    post(`/api/profilo/profili/${encodeURIComponent(profileId)}/attiva`),
+  getCataloghi: (profileId: string) =>
+    get(`/api/profilo/cataloghi?profileId=${encodeURIComponent(profileId)}`),
+  attivaCatalogo: (id: string, attivo: boolean, profileId?: string) =>
+    post('/api/profilo/cataloghi/attiva', profileId ? { id, attivo, profileId } : { id, attivo }),
+  riordinaCataloghi: (ids: string[], profileId?: string) =>
+    post('/api/profilo/cataloghi/ordine', profileId ? { ids, profileId } : { ids }),
   checkUser: (_authKey?: string, _email?: string) =>
     get('/api/profilo'),
   getProfileAnalytics: (profileId?: string, _userId?: string) =>
@@ -195,4 +215,21 @@ export const api = {
     get(`/api/ricerca?tipo=persona&q=${encodeURIComponent(query)}`),
   searchTmdbMulti: (query: string) =>
     get(`/api/ricerca?tipo=titolo&q=${encodeURIComponent(query)}`),
+
+  // --- AGENTE / CURA (/api/agent/v1, autenticazione via cookie) ---
+  agentGetState: (profileId?: string) =>
+    get(profileId ? `/api/agent/v1/state?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/state'),
+  agentGetRows: (profileId?: string) =>
+    get(profileId ? `/api/agent/v1/rows?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/rows'),
+  agentGetCure: (profileId?: string) =>
+    get(profileId ? `/api/agent/v1/cure?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/cure'),
+  agentGetIstantanee: (profileId?: string) =>
+    get(profileId ? `/api/agent/v1/istantanee?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/istantanee'),
+  agentCompile: (profileId?: string) =>
+    post('/api/agent/v1/compile', profileId ? { profileId } : {}),
+  agentAttivaIstantanea: (istantaneaId: string, profileId?: string) =>
+    post(
+      `/api/agent/v1/istantanee/${encodeURIComponent(istantaneaId)}/attiva`,
+      profileId ? { profileId } : {}
+    ),
 };

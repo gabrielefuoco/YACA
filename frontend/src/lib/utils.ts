@@ -24,7 +24,7 @@ export interface BackendProfile {
   _id?: string | { $oid: string };
   name?: unknown;
   emoji?: unknown;
-  modo?: unknown;
+  tipo?: unknown;
   catalogs?: BackendCatalog[];
   settings?: {
     fastPresetRefresh?: boolean;
@@ -111,6 +111,7 @@ export function profilesToApiPayload(profiles: Profile[]) {
       id: p.id,
       name: p.name,
       ...(p.emoji ? { emoji: p.emoji } : {}),
+      ...(p.tipo ? { tipo: p.tipo } : {}),
       selectedPresets: p.raw_ui_state.selectedPresets,
       presetOverrides: p.raw_ui_state.presetOverrides,
       catalogOrder: p.raw_ui_state.catalogOrder,
@@ -212,7 +213,9 @@ export function mapBackendProfile(backendProfile: BackendProfile): Profile {
     // due volte (avatar dal campo, nome col prefisso). Si toglie solo se è la stessa emoji.
     name: stripLeadingEmoji(String(backendProfile.name ?? 'Profilo'), typeof backendProfile.emoji === 'string' ? backendProfile.emoji : null),
     ...(typeof backendProfile.emoji === 'string' && backendProfile.emoji ? { emoji: backendProfile.emoji } : {}),
-    ...(typeof backendProfile.modo === 'string' && backendProfile.modo ? { modo: backendProfile.modo as Profile['modo'] } : {}),
+    ...(backendProfile.tipo === 'generale' || backendProfile.tipo === 'anime' || backendProfile.tipo === 'bambini'
+      ? { tipo: backendProfile.tipo }
+      : {}),
     raw_ui_state: {
       selectedPresets,
       newPrompts: [],

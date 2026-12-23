@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { LOCAL_STORAGE_KEYS, HERO_PRESET_IDS, DEFAULT_PRESET_IDS } from '@/lib/constants';
 
 import { generateId, resolveHydratedActiveProfile } from '@/lib/utils';
-export { useModoCatalogs } from './useModoCatalogs';
+export { useProfileCatalogs } from './useProfileCatalogs';
 
 function createGlobalProfile(): Profile {
   return {

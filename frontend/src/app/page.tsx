@@ -4,7 +4,7 @@ import { mapBackendProfile, profilesToApiPayload, BackendProfile } from '@/lib/u
 import { useConfig } from '@/hooks/useConfig';
 import { useAuth } from '@/hooks/useAuth';
 import { useProfiles } from '@/hooks/useProfiles';
-import { useModoCatalogs } from '@/hooks/useModoCatalogs';
+import { useProfileCatalogs } from '@/hooks/useProfileCatalogs';
 import { usePresets } from '@/hooks/usePresets';
 import { useBackgroundSync } from '@/hooks/useBackgroundSync';
 import { Header } from '@/components/layout/Header';
@@ -190,20 +190,67 @@ export default function Home() {
 
   const { presets, categories } = usePresets();
 
+  const handleProfilesChanged = useCallback(
+    (nextProfili: Array<{ id: string; name: string; emoji?: string; tipo: Profile['tipo']; sliders?: Profile['sliders']; settings?: Profile['settings'] }>, nextAttivo: string) => {
+      if (nextAttivo) setActiveProfileId(nextAttivo);
+      if (nextProfili.length === 0) return;
+      setProfiles((prev) =>
+        nextProfili.map((np) => {
+          const existing = prev.find((p) => p.id === np.id);
+          if (existing) {
+            return {
+              ...existing,
+              name: np.name,
+              emoji: np.emoji,
+              tipo: np.tipo,
+            };
+          }
+          return {
+            id: np.id,
+            name: np.name,
+            emoji: np.emoji,
+            tipo: np.tipo,
+            raw_ui_state: {
+              selectedPresets: [...DEFAULT_PRESET_IDS, ...HERO_PRESET_IDS],
+              newPrompts: [],
+              presetOverrides: {},
+              catalogOrder: [...HERO_PRESET_IDS],
+              heroPresetsInitialized: true,
+            },
+            existingCatalogs: [],
+            sliders: np.sliders || { ...DEFAULT_ENGINE_SLIDERS },
+            settings: np.settings || {
+              fastRefresh: false,
+              onlyIta: false,
+              typeSelectors: { anime: null },
+              sliders: { ...DEFAULT_ENGINE_SLIDERS },
+            },
+          };
+        })
+      );
+    },
+    [setActiveProfileId, setProfiles]
+  );
+
   const {
-    modi,
-    activeModo,
-    selectedModo,
-    selectModoTab,
-    isSwitchingModo,
+    profili: profiliAnagrafica,
+    activeProfileId: apiActiveProfileId,
+    selectedProfileId,
+    selectProfileTab,
+    isSwitchingProfile,
+    isMutatingProfile,
     propagationMessage,
     cataloghiData,
     cataloghiLoading,
-    selectModo,
+    activateProfile,
+    createProfile,
+    updateProfileAnagrafica,
+    deleteProfile,
     toggleCatalogActive,
     reorderActiveCatalogs,
-  } = useModoCatalogs({
+  } = useProfileCatalogs({
     onConfigChanged: (ver) => setConfigVersion(ver),
+    onProfilesChanged: handleProfilesChanged,
   });
 
   // Remove manual sessionStorage restoration since it's handled by useProfiles constructor/effect
@@ -570,13 +617,16 @@ export default function Home() {
                   onConfigChanged={(ver) => setConfigVersion(ver)}
                   cataloghiData={cataloghiData}
                   cataloghiLoading={cataloghiLoading}
-                  modi={modi}
-                  activeModo={activeModo}
-                  selectedModo={selectedModo}
-                  onSelectModoTab={selectModoTab}
-                  isSwitchingModo={isSwitchingModo}
+                  profiliAnagrafica={profiliAnagrafica}
+                  selectedProfileId={selectedProfileId}
+                  onSelectProfileTab={selectProfileTab}
+                  isSwitchingProfile={isSwitchingProfile}
+                  isMutatingProfile={isMutatingProfile}
                   propagationMessage={propagationMessage}
-                  onSelectModo={selectModo}
+                  onActivateProfile={activateProfile}
+                  onCreateProfile={createProfile}
+                  onUpdateProfileAnagrafica={updateProfileAnagrafica}
+                  onDeleteProfile={deleteProfile}
                   onToggleCatalogActive={toggleCatalogActive}
                   onReorderActiveCatalogs={reorderActiveCatalogs}
                   activeTab={activeTab}
