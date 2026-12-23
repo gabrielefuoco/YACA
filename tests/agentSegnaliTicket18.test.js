@@ -313,8 +313,16 @@ describe('Ticket 18 — il segnale dell\'agente è un fatto della libreria', () 
         const movies = await semi('p_a', 'movie');
         expect(movies.seeds.has('1396')).toBe(false);
 
-        // Nessuna età inventata: `ultimaVisione` non ha una data perché nessuno l'ha dichiarata.
+        // Nessuna età inventata: `ultimaVisione` non ha una data perché nessuno l'ha dichiarata,
+        // e il peso sta al minimo (0.20), non a 1.0 come se fosse stato guardato oggi.
         expect(series.ultimaVisione.has('1396')).toBe(false);
+        expect(series.seeds.get('1396')).toBeCloseTo(0.2, 4);
+
+        // Un `watched` con data recente pesa di più di uno senza data.
+        const recente = new Date(Date.now() - 2 * 86400000).toISOString();
+        await postSegnale({ profileId: 'p_a', tmdbId: 550, tipo: 'watched', at: recente });
+        const movieRecente = await semi('p_a', 'movie');
+        expect(movieRecente.seeds.get('550')).toBeGreaterThan(series.seeds.get('1396'));
 
         // Senza `profileId` si scrive sul profilo ATTIVO dell'account (qui il primo).
         const senzaProfilo = await postSegnale({ tmdbId: 550, tipo: 'liked' });

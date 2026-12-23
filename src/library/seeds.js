@@ -393,7 +393,8 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
         const dataVisione = getSeedTimestamp(doc.lastWatchedAt);
         const dataAffidabile = dataVisione > 0
             && !(dataImportazione > 0 && Math.abs(dataVisione - dataImportazione) <= 60000);
-        const signals = Array.isArray(doc.signals) && doc.signals.length > 0
+        const haSegnaliEspliciti = Array.isArray(doc.signals) && doc.signals.length > 0;
+        const signals = haSegnaliEspliciti
             ? doc.signals
             : [{ type: 'watched', ...(dataAffidabile ? { at: doc.lastWatchedAt } : {}), daysAgo: doc.daysAgo }];
         for (const signal of signals) {
@@ -401,11 +402,15 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
             if (!bucket) continue;
             const signalAt = getSeedTimestamp(signal.at)
                 || (typeof signal.daysAgo === 'number' ? Date.now() - signal.daysAgo * 86400000 : 0);
+            // Con `signals` espliciti si usa solo la data del segnale (0 se manca -> peso 0.20,
+            // nessuna età inventata da `lastWatchedAt`/`createdAt`). `fallbackAt` resta solo
+            // per i documenti legacy senza `signals`.
+            const bucketAt = haSegnaliEspliciti ? signalAt : (signalAt || fallbackAt);
             keepMostRecentConSorgente(
                 bucket,
                 sorgentiPerTipo[signal.type],
                 id,
-                signalAt || fallbackAt,
+                bucketAt,
                 etichettaSorgente(signal.source || doc.source)
             );
             if (SIGNALI_VISIONE.has(signal?.type)) {
