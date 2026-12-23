@@ -13,6 +13,7 @@
 
 const { HERO_CATALOG_IDS_SET } = require('../catalog/registry');
 const { ITEMS_PER_PAGE, RECOMMENDATIONS_CACHE_TTL_MS } = require('../config');
+const { leggiIstantaneaViva } = require('../pool/istantanea');
 const cache = require('../cache');
 
 const TASTE_BASED_IDS = HERO_CATALOG_IDS_SET;
@@ -50,6 +51,11 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
         profile = await getTasteProfile(userId, context);
     } catch (_e) {}
     const isHero = isHeroCatalogId(catalogId);
+    // Ticket 17: su un'istantanea viva i cataloghi servono SOLO i titoli dell'istantanea.
+    // Il riempimento con i popolari di oggi aggiungerebbe titoli fuori dalla home curata.
+    const istantaneaViva = isHero
+        ? await leggiIstantaneaViva({ userId, profileId: context })
+        : null;
     console.log(`[Hybrid Debug] getHybridCatalog called with catalogId=${catalogId}, userId=${userId}, context=${context}`);
     console.log(`[Hybrid Debug] profile loaded: ${!!profile}, isKidsMode=${isKidsMode}`);
 
@@ -160,7 +166,7 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
         effectiveTypeSelectors
     });
 
-    if (pageResults.length < ITEMS_PER_PAGE) {
+    if (pageResults.length < ITEMS_PER_PAGE && !istantaneaViva) {
         const needed = ITEMS_PER_PAGE - pageResults.length;
         const fallbackIds = await fetchPopularFallbackIds(tmdbApiKey, mediaType, 160, isKidsMode, effectiveTypeSelectors);
         const seenCandidateKeys = new Set(recommendationIds.map(r => String(typeof r === 'object' && r !== null ? (r.tmdbId ?? r.id) : r)));

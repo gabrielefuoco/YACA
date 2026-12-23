@@ -14,7 +14,14 @@
 
 const cache = require('../cache');
 const { hybridRecommendationsCache, shelvesCache } = require('../cache/cacheInstances');
-const { SCAFFALI_PER_MODALITA, buildShelfCacheKey } = require('../cache/shelfKey');
+const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
+const {
+    flagAgenteAcceso,
+    leggiIstantaneaViva,
+    righeServibili,
+    shelfDaRiga,
+    idIstantanea
+} = require('./istantanea');
 const { normalizeContentId } = require('../catalog/contentId');
 const { getHeroPoolSpec, getHeroRuoli } = require('../catalog/registry');
 const { applicaDecadimento } = require('./impressioni');
@@ -72,6 +79,32 @@ function normalizeShelfMedium(medium, catalogId = null) {
         if (catalogId.endsWith('_movie') || catalogId.endsWith('_film')) return 'movie';
     }
     return 'movie';
+}
+
+/**
+ * I titoli di una riga (motore o istantanea) nella forma che il pool serve.
+ * `medium` è il medium della riga: l'istantanea nasce da una chiamata senza medium,
+ * quindi ogni riga porta il proprio e i suoi titoli seguono quello, mai il default
+ * della richiesta (ticket 16).
+ */
+function itemsDaTitoli(titoli, medium) {
+    const medRiga = normalizeShelfMedium(medium);
+    return (Array.isArray(titoli) ? titoli : []).map((t) => {
+        const med = (t?.medium === 'movie' || t?.medium === 'film' || medRiga === 'movie')
+            ? 'movie'
+            : 'series';
+        return ensurePoolItem({
+            id: t?.key || `tmdb:${t?.tmdbId}`,
+            tmdbId: Number(t?.tmdbId),
+            type: med === 'movie' ? 'movie' : 'series',
+            media_type: med === 'movie' ? 'movie' : 'tv',
+            punteggio: t?.punteggio,
+            // `_isAnime` è la marcatura che `normalizeAnimeMarker` legge per prima. Senza, un
+            // titolo anime dentro uno scaffale anime veniva filtrato come «non anime» dal
+            // gestore dei cataloghi, che si fidava solo della marca (ticket 26).
+            ...(t?.anime === true || t?.anime === false ? { _isAnime: t.anime } : {})
+        }, med);
+    });
 }
 
 function setCachedProfileShelves(key, shelves, explicitMedium = null, versioni = undefined) {
@@ -217,9 +250,10 @@ function slidersDelPool({ userConfig = null, sliders = null, slider = null } = {
     return undefined;
 }
 
-function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSelectors, graphVersions, slider, sliders }) {
+function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSelectors, graphVersions, slider, sliders, istantanea }) {
     const versions = graphVersions !== undefined ? graphVersions : graphClient.getGraphHealthVersionsCached();
     const sl = sliders || slider;
+    const idIst = idIstantanea(istantanea);
     const { chiave } = cache.deriva({
         nome: 'heroes',
         versione: HERO_CACHE_KEY_VERSION,
@@ -230,6 +264,7 @@ function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSel
                 media: mediaType,
                 kids: kidsMode,
                 selettori: typeSelectors,
+                ...(idIst ? { istantanea: idIst } : {}),
                 ...(sl ? { slider: sl } : {})
             },
             invalida: {
@@ -407,12 +442,42 @@ function convertiSemiPerGrafo(seeds, { medium = 'movie', animePolicy = 'neutral'
  * Era un registro di strategie con UNA strategia, un flag `additive` e un runner che la
  * avvolgeva: un'impalcatura per un caso solo. Ora è una funzione, chiamata una volta.
  */
-async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { traktAvailable: false, ids: [] } }) {
+async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { traktAvailable: false, ids: [] }, istantanea: istantaneaPassata } = {}) {
 
     const med = ctx.mediaType === 'movie' ? 'movie'
         : (ctx.mediaType === 'series' || ctx.mediaType === 'tv' ? 'series' : null);
 
     try {
+        // Ticket 16: se il profilo ha un'istantanea viva (e `AGENT_API=on`), la home È
+        // l'istantanea. Nessuna chiamata al motore sul percorso di lettura e nessuna
+        // rotazione: le righe arrivano già con i titoli dentro. Se il chiamante l'ha già
+        // letta (getHeroPool) si usa quella, altrimenti si legge dalla porta del cura.
+        const istantanea = istantaneaPassata !== undefined
+            ? istantaneaPassata
+            : await leggiIstantaneaViva({ userId: ctx.userId, profileId: ctx.context });
+        if (istantanea && flagAgenteAcceso()) {
+            const righe = righeServibili(istantanea);
+            for (const riga of righe) {
+                const mediumRiga = normalizeShelfMedium(riga.medium, riga.catalog_id);
+                const catalogId = riga.catalog_id || `yaca_${riga.rowId}_${mediumRiga}`;
+                assigned[catalogId] = itemsDaTitoli(riga.titoli, mediumRiga);
+            }
+            // La board del manifest È l'istantanea intera, nell'ordine dato (ticket 16/17).
+            const shelfSummary = righe.map((riga, idx) => shelfDaRiga(riga, idx));
+            if (sharedState) {
+                sharedState.shelves = shelfSummary;
+                sharedState.istantanea = String(istantanea.id);
+            }
+            // La cache in RAM è per (profilo, medium) più l'id dell'istantanea: una nuova
+            // compilazione cambia chiave, gli altri profili restano sulla chiave di sempre.
+            const chiave = ctx.context ? chiaveCacheScaffali(ctx.context, istantanea.id) : null;
+            if (chiave && shelfSummary.length > 0) {
+                setCachedProfileShelves(chiave, shelfSummary, null, undefined);
+            }
+            console.log(`[Istantanea] ${ctx.mediaType}: ${righe.length} righe servite dall'istantanea ${istantanea.id} (nessuna chiamata al motore)`);
+            return;
+        }
+
         const { semiDi } = require('../library');
         const { seeds, tipi, ultimaVisione, plays } = await semiDi({
             userId: ctx.userId,
@@ -485,17 +550,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
             || undefined;
         const cap = ctx.cap || 100;
 
-        const itemsDi = (lista) => (lista?.titoli || []).map((t) => ensurePoolItem({
-            id: t.key || `tmdb:${t.tmdbId}`,
-            tmdbId: Number(t.tmdbId),
-            type: (t.medium === 'movie' || lista.medium === 'movie') ? 'movie' : 'series',
-            media_type: (t.medium === 'movie' || lista.medium === 'movie') ? 'movie' : 'tv',
-            punteggio: t.punteggio,
-            // `_isAnime` è la marcatura che `normalizeAnimeMarker` legge per prima. Senza, un
-            // titolo anime dentro uno scaffale anime veniva filtrato come «non anime» dal
-            // gestore dei cataloghi, che si fidava solo della marca (ticket 26).
-            ...(t.anime === true || t.anime === false ? { _isAnime: t.anime } : {})
-        }, ctx.mediaType));
+        const itemsDi = (lista) => itemsDaTitoli(lista?.titoli, lista?.medium || ctx.mediaType);
 
         // -------------------------------------------------------------------------
         // NUOVO MOTORE V45: SCAFFALI DINAMICI (POST /scaffali)
@@ -603,8 +658,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 // Una chiave sola: il profilo. Lo userId resta come ripiego per il solo caso
                 // in cui il profilo non sia noto — due scritture erano due copie da tenere
                 // allineate, e bastava una divergenza per servire scaffali di un altro profilo.
-                const chiaveCache = require('../cache/shelfKey').chiaveCacheScaffali;
-                const chiave = ctx.context ? chiaveCache(ctx.context) : null;
+                const chiave = ctx.context ? chiaveCacheScaffali(ctx.context) : null;
                 const versioniScaffali = (resScaffali?.versioni && resScaffali.versioni.artefatto && resScaffali.versioni.ricetta)
                     ? resScaffali.versioni
                     : undefined;
@@ -641,7 +695,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
 /**
  * Costruisce una sola volta tutti i pool e poi applica l'assegnazione disgiunta.
  */
-async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken, tmdbApiKey, kidsMode, userConfig, typeSelectors, slider, sliders }) {
+async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken, tmdbApiKey, kidsMode, userConfig, typeSelectors, slider, sliders, istantanea }) {
     const { profile, user } = await fetchProfileContext(userId, context).catch(() => ({}));
     // Le leve sono quelle del tipo del profilo (`derivaLeve(tipo)`): i selettori e il
     // kids-mode passati a mano non sono più input (ticket 03). Stessa fonte della chiave
@@ -700,7 +754,12 @@ async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken,
 
     const sharedState = { graphCallFailed: false, shelves: [] };
     try {
-        await righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult: { traktAvailable: false, ids: [] } });
+        await righeDelGrafo(ctx, {
+            assigned,
+            sharedState,
+            rawTraktResult: { traktAvailable: false, ids: [] },
+            istantanea
+        });
     } catch (err) {
         // Il pool non deve cadere se il grafo è giù: si segnala e si prosegue senza righe.
         console.error('[HeroPool] righeDelGrafo ha lanciato:', err?.message || err);
@@ -736,6 +795,7 @@ function toHeroDesc(args, keyOrDesc) {
         || args?.userConfig?.activeProfileSettings?.sliders
         || args?.userConfig?.activeProfileSettings?.slider;
     const shelvesList = args?.shelves || args?.scaffali || (args?.context ? getCachedProfileShelves(args.context, null, args?.graphVersions) : null) || (args?.userId ? getCachedProfileShelves(args.userId, null, args?.graphVersions) : null);
+    const istantaneaId = idIstantanea(args?.istantanea);
     return {
         nome: 'heroes',
         versione: HERO_CACHE_KEY_VERSION,
@@ -746,6 +806,7 @@ function toHeroDesc(args, keyOrDesc) {
                 media: args?.mediaType,
                 kids: args?.kidsMode,
                 selettori: args?.typeSelectors,
+                ...(istantaneaId ? { istantanea: istantaneaId } : {}),
                 ...(sl ? { slider: sl } : {})
             },
             invalida: {
@@ -834,7 +895,16 @@ async function getHeroPool(params) {
             || userConfig?.profiles?.find(p => p.id === (context || userConfig?.activeProfileId))?.settings?.slider
             || undefined);
 
-    const graphVersions = await graphClient.getGraphHealthVersions();
+    // Ticket 16: l'istantanea viva si legge UNA volta qui, e viaggia fino alle righe.
+    // La lettura è già condizionata a `AGENT_API=on` (altrimenti `null` = home di oggi).
+    const istantanea = await leggiIstantaneaViva({ userId, profileId: context });
+    // Con l'istantanea viva la home è già ferma: le versioni del grafo non servono e
+    // non si paga nemmeno il giro di `/health`. Si legge solo la cache RAM, se c'è.
+    const graphVersions = istantanea
+        ? (typeof graphClient.getGraphHealthVersionsCached === 'function'
+            ? graphClient.getGraphHealthVersionsCached()
+            : null)
+        : await graphClient.getGraphHealthVersions();
     // Ticket 22: le righe accese per questo profilo entrano nella chiave (il motore deduce solo fra
     // quelle) e viaggiano fino alla chiamata del motore.
     const heroDesc = toHeroDesc({
@@ -845,7 +915,8 @@ async function getHeroPool(params) {
         typeSelectors: profiloPool ? profiloPool.selettori : typeSelectors,
         graphVersions,
         sliders: resolvedSliders,
-        slider: resolvedSliders
+        slider: resolvedSliders,
+        ...(istantanea ? { istantanea } : {})
     });
     const sharedGroup = await getSharedHeroCatalogs({
         userId,
@@ -859,16 +930,25 @@ async function getHeroPool(params) {
         graphVersions,
         sliders: resolvedSliders,
         slider: resolvedSliders,
+        ...(istantanea ? { istantanea } : {})
     }, heroDesc);
 
     const assignedCache = sharedGroup?.catalogs || {};
     // Ticket 14: le impressioni si leggono a ogni richiesta (una query), dopo la cache delle righe.
-    const { assigned, statistiche: statImpressioni } = await applicaDecadimento({
-        userId,
-        profileId: context,
-        assigned: assignedCache,
-        visti: sharedGroup?.seedIds || []
-    });
+    // Ticket 16: con l'istantanea viva il decadimento e l'alpha del giorno NON si applicano:
+    // la compilazione ha già deciso titoli e ordine, la home curata resta ferma.
+    let assigned = assignedCache;
+    let statImpressioni = { titoli: 0, cataloghi: 0, giorniMedi: 0, spostamenti: 0, righeNonOrdinate: 0, riposati: 0 };
+    if (!istantanea) {
+        const decaduto = await applicaDecadimento({
+            userId,
+            profileId: context,
+            assigned: assignedCache,
+            visti: sharedGroup?.seedIds || []
+        });
+        assigned = decaduto.assigned;
+        statImpressioni = decaduto.statistiche;
+    }
     // Si logga quando il decadimento, il reset o l'alpha hanno mosso qualcosa: `spostamenti` conta anche
     // i movimenti dovuti all'alpha del giorno, quindi la riga non dice «decaduti», dice cosa e' cambiato.
     if (statImpressioni.titoli > 0 || statImpressioni.riposati > 0 || statImpressioni.spostamenti > 0) {

@@ -37,6 +37,7 @@ const { SORT_ITA } = require('../catalog/catalogSorting');
 const { isDailyWindowCatalog, isHeroCatalogId } = require('../catalog/registry');
 const { applyPostCacheBadges } = require('./badges');
 const { allineaIdFilm } = require('./meta');
+const { leggiIstantaneaViva } = require('../pool/istantanea');
 
 function logCatalogTiming({ id, catalog, cache, ms, titles }) {
     const count = Array.isArray(titles) ? titles.length : (Number(titles) || 0);
@@ -154,13 +155,28 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
     }
 
     const isHero = isHeroCatalogId(id) || isHeroCatalogId(baseId);
+    // Ticket 17: l'id dell'istantanea viva entra nella chiave della pagina servita.
+    // Senza istantanea (o con `AGENT_API` spento) resta `undefined` e la chiave è quella di oggi.
+    const istantaneaViva = isHero
+        ? await leggiIstantaneaViva({
+            userId: userConfig?.userId,
+            profileId: userConfig?.context?.profileId || userConfig?.activeProfileId
+        })
+        : null;
     let graphVersions = undefined;
     if (isHero) {
-        try {
-            const { graphClient } = require('../clients');
-            graphVersions = await graphClient.getGraphHealthVersions();
-        } catch (_e) {
-            graphVersions = null;
+        const { graphClient } = require('../clients');
+        if (istantaneaViva) {
+            // L'istantanea è già ferma: niente giro di `/health`, solo la cache RAM se c'è.
+            graphVersions = typeof graphClient.getGraphHealthVersionsCached === 'function'
+                ? graphClient.getGraphHealthVersionsCached()
+                : null;
+        } else {
+            try {
+                graphVersions = await graphClient.getGraphHealthVersions();
+            } catch (_e) {
+                graphVersions = null;
+            }
         }
     }
 
@@ -176,7 +192,8 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
         catalogMeta,
         userConfig,
         activeProfileSettings,
-        graphVersions
+        graphVersions,
+        ...(istantaneaViva ? { istantanea: istantaneaViva.id } : {})
     });
 
     const ttl = CACHE_TTL_MS;

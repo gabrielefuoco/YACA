@@ -310,13 +310,19 @@ const HERO_PREFIXES = getHeroPrefixes();
  */
 function catalogDefinitionsFromShelves(shelves = []) {
     if (!Array.isArray(shelves)) return [];
-    const sorted = [...shelves].sort((a, b) => (Number(a.slot || 0) - Number(b.slot || 0)));
+    const sorted = [...shelves]
+        // Ticket 17: una riga spenta o senza titoli non si dichiara. I riassunti del pool
+        // non portano `titoli`, quindi il controllo vale solo per le righe grezze
+        // dell'istantanea (manifest costruito direttamente da quelle).
+        .filter(s => s && s.stato !== 'spenta')
+        .filter(s => !(Array.isArray(s.titoli) && s.titoli.length === 0))
+        .sort((a, b) => (Number(a.slot ?? a.ordine ?? 0) - Number(b.slot ?? b.ordine ?? 0)));
     return sorted.map((s, idx) => ({
         id: s.catalog_id || s.id,
         type: s.medium === 'tv' ? 'series' : (s.medium || s.type || 'movie'),
         name: s.nome || s.name || s.label || 'Scaffale',
         anime: Boolean(s.anime),
-        slot: s.slot !== undefined ? Number(s.slot) : (idx + 1),
+        slot: s.slot !== undefined ? Number(s.slot) : (s.ordine !== undefined ? Number(s.ordine) : (idx + 1)),
         // Le ragioni dello scaffale viaggiano con la definizione: l'interfaccia le mostra nel
         // popup info e non deve rifare il giro del grafo per sapere cosa l'ha attivato.
         nome_fonte: s.nome_fonte || null,
@@ -329,7 +335,13 @@ function catalogDefinitionsFromShelves(shelves = []) {
 
 function isHeroCatalogId(id) {
     if (!id || typeof id !== 'string') return false;
-    if (/^yaca_\d+_(movie|series|movies)$/.test(id)) return true;
+    // I cataloghi della libreria, della ricerca e i preset non sono righe hero, anche
+    // quando il loro id finisce per `_series`.
+    if (/^yaca_(watchlist|search|preset)_/.test(id)) return false;
+    // Righe del motore (`yaca_<tmdbId>_<medium>`) e righe dichiarate dalla cura
+    // (`yaca_r_<rowId>_<medium>`): sono le due famiglie di cataloghi dinamici (ticket 10/16/17).
+    // Gli id legacy rimossi (`yaca_hybrid_series`, `yaca_true_blend_movies`) restano fuori.
+    if (/^yaca_(?:\d+|r_.+)_(movie|series|movies)$/.test(id)) return true;
     return HERO_PREFIXES.some(prefix => id.startsWith(prefix));
 }
 
