@@ -16,7 +16,7 @@ degli errori. La storia del perché sta in `.scratch/cura-e-api/` (`map.md`, `sp
 | [`src/api/agent/index.js`](../src/api/agent/index.js) | Le rotte `/api/agent/v1` e il token dell'agente (`agenttokens`) | router Express |
 | [`src/library/`](../src/library/) | I fatti: cronologia, segnali (`source: 'agent'`), la **scala di precedenza** dei segnali e le etichette di provenienza | [`src/library/index.js`](../src/library/index.js) |
 | [`src/pool/istantanea.js`](../src/pool/istantanea.js) | Il ponte fra l'istantanea viva e la home servita a Stremio | `leggiIstantaneaViva`, `shelvesDaSnapshot` |
-| [`services/graph/`](../services/graph/) | Il motore: riceve semi e `gruppi`, restituisce scaffali. **Non conosce** cura, istantanea, agente | `POST /scaffali` |
+| [`services/graph/`](../services/graph/) | Il motore: riceve semi e `gruppi`, restituisce scaffali; spiega un titolo per seme. **Non conosce** cura, istantanea, agente | `POST /scaffali`, `POST /spiegazione` |
 
 Regola di ferro: il profilo è una **scatola chiusa** per l'API — arriva un `profileId` e la
 proprietà si verifica sempre contro l'account della sessione
@@ -138,6 +138,8 @@ più `istantanea` (l'id della viva) quando esiste
 | `POST /istantanee/:id/attiva` | `?profileId` | l'istantanea tornata viva (`id`, `creataIl`, `durataMs`, `righe`) |
 | `POST /signals` | `{ profileId?, tmdbId, tipo, at? }` | `{ profileId, tmdbId, tipo, source: 'agent', at }` |
 | `DELETE /signals` | `?tmdbId&tipo&profileId` | `{ profileId, tmdbId, tipo, rimosso }` |
+| `POST /explain` | `{ profileId?, candidato, rowId?, semi? }` | `{ versioni, punteggio, contributi: [{ tmdbId, titolo, peso, attivazione, contributo }] }` |
+| `GET /neighbors` | `?tmdbId&k&medium&profileId` | `{ versioni, titoli: [{ tmdbId, titolo, medium, punteggio }] }` |
 
 Senza `profileId` si parla del **profilo attivo** dell'account (non del primo della lista).
 `profileId` viaggia in query (o nel corpo per `PUT /cure`).
@@ -173,6 +175,14 @@ lascia stare quelli dell'agente e viceversa (`source` fa da confine). `DELETE` t
 segnale dell'agente; se il documento l'aveva creato l'agente e non resta niente, sparisce
 anche il documento (così il titolo non risorge come `watched`).
 
+**`/explain` e `/neighbors`** — `POST /explain` risponde a «perché questo titolo è in questa riga?»:
+se c'è `rowId`, i semi sono quelli della riga dell'istantanea viva (riga o istantanea
+inesistente ⇒ 404); altrimenti si passano `semi` espliciti (senza né l'uno né l'altro ⇒ 400).
+`GET /neighbors` è un passaggio su `POST /vicini` del motore: i vicini di un titolo, `k` da 1
+a **100** (la matrice è top-100), default 20. Medium e titoli si risolvono dall'indice: se un
+titolo non c'è, 400 — il medium non si inventa. La spiegazione sono i **contributi per seme**
+(§5.1): nessun «canale» — scelta del grilling del 23/12, niente sidecar.
+
 ### 4.1 La scala di precedenza dei segnali (una sola)
 
 `loved 4 > liked 3 > watched 2 > library 1 > negative 0` è definita **una volta sola** in
@@ -207,6 +217,22 @@ Regole ([`services/graph/servizio.py:129-201`](../services/graph/servizio.py#L12
 La compilazione manda `gruppi` solo quando la cura ne dichiara almeno uno, e stringe `n` per
 non superare le 24 righe del profilo ([`src/cura/compila.js:215-228`](../src/cura/compila.js#L215-L228)).
 La parità bit-per-bit è difesa dai test in `services/graph/tests/` (non da questo lato).
+
+### 5.1 Il motore spiega un titolo
+
+`POST /spiegazione` riceve `{ semi: [ … ], candidato: { key? tmdbId?, medium? } }` e
+restituisce `{ ok: true, punteggio, contributi: [{ key, tmdbId, peso, attivazione, contributo }],
+versioni }`:
+
+- `attivazione` è il PageRank del seme **da solo** sul candidato (una colonna per seme,
+  normalizzata a somma 1); `contributo = (peso / Σ pesi) * attivazione`; `punteggio` = somma dei
+  contributi;
+- **è l'attivazione prima delle modulazioni di riga** (rarità, qualità, gate del profilo): non è
+  il punteggio finale della riga, e il docstring lo dice;
+- niente camminata nuova: si usano `pesi_semi` e `ppr_multi` che ci sono già;
+- costo misurato: ~120 ms su una riga da 9 semi;
+- errori 400 in italiano su ingressi invalidi (semi vuoti, chiave sconosciuta, candidato fuori
+  canone).
 
 ---
 
