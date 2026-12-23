@@ -6,10 +6,11 @@ const tasteProfileSchema = new mongoose.Schema({
         required: true,
         index: true
     },
-    // Contesto del profilo (es. 'global', o ID del preset)
+    // Contesto = id del PROFILO (ticket 01 §5): un gusto per (owner, profilo).
+    // Nessun default: l'id speciale `global` non esiste più, e un default lo
+    // farebbe rinascere a ogni scrittura che dimentica il contesto.
     context: {
         type: String,
-        default: 'global',
         required: true,
         index: true
     },

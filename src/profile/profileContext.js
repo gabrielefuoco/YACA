@@ -22,10 +22,10 @@ async function fetchProfileContext(userId, context) {
         ? await AddonConfig.findOne({ uuid: account.addonUuid }).lean()
         : null;
 
-    const [profile, globalProfile] = await Promise.all([
-        TasteProfile.findOne({ owner: userId, context }),
-        context === 'global' ? Promise.resolve(null) : TasteProfile.findOne({ owner: userId, context: 'global' })
-    ]);
+    const profilo = await TasteProfile.findOne({ owner: userId, context });
+    // Nessun ripiego su un profilo `global`: con un profilo per persona quel documento
+    // non esiste più (ticket 06, tabula rasa).
+    const globalProfile = null;
 
     let user = null;
     if (addonConfig) {
@@ -34,7 +34,7 @@ async function fetchProfileContext(userId, context) {
         user = { profiles: [], userId, apiKeys: account.apiKeys, traktStatus: account?.traktStatus || null };
     }
 
-    return { profile, user, globalProfile };
+    return { profile: profilo, user, globalProfile };
 }
 
 async function getTasteProfile(owner, context) {

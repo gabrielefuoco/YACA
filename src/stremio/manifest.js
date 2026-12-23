@@ -5,8 +5,7 @@ const {
     SORT_MAP,
     getSortByValue
 } = require('../catalog/catalogSorting');
-const { isCatalogConformant, getCatalogKind } = require('../catalog/catalogKind');
-const { servibileWatchlist, statoCataloghiModo } = require('../profile/cataloghiDefault');
+const { servibileWatchlist, statoCataloghiProfilo } = require('../profile/cataloghiDefault');
 
 /** I cataloghi della libreria personale: sono gli unici che seguono il selettore anime. */
 const WATCHLIST_IDS = new Set(['yaca_watchlist_movies', 'yaca_watchlist_series', 'yaca_watchlist_anime']);
@@ -127,23 +126,16 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
     const dynamicVersion = cv ? `${VERSIONE_MANIFEST}+${cv}` : VERSIONE_MANIFEST;
 
     const { risolviProfiloAttivo } = require('../profile');
-    const {
-        modiAbilitati,
-        leggiModoAttivo,
-        derivaLeve,
-        selettoriDaLeve,
-        conformeAlModo
-    } = require('../profile/modo');
+    const { leveDiProfilo, tipoDiProfilo, conformeAlTipo } = require('../profile/tipo');
     const activeProfileId = risolviProfiloAttivo(userConfig);
-    const profile = userConfig?.profiles?.find(p => p.id === activeProfileId) || (userConfig?.profiles?.[0]);
+    const profile = userConfig?.profiles?.find(p => String(p.id) === String(activeProfileId))
+        || userConfig?.profiles?.[0]
+        || {};
 
-    // Con il flag acceso la modalità attiva decide cosa il manifest dichiara.
-    // Con il flag spento `modo`/`leve` restano null e si usano i selettori del profilo.
-    const modo = modiAbilitati() ? leggiModoAttivo(userConfig) : null;
-    const leve = modo ? derivaLeve(modo) : null;
-
-    const rawPresets = profile?.uiState?.selectedPresets || profile?.raw_ui_state?.selectedPresets;
-    const selectedPresets = Array.isArray(rawPresets) ? rawPresets : null;
+    // Il TIPO del profilo attivo (`generale | anime | bambini`) decide cosa il manifest
+    // dichiara: le leve sono uscite di `derivaLeve(tipo)`. Non esistono più modalità né
+    // selettori scritti a mano.
+    const leve = leveDiProfilo(profile);
 
     // Recupero scaffali dinamici del profilo (V45):
     // Opzioni > userConfig > profile > cache RAM per profileId/userId
@@ -161,154 +153,57 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
 
     const heroCatalogs = catalogDefinitionsFromShelves(shelvesList);
 
-    const typeSelectors = leve ? selettoriDaLeve(leve) : profile?.settings?.typeSelectors;
-    // Un solo predicato di conformità per tutto il manifest: con il flag acceso
-    // è la modalità (anime + medium), altrimenti sono i selettori del profilo.
+    // Un solo predicato di conformità per tutto il manifest: le leve del tipo.
     const conforme = (catalogo) => {
         const id = typeof catalogo === 'string' ? catalogo : catalogo?.id;
         if (WATCHLIST_IDS.has(id)) {
-            if (leve) {
-                const def = WATCHLIST_CATALOGS.find(w => w.id === id)
-                    || (typeof catalogo === 'object' ? catalogo : { id });
-                return servibileWatchlist(def, leve);
-            }
-            const anime = typeSelectors?.anime;
-            const kind = getCatalogKind(id);
-            if (anime === 'only' && kind.anime !== 'yes') return false;
-            if (anime === 'exclude' && kind.anime !== 'no') return false;
-            return isCatalogConformant(catalogo, typeSelectors);
+            const def = WATCHLIST_CATALOGS.find(w => w.id === id)
+                || (typeof catalogo === 'object' ? catalogo : { id });
+            return servibileWatchlist(def, leve);
         }
-        if (leve) return conformeAlModo(catalogo, leve);
-        return isCatalogConformant(catalogo, typeSelectors);
+        return conformeAlTipo(catalogo, leve);
     };
 
     const onlyShelves = Boolean(options?.shelvesOnly || userConfig?.shelvesOnly);
     let catalogs;
 
-    if (leve) {
-        // Modalità attiva: `config.cataloghi[modo]` è l'unica verità. Chiave ASSENTE =
-        // seed di default (watchlist + scaffali correnti + preset mappabili), array
-        // VUOTO = niente attivo. Ricerca fissa in testa, poi l'ordine utente.
-        catalogs = [];
-        const seenCatalogIds = new Set();
-        if (!onlyShelves) {
-            catalogs.push(
-                { id: 'yaca_search_standard', type: 'movie', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
-                { id: 'yaca_search_standard', type: 'series', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra }
-            );
-            seenCatalogIds.add('yaca_search_standard');
-        }
-        const stato = statoCataloghiModo({ userConfig, modo, profile, shelves: shelvesList, leve });
-        const shelfById = new Map(heroCatalogs.map(c => [c.id, c]));
-        const watchById = new Map(WATCHLIST_CATALOGS.map(w => [w.id, w]));
-        const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
-        for (const voce of stato.voci) {
-            if (seenCatalogIds.has(voce.id)) continue;
-            if (onlyShelves && !shelfById.has(voce.id)) continue;
-            const base = voce.id.startsWith('yaca_preset_') ? voce.id.replace('yaca_preset_', '') : voce.id;
-            const definizione = watchById.get(voce.id)
-                || shelfById.get(voce.id)
-                || resolveCatalogDefinition(voce.id, userConfig, base);
-            if (!definizione) {
-                console.warn(`[Manifest] modalità ${modo}: catalogo attivo non risolvibile (${voce.id}) — non dichiarato`);
-                continue;
-            }
-            if (!conforme(definizione)) continue;
-            seenCatalogIds.add(voce.id);
-            catalogs.push({
-                id: definizione.id,
-                type: resolveCatalogType(definizione),
-                name: definizione.name,
-                extra: getCatalogExtra(definizione)
-            });
-        }
-    } else {
-        // Filter: only show hero catalogs if they are enabled in the active profile's selectedPresets
-        // and conformant to typeSelectors.
-        // Degrado di sistema (Ticket 47): se un profilo ha un array selectedPresets la cui intersezione
-        // con i cataloghi hero correnti è VUOTA (es. un profilo legacy che contiene solo gli ID rimossi dal ticket 46),
-        // mostriamo comunque tutte le righe hero di sistema e logghiamo l'avviso.
-        // Motivo: un profilo non deve perdere il feed solo perché il sistema ha rinominato o rimosso le sue righe.
-        let eligibleHeroCatalogs = heroCatalogs;
-        // TICKET 13: le righe hero si filtrano sulla selezione, e basta. Una regola «se aveva tutte le
-        // righe di ieri aggiungi quelle di oggi» renderebbe INERTI i toggle nuovi (la dashboard mostra
-        // acceso cio' che sta in `selectedPresets`): le sei famiglie nuove arrivano accese solo quando
-        // l'utente le accende, o quando il profilo le porta gia' dentro (migrazione lato profilo).
-        if (Array.isArray(selectedPresets)) {
-            const matchingHeroCatalogs = heroCatalogs.filter(c => selectedPresets.includes(c.id));
-            if (matchingHeroCatalogs.length > 0) {
-                eligibleHeroCatalogs = matchingHeroCatalogs;
-            } else {
-                const profileIdentifier = profile?.id || activeProfileId || 'default';
-                console.log(`[Manifest] profilo ${profileIdentifier}: nessun hero selezionato fra gli id correnti — mostro le ${heroCatalogs.length} righe disponibili`);
-                eligibleHeroCatalogs = heroCatalogs;
-            }
-        }
-
-        const activeHeroCatalogs = eligibleHeroCatalogs.filter(conforme);
-
-        catalogs = onlyShelves
-            ? [...activeHeroCatalogs]
-            : [
-                // Una sola ricerca. Il nome porta la sintassi: in Stremio è l'unico posto visibile.
-                { id: 'yaca_search_standard', type: 'movie', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
-                { id: 'yaca_search_standard', type: 'series', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
-                // La watchlist segue il selettore anime: la riga serie non compare su un profilo anime
-                // e la riga anime non compare su un profilo «No Anime». Le altre restano sempre.
-                ...WATCHLIST_CATALOGS
-                    .filter(c => {
-                        const anime = typeSelectors?.anime;
-                        if (!anime) return true;
-                        const kind = getCatalogKind(c.id);
-                        if (anime === 'only') return kind.anime === 'yes';
-                        if (anime === 'exclude') return kind.anime === 'no';
-                        return true;
-                    })
-                    .map(c => ({ ...c })),
-                ...activeHeroCatalogs
-            ];
-
-        // Tracciamo gli ID già presenti per deduplicare cataloghi custom e di profilo
-        // (escludendo yaca_search_standard, che compare 2 volte per movie e series)
-        const seenCatalogIds = new Set(
-            catalogs
-                .map(c => c.id)
-                .filter(id => id !== 'yaca_search_standard')
+    // `profile.catalogs` è l'unica verità. Campo ASSENTE = seed di default (watchlist +
+    // scaffali correnti), array VUOTO = niente attivo. Ricerca fissa in testa, poi
+    // l'ordine utente.
+    catalogs = [];
+    const seenCatalogIds = new Set();
+    if (!onlyShelves) {
+        catalogs.push(
+            { id: 'yaca_search_standard', type: 'movie', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra },
+            { id: 'yaca_search_standard', type: 'series', name: 'YACA: Ricerca (tema · cast · anno · simili)', extra: searchExtra }
         );
-
-        if (profile && profile.catalogs && Array.isArray(profile.catalogs)) {
-            profile.catalogs.forEach(p => {
-                if (p.isActive !== false && p.id && !seenCatalogIds.has(p.id)) {
-                    if (isCatalogConformant(p, typeSelectors)) {
-                        seenCatalogIds.add(p.id);
-                        catalogs.push({
-                            id: p.id,
-                            type: resolveCatalogType(p),
-                            name: p.name,
-                            extra: getCatalogExtra(p)
-                        });
-                    }
-                }
-            });
-        }
-
-        // Add Custom Catalogs (e.g. Matchmaker, custom lists)
-        if (userConfig?.customCatalogs && Array.isArray(userConfig.customCatalogs)) {
-            userConfig.customCatalogs.forEach(c => {
-                if (c.isActive !== false && c.id && !seenCatalogIds.has(c.id)) {
-                    if (conforme(c)) {
-                        seenCatalogIds.add(c.id);
-                        catalogs.push({
-                            id: c.id,
-                            type: resolveCatalogType(c),
-                            name: c.name,
-                            extra: getCatalogExtra(c)
-                        });
-                    }
-                }
-            });
-        }
+        seenCatalogIds.add('yaca_search_standard');
     }
+    const stato = statoCataloghiProfilo({ profile, shelves: shelvesList, leve });
+    const shelfById = new Map(heroCatalogs.map(c => [c.id, c]));
+    const watchById = new Map(WATCHLIST_CATALOGS.map(w => [w.id, w]));
+    const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
+    for (const voce of stato.voci) {
+        if (seenCatalogIds.has(voce.id)) continue;
+        if (onlyShelves && !shelfById.has(voce.id)) continue;
+        const base = voce.id.startsWith('yaca_preset_') ? voce.id.replace('yaca_preset_', '') : voce.id;
+        const definizione = watchById.get(voce.id)
+            || shelfById.get(voce.id)
+            || resolveCatalogDefinition(voce.id, userConfig, base);
+        if (!definizione) {
+            console.warn(`[Manifest] profilo ${tipoDiProfilo(profile)}: catalogo attivo non risolvibile (${voce.id}) — non dichiarato`);
+            continue;
+        }
+        if (!conforme(definizione)) continue;
+        seenCatalogIds.add(voce.id);
+        catalogs.push({
+            id: definizione.id,
+            type: resolveCatalogType(definizione),
+            name: definizione.name,
+            extra: getCatalogExtra(definizione)
+        });
+    }
+
 
     const configHandle = userHandle || userConfig?.userHandle || userConfig?.addonUuid || 'unknown';
     return {

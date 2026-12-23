@@ -212,7 +212,9 @@ async function candidati(contesto, opzioni = {}) {
                 const seedResult = await semiDi({
                     userId: ctx.userId,
                     profileId: ctx.profileId || 'global',
-                    medium: tipo
+                    medium: tipo,
+                    // Un profilo che isola i semi (bambini) non legge la libreria dell'account.
+                    isolaSemi: Boolean(ctx.isolaSemi || ctx.leve?.isolaSemi)
                 });
                 if (seedResult?.seeds instanceof Map) {
                     for (const [sId, w] of seedResult.seeds.entries()) {

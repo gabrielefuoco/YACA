@@ -1,6 +1,6 @@
 const crypto = require('crypto');
-const { modiAbilitati, leggiModoAttivo, derivaLeve, selettoriDaLeve } = require('../profile/modo');
-const { statoCataloghiModo } = require('../profile/cataloghiDefault');
+const { tipoDiProfilo, leveDiProfilo, selettoriDaLeve } = require('../profile/tipo');
+const { statoCataloghiProfilo } = require('../profile/cataloghiDefault');
 
 const FINGERPRINT_SCHEMA_VERSION = 1;
 
@@ -55,14 +55,21 @@ function projectManifestShelf(shelf) {
     };
 }
 
-function projectManifestProfile(profile, fallbackShelves = null, leve = null) {
-    const rawUiState = profile?.uiState || profile?.raw_ui_state || {};
-    // Con le modalità accese i selettori NON sono un dato del profilo: si derivano dalla
-    // modalità. Proiettare quelli salvati faceva cambiare l'impronta al variare di un campo
-    // che il serving non legge — una risincronizzazione dichiarata per niente.
-    const typeSelectors = leve
-        ? selettoriDaLeve(leve)
-        : (profile?.settings?.typeSelectors || {});
+/**
+ * I cataloghi attivi del profilo, proiettati sull'impronta: l'ordine conta (è quello
+ * del manifest), la definizione no.
+ */
+function projectProfileCatalogs(profile) {
+    if (!Array.isArray(profile?.catalogs)) return null;
+    return profile.catalogs.map(voce => ({
+        id: voce?.id !== undefined && voce?.id !== null ? String(voce.id) : null,
+        ordine: Number.isFinite(Number(voce?.ordine)) ? Number(voce.ordine) : 0
+    }));
+}
+
+function projectManifestProfile(profile, fallbackShelves = null) {
+    const leve = leveDiProfilo(profile);
+    const typeSelectors = selettoriDaLeve(leve);
 
     let rawShelves = profile?.shelves || profile?.scaffali;
     if (!rawShelves && profile?.id) {
@@ -78,15 +85,8 @@ function projectManifestProfile(profile, fallbackShelves = null, leve = null) {
     return {
         id: profile?.id ?? null,
         name: profile?.name ?? null,
-        selectedPresets: Array.isArray(rawUiState.selectedPresets)
-            ? rawUiState.selectedPresets.map(presetId => String(presetId))
-            : null,
-        catalogOrder: Array.isArray(rawUiState.catalogOrder)
-            ? rawUiState.catalogOrder.map(catalogId => String(catalogId))
-            : [],
-        catalogs: Array.isArray(profile?.catalogs)
-            ? profile.catalogs.map(projectManifestCatalog)
-            : [],
+        tipo: tipoDiProfilo(profile),
+        cataloghi: projectProfileCatalogs(profile),
         shelves: Array.isArray(rawShelves)
             ? rawShelves.map(projectManifestShelf)
             : [],
@@ -95,20 +95,21 @@ function projectManifestProfile(profile, fallbackShelves = null, leve = null) {
             serie: Boolean(typeSelectors.serie),
             anime: typeSelectors.anime || null
         },
-        kidsMode: leve ? Boolean(leve.kids) : Boolean(profile?.settings?.kidsMode)
+        kidsMode: Boolean(leve.kids)
     };
 }
 
 function getEffectiveActiveProfileId(userConfig) {
     const profiles = Array.isArray(userConfig?.profiles) ? userConfig.profiles : [];
-    const configuredId = userConfig?.activeProfileId || userConfig?.config?.activeProfileId || 'global';
-    const configuredProfileExists = profiles.some(profile => profile?.id === configuredId);
+    const configuredId = userConfig?.activeProfileId || userConfig?.config?.activeProfileId;
+    const configuredProfileExists = configuredId
+        && profiles.some(profile => String(profile?.id) === String(configuredId));
 
     if (configuredProfileExists) return String(configuredId);
     const firstProfileId = profiles[0]?.id;
     return firstProfileId !== null && firstProfileId !== undefined
         ? String(firstProfileId)
-        : 'global';
+        : '';
 }
 
 
@@ -170,10 +171,6 @@ function getPresetDefinitions() {
     return [];
 }
 
-/**
- * Builds a deterministic hash of the code-level manifest definitions:
- * the hero catalogs declared in buildManifest and relevant fields of presets in presets.js.
- */
 /**
  * La forma degli extra dei cataloghi preset (`sortBy` + `lingua` + `skip`).
  *
@@ -248,8 +245,7 @@ function buildManifestFingerprint(userConfig = {}, options = {}) {
             .map(p => {
                 const isCurrentActive = p && String(p.id) === String(activeProfileId);
                 const fallback = isCurrentActive ? rootShelves : null;
-                const leve = modiAbilitati() ? derivaLeve(leggiModoAttivo(userConfig)) : null;
-                return projectManifestProfile(p, fallback, leve);
+                return projectManifestProfile(p, fallback);
             })
             .sort((a, b) => {
                 const aId = String(a.id);
@@ -261,23 +257,16 @@ function buildManifestFingerprint(userConfig = {}, options = {}) {
             : []
     };
 
-    // Ticket 04: la modalità attiva entra nell'impronta, altrimenti il cambio non
-    // bussa mai a `configVersion` e Stremio non vede il nuovo manifest. Con il
-    // flag spento l'oggetto è identico a prima (l'impronta non cambia).
-    if (modiAbilitati()) {
-        const activeModo = leggiModoAttivo(userConfig);
-        fingerprintInput.activeModo = activeModo;
-        const activeProfile = profiles.find(p => p && String(p.id) === String(activeProfileId));
-        const shelvesList = rootShelves || activeProfile?.shelves || activeProfile?.scaffali || [];
-        // L'elenco attivo EFFETTIVO del modo: la chiave assente (seed di default)
-        // e un array vuoto (niente attivo) danno manifest diversi e devono battere
-        // su `configVersion` in modo diverso.
-        const stato = statoCataloghiModo({
-            userConfig,
-            modo: activeModo,
+    // L'elenco attivo EFFETTIVO del profilo attivo: `profile.catalogs` assente (seed di
+    // default) e array vuoto (niente attivo) danno manifest diversi e devono battere su
+    // `configVersion` in modo diverso.
+    const activeProfile = profiles.find(p => p && String(p.id) === String(activeProfileId));
+    if (activeProfile) {
+        const shelvesList = rootShelves || activeProfile.shelves || activeProfile.scaffali || [];
+        const stato = statoCataloghiProfilo({
             profile: activeProfile,
             shelves: shelvesList,
-            leve: derivaLeve(activeModo)
+            leve: leveDiProfilo(activeProfile)
         });
         fingerprintInput.cataloghi = stato.voci.map(voce => ({ id: voce.id, ordine: voce.ordine }));
         fingerprintInput.cataloghiEspliciti = stato.esplicito;

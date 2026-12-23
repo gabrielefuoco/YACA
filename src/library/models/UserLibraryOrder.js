@@ -8,7 +8,8 @@ const mongoose = require('mongoose');
  */
 const userLibraryOrderSchema = new mongoose.Schema({
     addonUuid: { type: String, required: true, index: true },
-    profileId: { type: String, required: true, default: 'global' },
+    // Nessun default: l'id del profilo è opaco (nanoid), `global` non esiste più.
+    profileId: { type: String, required: true },
     itemIds: { type: [String], default: [] }
 }, {
     timestamps: true

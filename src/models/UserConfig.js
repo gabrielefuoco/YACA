@@ -13,7 +13,8 @@ const { nanoid } = require('nanoid');
 const AddonConfig = require('./AddonConfig');
 const UserAccount = require('./UserAccount');
 const { buildManifestFingerprint } = require('../stremio');
-const { applicaImmutabilitaModo, modiAbilitati } = require('../profile/modo');
+const { isTipoValido } = require('../profile/tipo');
+const { profiloDiPartenza } = require('../profile/door');
 const UserConfig = {
     _decryptApiKeys(apiKeysObj) {
         if (!apiKeysObj) return {};
@@ -155,9 +156,13 @@ const UserConfig = {
                             dna: existing.dna || incoming.dna 
                         };
 
-                        // Il modo è immutabile: un valore già persistito vince su
-                        // qualsiasi payload, anche se il client non lo conosce.
-                        return applicaImmutabilitaModo(existing, mergedProfile);
+                        // Il tipo si può cambiare (ticket 01 §2), ma resta un valore dei
+                        // tre ammessi: un tipo invalido non entra nel documento.
+                        if (mergedProfile.tipo !== undefined && !isTipoValido(mergedProfile.tipo)) {
+                            if (isTipoValido(existing.tipo)) mergedProfile.tipo = existing.tipo;
+                            else delete mergedProfile.tipo;
+                        }
+                        return mergedProfile;
                     });
                 }
 
@@ -176,8 +181,6 @@ const UserConfig = {
                     : (existingConfig?.customCatalogs || []);
                 const nextManifestFingerprint = buildManifestFingerprint({
                     activeProfileId: localData.config.activeProfileId,
-                    activeModo: localData.config.activeModo,
-                    cataloghi: localData.config.cataloghi,
                     profiles: finalizedProfiles,
                     customCatalogs: finalizedCustomCatalogs
                 });
@@ -186,8 +189,6 @@ const UserConfig = {
                     : (existingConfig
                         ? buildManifestFingerprint({
                             activeProfileId: existingConfig.config?.activeProfileId,
-                            activeModo: existingConfig.config?.activeModo,
-                            cataloghi: existingConfig.config?.cataloghi,
                             profiles: existingConfig.profiles || [],
                             customCatalogs: existingConfig.customCatalogs || []
                         })
@@ -256,6 +257,17 @@ const UserConfig = {
                 if (localData.config) {
                     for (const [k, v] of Object.entries(localData.config)) {
                         configUpdateOp.$set[`config.${k}`] = v;
+                    }
+                }
+
+                // Un account nuovo nasce con un profilo «Generale» (ticket 01 §3):
+                // l'invariante «almeno un profilo» si applica qui, alla nascita.
+                if (finalizedProfiles.length === 0) {
+                    const partenza = profiloDiPartenza();
+                    finalizedProfiles.push(partenza);
+                    if (!localData.config.activeProfileId) {
+                        localData.config.activeProfileId = partenza.id;
+                        configUpdateOp.$set['config.activeProfileId'] = partenza.id;
                     }
                 }
 
@@ -365,19 +377,12 @@ const UserConfig = {
             syncStatus: addonConfig?.syncStatus
         };
 
-        // Con il flag spento questi campi non entrano nell'oggetto risolto: il
-        // percorso di lettura resta quello di sempre, byte per byte.
-        if (modiAbilitati()) {
-            resolved.activeModo = addonConfig?.config?.activeModo || null;
-            resolved.cataloghi = addonConfig?.config?.cataloghi || null;
-            resolved.sliders = addonConfig?.config?.sliders || null;
-            // L'impronta persistita serve a chi scrive i cataloghi per sapere se
-            // il manifest cambia davvero (src/profile/cataloghiEsplora.js).
-            resolved.manifestFingerprint = addonConfig?.config?.manifestFingerprint || null;
-            // Il DNA è dell'account (ticket 02): viaggia col documento risolto,
-            // purché sia già stato calcolato. Nessun calcolo in lettura.
-            if (addonConfig?.dna) resolved.dna = addonConfig.dna;
-        }
+        // L'impronta persistita serve a chi scrive i cataloghi per sapere se il manifest
+        // cambia davvero (src/profile/cataloghiEsplora.js).
+        resolved.manifestFingerprint = addonConfig?.config?.manifestFingerprint || null;
+        // Il DNA è dell'account (ticket 02): viaggia col documento risolto, purché sia
+        // già stato calcolato. Nessun calcolo in lettura.
+        if (addonConfig?.dna) resolved.dna = addonConfig.dna;
 
         return resolved;
     },

@@ -13,19 +13,18 @@ const getHistoryModel = () => (WatchHistory.getModel && WatchHistory.getModel())
 const WATCHLIST_PAGE_SIZE = 20;
 
 /**
- * Il contesto in cui vive la cronologia.
+ * Il contesto in cui vive la cronologia: l'id del PROFILO (ticket 01 §5, ticket 05).
  *
- * Con le modalità accese la storia è della PERSONA, non del modo: una sola copia, in
- * `global`. I modi la leggono e filtrano il risultato con le proprie leve. Prima il
- * sync la copiava in ogni profilo e in ogni modo — lo stesso titolo 15 volte, con un
- * contatore di visioni che cresceva di uno per sincronizzazione.
+ * Con le modalità la storia era collassata su `'global'` (una copia sola per account);
+ * ora ogni profilo ha la sua (`context = profileId`), e la sincronizzazione Stremio
+ * scrive a tutti i profili dell'account (fan-out in `ProfileBuilder`).
+ * `'global'` resta solo come chiave di ultima istanza per un chiamante senza profilo:
+ * nessun percorso vivo dovrebbe arrivarci.
  *
- * @param {string|null} contesto contesto richiesto (id profilo o 'global')
+ * @param {string|null} contesto contesto richiesto (id profilo)
  * @returns {string}
  */
 function contestoCronologia(contesto) {
-    const { modiAbilitati } = require('../profile/modo');
-    if (modiAbilitati()) return 'global';
     return contesto || 'global';
 }
 
@@ -300,10 +299,10 @@ async function ensureLibraryIndexesSafe() {
  * Fallback transitorio per una release: se assente in UserLibraryOrder, legge da
  * AddonConfig.profiles.$.raw_ui_state.libraryOrder (dato dell'utente, non si butta).
  *
- * @param {{addonUuid: string, profileId?: string}} params
+ * @param {{addonUuid: string, profileId: string}} params
  * @returns {Promise<string[]>}
  */
-async function leggiOrdineLibreria({ addonUuid, profileId = 'global' }) {
+async function leggiOrdineLibreria({ addonUuid, profileId } = {}) {
     if (!addonUuid) return [];
 
     try {
@@ -316,8 +315,7 @@ async function leggiOrdineLibreria({ addonUuid, profileId = 'global' }) {
         // Fallback per una release: lettura dal vecchio campo AddonConfig
         const AddonConfig = require('../models/AddonConfig');
         const addonConfig = await AddonConfig.findOne({ uuid: addonUuid }).lean();
-        const profile = (addonConfig?.profiles || []).find(p => (p.id || p._id?.toString()) === profileId)
-            || (profileId === 'global' ? addonConfig?.profiles?.[0] : null);
+        const profile = (addonConfig?.profiles || []).find(p => (p.id || p._id?.toString()) === profileId);
 
         if (profile?.raw_ui_state?.libraryOrder && Array.isArray(profile.raw_ui_state.libraryOrder)) {
             return profile.raw_ui_state.libraryOrder;
@@ -335,10 +333,10 @@ async function leggiOrdineLibreria({ addonUuid, profileId = 'global' }) {
  * Scrive primariamente su UserLibraryOrder.
  * Mantiene la scrittura speculare su AddonConfig durante la release di transizione.
  *
- * @param {{addonUuid: string, profileId?: string, itemIds: string[]}} params
+ * @param {{addonUuid: string, profileId: string, itemIds: string[]}} params
  * @returns {Promise<string[]>}
  */
-async function salvaOrdineLibreria({ addonUuid, profileId = 'global', itemIds = [] }) {
+async function salvaOrdineLibreria({ addonUuid, profileId, itemIds = [] }) {
     if (!addonUuid) throw new Error('addonUuid obbligatorio per salvare l\'ordine libreria');
     const cleanOrder = [...new Set((itemIds || []).map(String))];
 

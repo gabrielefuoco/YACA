@@ -1,26 +1,22 @@
 /**
  * src/profile/cataloghiDefault.js
  *
- * La regola «assente = seed di default, array vuoto = niente attivo» per
- * `config.cataloghi[modo]`, in un posto solo.
+ * La regola «assente = seed di default, array vuoto = niente attivo» per i cataloghi
+ * attivi del PROFILO (`profile.catalogs`, ticket 01), in un posto solo.
  *
- * Il manifest e Esplora leggono la stessa lista effettiva: se la chiave della
- * modalità è assente, il default comprende watchlist applicabili (in testa),
- * scaffali correnti del grafo (ordine slot) e cataloghi legacy del profilo /
- * selectedPresets mappabili su un preset canonico. La lista NON viene scritta
- * qui: la materializza il primo toggle (`attivaCatalogo`) o il salvataggio
- * dell'ordine (`riordinaCataloghi`).
+ * Il manifest e Esplora leggono la stessa lista effettiva: se `profile.catalogs` è
+ * assente, il default comprende watchlist applicabili (in testa) e scaffali correnti
+ * del grafo (ordine slot). La lista NON viene scritta qui: la materializza il primo
+ * toggle (`attivaCatalogo`) o il salvataggio dell'ordine (`riordinaCataloghi`).
+ *
+ * Perché sul profilo: i cataloghi attivi sono di chi guarda, non dell'account — due
+ * profili dello stesso account non devono scambiarsi le righe.
  */
 
 const { getCatalogKind } = require('../catalog/catalogKind');
-const {
-    normalizzaModo,
-    cataloghiModoDichiarati,
-    cataloghiDelModo
-} = require('./modo');
 
 /**
- * Le watchlist seguono il medium e l'asse anime della modalità.
+ * Le watchlist seguono l'asse anime delle leve del profilo.
  * Stessa regola di Esplora: in Bambini restano tutte (i titoli si filtrano a valle).
  */
 function servibileWatchlist(definizione, leve) {
@@ -37,54 +33,53 @@ function servibileWatchlist(definizione, leve) {
     return Array.isArray(kind?.mediaSet) && kind.mediaSet.includes(voluto);
 }
 
-function _indicePreset() {
-    try {
-        const { getPresets } = require('../catalog/presets');
-        const mappa = new Map();
-        for (const preset of getPresets()) {
-            if (!preset || !preset.id) continue;
-            mappa.set(preset.id, preset);
-            mappa.set(`yaca_preset_${preset.id}`, preset);
-        }
-        return mappa;
-    } catch (_err) {
-        return new Map();
-    }
-}
-
-function _presetCanonico(valore, indice) {
-    if (typeof valore !== 'string') return null;
-    const v = valore.trim();
-    if (!v) return null;
-    const senzaPrefisso = v.replace(/^yaca_preset_/, '');
-    for (const candidato of [v, `yaca_preset_${senzaPrefisso}`, senzaPrefisso, `preset_${senzaPrefisso}`]) {
-        const trovato = indice.get(candidato);
-        if (trovato) return trovato.id;
-    }
-    return null;
-}
-
-function _profiloDellaModalita(userConfig, modo) {
-    const profili = Array.isArray(userConfig?.profiles) ? userConfig.profiles : [];
-    const cercato = normalizzaModo(modo);
-    return profili.find(p => p && normalizzaModo(p.modo) === cercato)
-        || profili.find(p => p && String(p.id) === String(userConfig?.activeProfileId))
-        || profili[0]
-        || null;
+/**
+ * I cataloghi attivi dichiarati dal profilo: `null` quando il campo è ASSENTE
+ * (default non ancora materializzato), array (anche vuoto) quando è presente.
+ *
+ * L'assenza e la lista vuota hanno significati diversi: assente = seed di default,
+ * vuoto = l'utente ha spento tutto.
+ *
+ * @param {object|null} profilo
+ * @returns {Array|null}
+ */
+function cataloghiProfiloDichiarati(profilo) {
+    if (!profilo || !Array.isArray(profilo.catalogs)) return null;
+    return profilo.catalogs;
 }
 
 /**
- * Seed dei cataloghi di una modalità quando `config.cataloghi[modo]` è assente.
- * Ordine: watchlist applicabili, scaffali correnti del grafo per slot, cataloghi
- * legacy del profilo (preset canonicalizzati / creazioni salvate), quindi
- * `selectedPresets` mappabili.
+ * I cataloghi attivi del profilo, nell'ordine dichiarato (`ordine`).
+ *
+ * Il sort è totale: a parità di `ordine` decide l'indice originale, così due letture
+ * identiche danno lo stesso elenco (l'impronta del manifest è deterministica per
+ * costruzione).
+ *
+ * @param {object|null} profilo
+ * @returns {Array<{id: string, ordine: number}>}
+ */
+function cataloghiDelProfilo(profilo) {
+    const lista = Array.isArray(profilo?.catalogs) ? profilo.catalogs : [];
+
+    return lista
+        .map((voce, idx) => {
+            const id = voce && voce.id !== undefined && voce.id !== null ? String(voce.id) : '';
+            if (!id) return null;
+            const ordine = Number(voce.ordine);
+            return { id, ordine: Number.isFinite(ordine) ? ordine : idx, _idx: idx };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (a.ordine - b.ordine) || (a._idx - b._idx))
+        .map(({ id, ordine }) => ({ id, ordine }));
+}
+
+/**
+ * Seed dei cataloghi di un profilo quando `profile.catalogs` è assente.
+ * Ordine: watchlist applicabili, scaffali correnti del grafo per slot.
  *
  * @returns {string[]} id unici nell'ordine di seed
  */
-function cataloghiDefaultDelModo({
-    userConfig = {},
-    modo = null,
-    profile = null,
+function cataloghiDefaultDelProfilo({
     shelves = [],
     leve = null
 } = {}) {
@@ -107,50 +102,26 @@ function cataloghiDefaultDelModo({
     scaffali.sort((a, b) => (Number(a?.slot ?? 0) - Number(b?.slot ?? 0)));
     for (const shelf of scaffali) push(shelf?.catalog_id || shelf?.id);
 
-    const profilo = profile || _profiloDellaModalita(userConfig, modo);
-    const indicePreset = _indicePreset();
-
-    const daCatalogsProfilo = Array.isArray(profilo?.catalogs)
-        ? profilo.catalogs.filter(c => c && c.isActive !== false && c.id)
-        : [];
-    if (daCatalogsProfilo.length > 0) {
-        for (const catalogo of daCatalogsProfilo) {
-            const id = typeof catalogo.id === 'string' ? catalogo.id.trim() : '';
-            push(_presetCanonico(catalogo.id, indicePreset) || id);
-        }
-        return ids;
-    }
-
-    const rawSelected = profilo?.uiState?.selectedPresets ?? profilo?.raw_ui_state?.selectedPresets;
-    if (Array.isArray(rawSelected)) {
-        for (const voce of rawSelected) {
-            const canonico = _presetCanonico(voce, indicePreset);
-            if (canonico) push(canonico);
-        }
-    }
-
     return ids;
 }
 
 /**
- * Stato effettivo dei cataloghi di una modalità:
- * - `esplicito: true` quando `config.cataloghi[modo]` esiste (anche vuoto);
+ * Stato effettivo dei cataloghi di un profilo:
+ * - `esplicito: true` quando `profile.catalogs` esiste (anche vuoto);
  * - `esplicito: false` quando è assente: le voci sono il seed di default.
  *
  * @returns {{esplicito: boolean, voci: Array<{id: string, ordine: number}>}}
  */
-function statoCataloghiModo({
-    userConfig = {},
-    modo = null,
+function statoCataloghiProfilo({
     profile = null,
     shelves = [],
     leve = null
 } = {}) {
-    const dichiarati = cataloghiModoDichiarati(userConfig, modo);
+    const dichiarati = cataloghiProfiloDichiarati(profile);
     if (dichiarati !== null) {
-        return { esplicito: true, voci: cataloghiDelModo(userConfig, modo) };
+        return { esplicito: true, voci: cataloghiDelProfilo(profile) };
     }
-    const ids = cataloghiDefaultDelModo({ userConfig, modo, profile, shelves, leve });
+    const ids = cataloghiDefaultDelProfilo({ shelves, leve });
     return {
         esplicito: false,
         voci: ids.map((id, ordine) => ({ id, ordine }))
@@ -159,7 +130,8 @@ function statoCataloghiModo({
 
 module.exports = {
     servibileWatchlist,
-    cataloghiDefaultDelModo,
-    statoCataloghiModo,
-    _profiloDellaModalita
+    cataloghiProfiloDichiarati,
+    cataloghiDelProfilo,
+    cataloghiDefaultDelProfilo,
+    statoCataloghiProfilo
 };

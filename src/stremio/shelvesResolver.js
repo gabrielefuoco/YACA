@@ -16,7 +16,7 @@ const {
     getCachedProfileShelves,
     setCachedProfileShelves,
     convertiSemiPerGrafo,
-    modoDelPool,
+    profiloDelPool,
     slidersDelPool
 } = require('../pool');
 const library = require('../library');
@@ -24,28 +24,11 @@ const { graphClient } = require('../clients');
 const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
 const { risolviProfiloAttivo } = require('../profile');
+const { leveDiProfilo } = require('../profile/tipo');
 
 /**
  * Fonde due liste di scaffali (film e serie) assegnando slot progressivi e deterministici (1..N).
  */
-/**
- * Uno scaffale di anime in una modalità che li esclude non va dichiarato.
- *
- * Il manifest dichiarava «Anime shonen» anche in Serie TV: Stremio chiedeva il catalogo,
- * il gestore rispondeva `serie:true` ma i titoli sono anime, quindi tornavano zero — e
- * l'anteprima in YACA mostrava «nessun titolo». Il filtro sta qui, dove manifest, Esplora
- * e serving leggono la stessa lista.
- *
- * @param {Array} shelves
- * @param {object|null} userConfig
- * @returns {Array}
- */
-function filtraScaffaliPerModo(shelves, userConfig) {
-    if (!Array.isArray(shelves) || shelves.length === 0) return shelves || [];
-    const modoPool = modoDelPool(userConfig);
-    if (!modoPool || modoPool.leve.anime !== 'exclude') return shelves;
-    return shelves.filter(s => !s?.anime);
-}
 
 /**
  * LA FINESTRA DEL POOL (ticket 27, punto 7).
@@ -130,11 +113,11 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
         return profile.scaffali;
     }
 
-    const idProfilo = profile?.id || activeProfileId || 'global';
+    const idProfilo = profile?.id || activeProfileId || null;
     const userId = userConfig?.userId || userConfig?.owner;
 
     // 2. Controllo cache RAM in-memory del pool per medium
-    // Stessa chiave del pool, modalità compresa: le cinque modalità condividono lo userId.
+    // La chiave è l'id del profilo: due profili non si scambiano le righe (ticket 05).
     // Ticket 01: le versioni del grafo entrano nella chiave della cache RAM; se sono scadute
     // si interroga GET /health (cache 60s) prima di fidarsi della RAM o di Redis.
     const versioniGrafo = typeof graphClient.getGraphHealthVersions === 'function'
@@ -146,8 +129,8 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
             ? graphClient.getGraphHealthVersionsCached()
             : null);
 
-    const chiaveProfilo = chiaveCacheScaffali(idProfilo, userConfig);
-    const chiaveUtente = chiaveCacheScaffali(userId, userConfig);
+    const chiaveProfilo = chiaveCacheScaffali(idProfilo);
+    const chiaveUtente = chiaveCacheScaffali(userId);
     const cachedMovie = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'movie', versioniEffettive) : null)
         || (chiaveUtente ? getCachedProfileShelves(chiaveUtente, 'movie', versioniEffettive) : null);
     const cachedSeries = (chiaveProfilo ? getCachedProfileShelves(chiaveProfilo, 'series', versioniEffettive) : null)
@@ -158,24 +141,19 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
 
     // Se entrambi i media sono già in cache, restituisce subito la fusione completa (0 chiamate esterne)
     if (hasCachedMovie && hasCachedSeries) {
-        return filtraScaffaliPerModo(mergeShelves(cachedMovie, cachedSeries), userConfig);
+        return mergeShelves(cachedMovie, cachedSeries);
     }
 
-    // 3. Risoluzione parametri motore e anime policy dalla modalità attiva (derivaLeve) o fallback legacy
-    const modoPool = modoDelPool(userConfig);
+    // 3. Risoluzione parametri motore: le leve vengono dal TIPO del profilo (`derivaLeve`),
+    // non dai selettori salvati.
+    const profiloPool = profiloDelPool(userConfig);
+    const leve = profiloPool ? profiloPool.leve : leveDiProfilo(profile);
 
-    const animePolicy = modoPool
-        ? (modoPool.selettori?.anime || 'neutral')
-        : (profile?.settings?.typeSelectors?.anime
-            || userConfig?.activeProfileSettings?.typeSelectors?.anime
-            || userConfig?.typeSelectors?.anime
-            || 'neutral');
+    const animePolicy = leve.anime || 'neutral';
 
-    const opzioni = modoPool
+    const opzioni = profiloPool
         ? slidersDelPool({ userConfig })
-        : (profile?.settings?.sliders
-            || profile?.settings?.slider
-            || profile?.sliders
+        : (profile?.sliders
             || userConfig?.activeProfileSettings?.sliders
             || userConfig?.activeProfileSettings?.slider
             || userConfig?.context?.sliders
@@ -184,9 +162,7 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
             || userConfig?.graphOptions
             || undefined);
 
-    const isKids = modoPool
-        ? Boolean(modoPool.kids)
-        : Boolean(profile?.settings?.kidsMode ?? userConfig?.activeProfileSettings?.kidsMode ?? userConfig?.kidsMode);
+    const isKids = Boolean(leve.kids);
 
     const filtri = {
         anime: (animePolicy === 'only' || animePolicy === 'exclude') ? animePolicy : null,
@@ -206,7 +182,9 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
                 userId,
                 context: idProfilo,
                 mediaType: med,
-                user: userConfig
+                user: userConfig,
+                // Un profilo che isola i semi (bambini) non legge la libreria dell'account.
+                isolaSemi: Boolean(leve.isolaSemi)
             });
 
             const semi = convertiSemiPerGrafo(seeds, {
@@ -233,7 +211,6 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
                 opzioni: opzioniScaffali,
                 cap,
                 n: SCAFFALI_PER_MODALITA,
-                modo: modoPool?.modo,
                 versioni: versioniEffettive || undefined
             });
 
@@ -308,7 +285,7 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
             console.warn(`[resolveProfileShelves] Profilo ${idProfilo} (${userId}): nessun scaffale disponibile (cold start o grafo non raggiungibile)`);
         }
 
-        return filtraScaffaliPerModo(merged, userConfig);
+        return merged;
     } catch (globalErr) {
         console.warn(`[resolveProfileShelves] Eccezione imprevista durante risoluzione scaffali per ${idProfilo} (${userId}): ${globalErr.message}`);
         return [];

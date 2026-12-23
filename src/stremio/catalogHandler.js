@@ -131,23 +131,25 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
 
     const catalogMeta = resolveCatalogDefinition(id, userConfig, baseId);
 
-    // GUARDIA MODALITÀ (flag `MODI_ABILITATI`): in una modalità un catalogo fuori
-    // medium/anime non esiste — `{ metas: [] }`, mai una riga vuota con contenuti
-    // sbagliati. Con il flag spento `modoAttivo` è null e resta la guardia storica.
-    const modoAttivo = userConfig?.context?.modo || null;
-    if (modoAttivo) {
-        const { derivaLeve, conformeAlModo } = require('../profile/modo');
-        const leve = userConfig?.context?.leve || derivaLeve(modoAttivo);
+    // GUARDIA TIPO: nel profilo un catalogo fuori asse anime non esiste —
+    // `{ metas: [] }`, mai una riga vuota con contenuti sbagliati. Le leve vengono dal
+    // tipo del profilo (`derivaLeve`), calcolate a monte in `contestoDi`.
+    const leve = userConfig?.context?.leve || null;
+    if (leve) {
+        const { conformeAlTipo } = require('../profile/tipo');
         const daValutare = catalogMeta || { id, type };
-        if (!conformeAlModo(daValutare, leve)) {
+        if (!conformeAlTipo(daValutare, leve)) {
             return { metas: [] };
         }
     }
 
-    // GUARDIA SELETTORI DI TIPO:
-    // Se il catalogo richiesto è un suggerimento non conforme ai selettori del profilo attivo -> { metas: [] }
+    // GUARDIA CONFORMITÀ (definizione del catalogo): un catalogo non conforme alle
+    // leve del profilo (proiezione dei selettori) -> { metas: [] }.
     const targetCatalog = catalogMeta || { id, type };
-    if (!isCatalogConformant(targetCatalog, activeProfileSettings?.typeSelectors)) {
+    const leveSelettori = leve
+        ? require('../profile/tipo').selettoriDaLeve(leve)
+        : activeProfileSettings?.typeSelectors;
+    if (!isCatalogConformant(targetCatalog, leveSelettori)) {
         return { metas: [] };
     }
 

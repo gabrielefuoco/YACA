@@ -19,13 +19,8 @@ const { normalizeContentId } = require('../catalog/contentId');
 const { getHeroPoolSpec, getHeroRuoli } = require('../catalog/registry');
 const { applicaDecadimento } = require('./impressioni');
 const { fetchProfileContext, selectedPresetsDi } = require('../profile');
-const {
-    modiAbilitati,
-    leggiModoAttivo,
-    derivaLeve,
-    selettoriDaLeve,
-    opzioniGrafoDi
-} = require('../profile/modo');
+const { tipoDiProfilo, derivaLeve, selettoriDaLeve } = require('../profile/tipo');
+const { risolviProfiloAttivo, opzioniGrafo } = require('../profile/door');
 
 const { heroPriority: HERO_PRIORITY, slugAdditivi: SLUG_ADDITIVI } = getHeroPoolSpec();
 const { graphClient } = require('../clients');
@@ -183,32 +178,46 @@ function getHeroCatalogId(slug, mediaType) {
 }
 
 /**
- * Con `MODI_ABILITATI` acceso le leve del pool sono quelle della modalità attiva
- * (`derivaLeve`), non più i selettori salvati nel profilo. Con il flag spento
- * restituisce `null` e i chiamanti usano la catena storica.
+ * Le leve del pool sono quelle del TIPO del profilo (`derivaLeve`), non i selettori
+ * salvati né i booleani della richiesta. Restituisce `null` solo se il chiamante non
+ * porta alcun profilo (anteprime e test): lì restano i parametri espliciti.
  *
  * @param {object|null} userConfig
- * @returns {{modo: string, leve: object, selettori: object, kids: boolean}|null}
+ * @returns {{profilo: object, tipo: string, leve: object, selettori: object, kids: boolean}|null}
  */
-function modoDelPool(userConfig) {
-    if (!modiAbilitati()) return null;
-    const modo = leggiModoAttivo(userConfig);
-    const leve = derivaLeve(modo);
-    return { modo, leve, selettori: selettoriDaLeve(leve), kids: leve.kids };
+/**
+ * Le leve del pool vengono dal TIPO del profilo (`derivaLeve(tipo)`), non dai
+ * selettori salvati né dai booleani della richiesta: il tipo è la sorgente unica
+ * (ticket 03). Restituisce `null` solo quando il chiamante non porta alcun profilo
+ * (anteprime e test che passano i selettori a mano): lì restano i parametri espliciti.
+ *
+ * @param {object|null} userConfig
+ * @returns {{profilo: object, tipo: string, leve: object, selettori: object, kids: boolean}|null}
+ */
+function profiloDelPool(userConfig) {
+    const profili = Array.isArray(userConfig?.profiles) ? userConfig.profiles : [];
+    if (profili.length === 0) return null;
+    const idAttivo = risolviProfiloAttivo({ userConfig });
+    const profilo = profili.find(p => p && String(p.id) === String(idAttivo)) || profili[0];
+    if (!profilo) return null;
+    const tipo = tipoDiProfilo(profilo);
+    const leve = derivaLeve(tipo);
+    return { profilo, tipo, leve, selettori: selettoriDaLeve(leve), kids: leve.kids };
 }
 
 /**
- * I cursori del pool: con il flag acceso l'account è la fonte, ma un valore
- * esplicito (anteprima in dashboard) resta sovrano.
+ * I cursori del pool: quando c'è un profilo, i suoi due assi (Tonalità, Notorietà);
+ * un valore esplicito (anteprima in dashboard) resta sovrano.
  */
 function slidersDelPool({ userConfig = null, sliders = null, slider = null } = {}) {
     const espliciti = slider || sliders || null;
     if (espliciti) return espliciti;
-    if (modiAbilitati()) return opzioniGrafoDi(userConfig);
+    const profiloPool = profiloDelPool(userConfig);
+    if (profiloPool) return opzioniGrafo(profiloPool.profilo);
     return undefined;
 }
 
-function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSelectors, graphVersions, slider, sliders, modo }) {
+function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSelectors, graphVersions, slider, sliders }) {
     const versions = graphVersions !== undefined ? graphVersions : graphClient.getGraphHealthVersionsCached();
     const sl = sliders || slider;
     const { chiave } = cache.deriva({
@@ -221,9 +230,6 @@ function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSel
                 media: mediaType,
                 kids: kidsMode,
                 selettori: typeSelectors,
-                // Due modalità non devono condividere le righe (stessa ragione della
-                // chiave degli scaffali). Inserito solo con il flag acceso.
-                ...(modo ? { modo } : {}),
                 ...(sl ? { slider: sl } : {})
             },
             invalida: {
@@ -412,11 +418,13 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
             userId: ctx.userId,
             context: ctx.context,
             mediaType: ctx.mediaType,
-            user: ctx.userConfig
+            user: ctx.userConfig,
+            // Un profilo che isola i semi (bambini) non legge la libreria dell'account.
+            isolaSemi: Boolean((ctx.leve || ctx.userConfig?.context?.leve)?.isolaSemi)
         });
         const tipoSeed = med === 'movie' ? 'movie' : 'tv';
         // Un solo posto per la politica anime del profilo (la usano i semi e i filtri a monte).
-        // Con i modi accesi le leve arrivano da `derivaLeve(modo)` (ctx.leve). Se il pool
+        // Con i tipi accesi le leve arrivano da `derivaLeve(tipo)` (ctx.leve). Se il pool
         // leggesse i selettori del profilo, chiederebbe al grafo una politica diversa da
         // quella del resolver: chiave di cache diversa, scaffali diversi, e i cataloghi
         // che Esplora elenca resterebbero senza titoli.
@@ -522,9 +530,6 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 opzioni: opzioniScaffali,
                 cap,
                 n: SCAFFALI_PER_MODALITA,
-                // La modalità entra nella chiave con il flag acceso: due modi
-                // non devono scambiarsi le righe (spec §9).
-                modo: ctx.modo,
                 // Se il client non espone le versioni (mock, client vecchio) la chiave resta
                 // valida ma senza l'impronta del grafo: il TTL breve copre quel caso.
                 versioni: typeof graphClient.getGraphHealthVersionsCached === 'function'
@@ -536,8 +541,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                     medium: med,
                     opzioni: opzioniScaffali,
                     cap,
-                    // Più righe per modalità: con i modi che filtrano per medium, 8 bastavano
-                    // a lasciare una sola manciata di scaffali servibili.
+                    // Più righe del vecchio tetto di 8: la misura del pool di oggi.
                     n: SCAFFALI_PER_MODALITA
                 }));
             } catch (scaffaliErr) {
@@ -598,11 +602,9 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 // stesso userId, e senza questo una rileggeva gli scaffali dell'altra.
                 // Una chiave sola: il profilo. Lo userId resta come ripiego per il solo caso
                 // in cui il profilo non sia noto — due scritture erano due copie da tenere
-                // allineate, e bastava una divergenza per servire scaffali di un altro modo.
+                // allineate, e bastava una divergenza per servire scaffali di un altro profilo.
                 const chiaveCache = require('../cache/shelfKey').chiaveCacheScaffali;
-                const chiave = ctx.context
-                    ? chiaveCache(ctx.context, ctx.userConfig)
-                    : chiaveCache(ctx.userId, ctx.userConfig);
+                const chiave = ctx.context ? chiaveCache(ctx.context) : null;
                 const versioniScaffali = (resScaffali?.versioni && resScaffali.versioni.artefatto && resScaffali.versioni.ricetta)
                     ? resScaffali.versioni
                     : undefined;
@@ -641,22 +643,21 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
  */
 async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken, tmdbApiKey, kidsMode, userConfig, typeSelectors, slider, sliders }) {
     const { profile, user } = await fetchProfileContext(userId, context).catch(() => ({}));
-    // Con `MODI_ABILITATI` acceso le leve sono quelle della modalità attiva: i
-    // selettori e il kids-mode del profilo non sono più input (ticket 01).
-    // Stessa fonte della chiave in `getHeroPool` (`userConfig`): chiave e
-    // contenuto non possono divergere.
-    const modoPool = modoDelPool(userConfig);
-    const effectiveSelectors = modoPool
-        ? modoPool.selettori
+    // Le leve sono quelle del tipo del profilo (`derivaLeve(tipo)`): i selettori e il
+    // kids-mode passati a mano non sono più input (ticket 03). Stessa fonte della chiave
+    // in `getHeroPool` (`userConfig`): chiave e contenuto non possono divergere.
+    const profiloPool = profiloDelPool(userConfig);
+    const effectiveSelectors = profiloPool
+        ? profiloPool.selettori
         : ((context && typeof context === 'object' && context.selettoriEffettivi)
             ? context.selettoriEffettivi
             : (typeSelectors || (context && typeof context === 'object' && context.typeSelectors) || {}));
     const animePolicy = effectiveSelectors?.anime || 'neutral';
     const isTightContext = (animePolicy === 'only' || effectiveSelectors?.anime === 'only');
     const heroCandidateLimit = isTightContext ? 250 : 160;
-    const kidsModeEffettivo = modoPool ? modoPool.kids : kidsMode;
+    const kidsModeEffettivo = profiloPool ? profiloPool.kids : kidsMode;
 
-    const resolvedSliders = modoPool
+    const resolvedSliders = profiloPool
         ? slidersDelPool({ userConfig, sliders, slider })
         : (slider
             || sliders
@@ -687,7 +688,7 @@ async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken,
         slider: resolvedSliders,
         tasteProfile: profile || null,
         profile: profile || null,
-        ...(modoPool ? { modo: modoPool.modo, leve: modoPool.leve } : {})
+        ...(profiloPool ? { tipo: profiloPool.tipo, leve: profiloPool.leve } : {})
     };
 
     const pools = {};
@@ -731,7 +732,7 @@ function toHeroDesc(args, keyOrDesc) {
     }
     const sl = args?.sliders
         || args?.slider
-        || (modiAbilitati() ? slidersDelPool({ userConfig: args?.userConfig }) : null)
+        || slidersDelPool({ userConfig: args?.userConfig })
         || args?.userConfig?.activeProfileSettings?.sliders
         || args?.userConfig?.activeProfileSettings?.slider;
     const shelvesList = args?.shelves || args?.scaffali || (args?.context ? getCachedProfileShelves(args.context, null, args?.graphVersions) : null) || (args?.userId ? getCachedProfileShelves(args.userId, null, args?.graphVersions) : null);
@@ -745,7 +746,6 @@ function toHeroDesc(args, keyOrDesc) {
                 media: args?.mediaType,
                 kids: args?.kidsMode,
                 selettori: args?.typeSelectors,
-                ...(args?.modo ? { modo: args.modo } : {}),
                 ...(sl ? { slider: sl } : {})
             },
             invalida: {
@@ -818,11 +818,11 @@ async function getHeroPool(params) {
         sliders = null
     } = params;
 
-    // Con `MODI_ABILITATI` acceso le leve (medium, anime, kids) vengono da
-    // `derivaLeve(modo)`, non dai selettori del profilo.
-    const modoPool = modoDelPool(userConfig);
+    // Le leve (medium, anime, kids) vengono da `derivaLeve(tipo)` del profilo, non dai
+    // selettori salvati.
+    const profiloPool = profiloDelPool(userConfig);
 
-    const resolvedSliders = modoPool
+    const resolvedSliders = profiloPool
         ? slidersDelPool({ userConfig, sliders, slider })
         : (slider
             || sliders
@@ -841,12 +841,11 @@ async function getHeroPool(params) {
         userId,
         context,
         mediaType,
-        kidsMode: modoPool ? modoPool.kids : kidsMode,
-        typeSelectors: modoPool ? modoPool.selettori : typeSelectors,
+        kidsMode: profiloPool ? profiloPool.kids : kidsMode,
+        typeSelectors: profiloPool ? profiloPool.selettori : typeSelectors,
         graphVersions,
         sliders: resolvedSliders,
-        slider: resolvedSliders,
-        ...(modoPool ? { modo: modoPool.modo } : {})
+        slider: resolvedSliders
     });
     const sharedGroup = await getSharedHeroCatalogs({
         userId,
@@ -854,9 +853,9 @@ async function getHeroPool(params) {
         mediaType,
         traktToken,
         tmdbApiKey,
-        kidsMode: modoPool ? modoPool.kids : kidsMode,
+        kidsMode: profiloPool ? profiloPool.kids : kidsMode,
         userConfig,
-        typeSelectors: modoPool ? modoPool.selettori : typeSelectors,
+        typeSelectors: profiloPool ? profiloPool.selettori : typeSelectors,
         graphVersions,
         sliders: resolvedSliders,
         slider: resolvedSliders,
@@ -900,7 +899,7 @@ module.exports = {
     getCachedProfileShelves,
     setCachedProfileShelves,
     clearCachedProfileShelves,
-    modoDelPool,
+    profiloDelPool,
     slidersDelPool,
     HERO_CACHE_KEY_VERSION,
     HERO_CACHE_SCHEMA_VERSION,
