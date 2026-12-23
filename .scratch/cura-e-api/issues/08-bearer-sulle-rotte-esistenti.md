@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 07
 
@@ -33,3 +33,30 @@ mette `req.utenteId`. Il Bearer deve passare **dallo stesso posto**.
 
 Test di dominio su `/api/profilo` con Bearer; `grep -rn "Authorization" src/api` mostra un solo
 punto di verifica.
+
+## Esito
+
+Fatto in `src/api/middleware/sessione.js`: `richiedeSessione` accetta cookie `yaca_session` oppure
+`Authorization: Bearer <token>`; il Bearer viene hashato (sha256), cercato in `agenttokens` con
+`revokedAt: null` e produce lo stesso `req.utenteId` (più `req.agentTokenHash` per la revoca).
+Token assente, malformato, sconosciuto o revocato ⇒ 401 `{ error: { code: 'non_autenticato',
+message } }`. `lastUsedAt` si aggiorna al massimo ogni 60 s. Nessun secondo middleware, nessun
+`userId`/`userHandle` dal client: l'unico punto che legge l'header bearer è `sessione.js`.
+
+Rotte che oggi usano `richiedeSessione` (verificate sul sorgente):
+
+- `/api/profilo` (tutte le rotte del router: `/`, `/modi`, `/modi/attiva`, `/cataloghi`,
+  `/cataloghi/attiva`, `/cataloghi/ordine`, `/libreria`, `/libreria/:itemId`,
+  `/libreria/ordine`, `/libreria/visti`, `/sincronizzazione`, `/aggiorna`);
+- `/api/configurazione` (tutte: `/`, `/anteprima`, `/verifica`, `/preset`, `/nome`);
+- `/api/ricerca` (`GET /`);
+- `DELETE /api/auth/trakt`, `GET /api/auth/trakt`, `POST /api/auth/trakt/code`,
+  `POST /api/auth/trakt/token`.
+
+Tutte passano dallo stesso middleware e quindi accettano il Bearer come il cookie. Il rate limit
+`domainLimiter` resta invariato (nessun allentamento per il Bearer).
+
+Test: `tests/bearerTicket08.test.js` (`/api/profilo` uguale con cookie e Bearer, isolamento A/B,
+revocato ⇒ 401, `userHandle`/`userId` da soli ⇒ 401, Bearer su `/api/configurazione` e
+`/api/ricerca`, frequenza di `lastUsedAt`). `grep -rn "Authorization" src/api` mostra una sola
+riga: `req.get('Authorization')` in `sessione.js`; la lettura dell'header è solo lì.
