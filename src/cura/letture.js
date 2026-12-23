@@ -12,7 +12,7 @@ const Cura = require('./models/Cura');
 const Istantanea = require('./models/Istantanea');
 const library = require('../library');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { raccoltaSemi, conteggiSemi, FORZA_TIPO } = require('./semi');
+const { raccoltaSemi, conteggiSemi } = require('./semi');
 const { rigaPubblica } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
 
@@ -129,9 +129,10 @@ async function leggiStato({ userId, profileId } = {}) {
 }
 
 /**
- * GET /seeds — i semi del profilo con peso e data, dal segnale più forte; il titolo si
- * legge dall'indice esistente. L'elenco dei membri serve all'agente che deve decidere
- * quali semi mettere in una riga.
+ * GET /seeds — i semi del profilo con peso, data e provenienza (`agent` | `stremio` |
+ * `manuale`), dal segnale più forte; il titolo si legge dall'indice esistente. L'elenco dei
+ * membri serve all'agente che deve decidere quali semi mettere in una riga — e la sorgente
+ * gli dice quali di questi semi li ha scritti lui (ticket 22).
  */
 async function leggiSemi({ userId, profileId } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
@@ -146,7 +147,7 @@ async function leggiSemi({ userId, profileId } = {}) {
     }
 
     const voci = [...mappaSemi.values()].sort((a, b) => {
-        const forza = (FORZA_TIPO[b.tipo] ?? 0) - (FORZA_TIPO[a.tipo] ?? 0);
+        const forza = (library.PRECEDENZA_SEGNALE[b.tipo] ?? 0) - (library.PRECEDENZA_SEGNALE[a.tipo] ?? 0);
         if (forza !== 0) return forza;
         if (b.peso !== a.peso) return b.peso - a.peso;
         return (b.at || 0) - (a.at || 0);
@@ -166,6 +167,7 @@ async function leggiSemi({ userId, profileId } = {}) {
             tmdbId: voce.tmdbId,
             titolo,
             tipo: voce.tipo,
+            sorgente: voce.sorgente,
             peso: Math.round(Number(voce.peso) * 10000) / 10000,
             at: voce.at ? isoData(voce.at) : null
         };

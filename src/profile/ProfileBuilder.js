@@ -1,7 +1,8 @@
 const TasteProfile = require('../models/TasteProfile');
 const {
     trovaCronologiaPerIds,
-    scriviBatchCronologia
+    scriviBatchCronologia,
+    PRECEDENZA_SEGNALE
 } = require('../library');
 const { leggiStatoStremio, eVisioneCompletata } = require('../library/stremioState');
 const AddonConfig = require('../models/AddonConfig');
@@ -24,13 +25,8 @@ function dataVisioneAffidabile(doc) {
     return visione;
 }
 
-const STREMIO_SIGNAL_PRECEDENCE = Object.freeze({
-    loved: 4,
-    liked: 3,
-    watched: 2,
-    library: 1,
-    negative: 0
-});
+// La scala di precedenza dei segnali è una sola e vive nella libreria, che possiede i
+// fatti (`src/library/signals.js`): qui si importa (`PRECEDENZA_SEGNALE`), non si riscrive.
 
 /**
  * Ricava il tipo di segnale da un elemento della libreria Stremio rispettando
@@ -90,7 +86,7 @@ function segnaleDaItemLibreriaStremio(item) {
  */
 function mergeSignalWithPrecedence(existingSignals, item) {
     const signals = Array.isArray(existingSignals) ? existingSignals.map(s => ({ ...s })) : [];
-    const incomingRank = STREMIO_SIGNAL_PRECEDENCE[item.signalType] ?? 0;
+    const incomingRank = PRECEDENZA_SEGNALE[item.signalType] ?? 0;
 
     let maxSameSourceRank = -1;
     let strongestSameSourceIdx = -1;
@@ -98,7 +94,7 @@ function mergeSignalWithPrecedence(existingSignals, item) {
     for (let i = 0; i < signals.length; i++) {
         const s = signals[i];
         if (s && s.source === item.source) {
-            const rank = STREMIO_SIGNAL_PRECEDENCE[s.type] ?? 0;
+            const rank = PRECEDENZA_SEGNALE[s.type] ?? 0;
             if (rank > maxSameSourceRank) {
                 maxSameSourceRank = rank;
                 strongestSameSourceIdx = i;
@@ -123,7 +119,7 @@ function mergeSignalWithPrecedence(existingSignals, item) {
     }
 
     const merged = signals.filter(
-        s => !(s && s.source === item.source && (STREMIO_SIGNAL_PRECEDENCE[s.type] ?? 0) < incomingRank)
+        s => !(s && s.source === item.source && (PRECEDENZA_SEGNALE[s.type] ?? 0) < incomingRank)
     );
     const effectiveAt = item.at || existingDate || null;
     merged.push({
@@ -511,10 +507,10 @@ class ProfileBuilder {
                         : visioniDaiSegnali;
 
                     const strongestExistingRank = (existing?.signals || []).reduce(
-                        (max, s) => Math.max(max, STREMIO_SIGNAL_PRECEDENCE[s?.type] ?? 0),
+                        (max, s) => Math.max(max, PRECEDENZA_SEGNALE[s?.type] ?? 0),
                         -1
                     );
-                    const incomingRank = STREMIO_SIGNAL_PRECEDENCE[item.signalType] ?? 0;
+                    const incomingRank = PRECEDENZA_SEGNALE[item.signalType] ?? 0;
                     const effectiveSource = (existing?.source && strongestExistingRank > incomingRank)
                         ? existing.source
                         : item.source;

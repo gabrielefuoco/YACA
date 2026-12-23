@@ -14,7 +14,10 @@
  * - `DELETE /signals` toglie solo il segnale dell'agente (quelli di Stremio restano) e, se il
  *   documento l'aveva creato l'agente, toglie anche quello: il titolo non risorge come `watched`;
  * - isolamento: profilo di un altro account ⇒ 404 `non_trovato`; `AGENT_API` spento ⇒ 404;
- *   senza Bearer ⇒ 401.
+ *   senza Bearer ⇒ 401;
+ * - (ticket 22) ogni seme dichiara la sua SORGENTE (`agent` | `stremio` | `manuale`), presa dal
+ *   segnale più forte — lo stesso che dà tipo e peso — e la scala di precedenza è definita una
+ *   volta sola in `src/library/signals.js`.
  *
  * La libreria è quella VERA (`src/library`) su un `WatchHistory` in memoria: il test misura il
  * giro completo rotta → libreria → semi, non un mock del modulo.
@@ -463,5 +466,102 @@ describe('Ticket 18 — DELETE toglie il segnale dell\'agente, e solo quello', (
         const esito = await semi('p_a', 'movie');
         expect(esito.tipi.get('550')).toBe('watched');
         expect(esito.plays.get('550')).toBe(2);
+    });
+});
+
+describe('Ticket 22 — la sorgente del seme nelle letture, e una scala di precedenza sola', () => {
+    const syncStremio = (stremioData) => ProfileBuilder.syncStremioData('utente-a', stremioData, 'p_a');
+
+    test('un seme scritto dall\'agente si legge con sorgente agent; uno di Stremio con stremio', async () => {
+        await postSegnale({ profileId: 'p_a', tmdbId: 550, tipo: 'loved', at: '2026-12-01T10:00:00.000Z' });
+        await syncStremio({
+            library: [{ id: '13', type: 'movie', state: { lastWatched: '2026-12-10T10:00:00.000Z', timesWatched: 1 } }]
+        });
+
+        const esito = await semi('p_a', 'movie');
+        expect(esito.tipi.get('550')).toBe('loved');
+        expect(esito.sorgenti.get('550')).toBe('agent');
+        expect(esito.tipi.get('13')).toBe('watched');
+        expect(esito.sorgenti.get('13')).toBe('stremio');
+    });
+
+    test('la sorgente segue il segnale più forte: vince il tipo, vince la sua provenienza', async () => {
+        // Agente `liked` (3) contro Stremio `watched` (2): il seme è liked, e la sorgente è l'agente.
+        await postSegnale({ profileId: 'p_a', tmdbId: 550, tipo: 'liked', at: '2026-12-01T10:00:00.000Z' });
+        await syncStremio({
+            library: [{ id: '550', type: 'movie', state: { lastWatched: '2026-12-10T10:00:00.000Z', timesWatched: 1 } }]
+        });
+        let esito = await semi('p_a', 'movie');
+        expect(esito.tipi.get('550')).toBe('liked');
+        expect(esito.sorgenti.get('550')).toBe('agent');
+
+        // Agente `watched` (2) contro Stremio `loved` (4): il seme è loved, e la sorgente è Stremio.
+        WatchHistory.__reset();
+        await postSegnale({ profileId: 'p_a', tmdbId: 603, tipo: 'watched', at: '2026-12-01T10:00:00.000Z' });
+        await syncStremio({ loved: [{ id: '603', type: 'movie' }] });
+        esito = await semi('p_a', 'movie');
+        expect(esito.tipi.get('603')).toBe('loved');
+        expect(esito.sorgenti.get('603')).toBe('stremio');
+    });
+
+    test('una sorgente non riconosciuta (o `manual`) si dichiara manuale, non si attribuisce a Stremio', async () => {
+        const adesso = new Date('2026-12-01T10:00:00.000Z');
+        WatchHistory.__store.push(
+            {
+                owner: 'utente-a',
+                context: 'p_a',
+                tmdbId: 550,
+                type: 'movie',
+                signals: [{ type: 'liked', source: 'manual', at: adesso }],
+                lastWatchedAt: adesso,
+                createdAt: adesso
+            },
+            {
+                owner: 'utente-a',
+                context: 'p_a',
+                tmdbId: 603,
+                type: 'movie',
+                // Documento vecchio: nessun segnale, la sorgente è quella del documento (`trakt`).
+                signals: [],
+                source: 'trakt',
+                lastWatchedAt: adesso,
+                createdAt: adesso
+            }
+        );
+
+        const esito = await semi('p_a', 'movie');
+        expect(esito.tipi.get('550')).toBe('liked');
+        expect(esito.sorgenti.get('550')).toBe('manuale');
+        expect(esito.tipi.get('603')).toBe('watched');
+        expect(esito.sorgenti.get('603')).toBe('manuale');
+        expect(library.etichettaSorgente('stremio')).toBe('stremio');
+        expect(library.etichettaSorgente('agent')).toBe('agent');
+        expect(library.etichettaSorgente(undefined)).toBe('manuale');
+    });
+
+    test('la scala di precedenza è definita una volta sola, nella libreria', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const radice = path.join(__dirname, '..', 'src');
+        const sorgenti = [];
+        (function cammina(dir) {
+            for (const voce of fs.readdirSync(dir, { withFileTypes: true })) {
+                const pieno = path.join(dir, voce.name);
+                if (voce.isDirectory()) cammina(pieno);
+                else if (voce.name.endsWith('.js')) sorgenti.push(pieno);
+            }
+        })(radice);
+
+        // La scala si riconosce da `negative: 0`, che i pesi dei semi (`SEED_SIGNAL_WEIGHTS`)
+        // non hanno: senza quel campo la ricerca pescherebbe anche i pesi.
+        const conLaScala = sorgenti
+            .filter(f => /loved:\s*4[^{}]*liked:\s*3[^{}]*negative:\s*0/.test(fs.readFileSync(f, 'utf8')))
+            .map(f => path.relative(path.join(__dirname, '..'), f).replace(/\\/g, '/'));
+        expect(conLaScala).toEqual(['src/library/signals.js']);
+
+        // Il vecchio nome (la copia in ProfileBuilder) non esiste più da nessuna parte.
+        const conIlVecchioNome = sorgenti.filter(f => fs.readFileSync(f, 'utf8').includes('STREMIO_SIGNAL_PRECEDENCE'));
+        expect(conIlVecchioNome).toEqual([]);
+        expect(library.PRECEDENZA_SEGNALE).toEqual({ loved: 4, liked: 3, watched: 2, library: 1, negative: 0 });
     });
 });

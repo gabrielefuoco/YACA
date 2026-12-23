@@ -16,7 +16,8 @@ YACA è un addon Stremio stateful costruito attorno a moduli con confini esplici
 - **Motore Grafo delle Raccomandazioni (`services/graph/`, Python `:7862`)**: servizio HTTP persistente (`GET /health`, `POST /scaffali`, `POST /vicini`) che serve il grafo **V46** di default (con artefatti **V45** pronti per rollback) caricando `transizione-pota16.npz`, `vicini-top100.npz`, `assi-canone.npz`, tassonomia TF-IDF e blacklist bambini.
 - **Modulo Pool (`src/pool/`)**: porta unica `getHeroPool` ([`src/pool/index.js`](../src/pool/index.js)), composizione dei candidati (`composer.js`), espansione dei semi fuori canone via sidecar `collocati.json` (`semiNuovi.js`) e decadimento delle impressioni (`impressioni.js`).
 - **Modulo Libreria (`src/library/`)**: possiede i fatti oggettivi dell'utente sui tre modelli (`WatchHistory`, `UserLibraryItem`, `UserLibraryOrder`), la porta di lettura (`semiDi`, `leggiWatchlist`, `storiaDi`, `identity.js`) e l'ingestione con macchina a stati a 5 stati (`QUEUED`, `CONVERTED`, `PARKED`, `EXCLUDED_REMOVED`, `EXCLUDED_DUPLICATE`).
-- **Modulo Profilo (`src/profile/`)**: contesto unico a tre chiavi (`contestoDi`), le cinque modalità mutuamente esclusive dietro `MODI_ABILITATI=1` (`generale`, `film`, `serie`, `anime`, `bambini`), Esplora (`cataloghiEsplora.js`), `ProfileUiState`, impressioni (`impressions.js`), staleness (`profileStaleness.js`) e `ProfileBuilder`/`ProfileScorer`.
+- **Modulo Profilo (`src/profile/`)**: contesto unico a tre chiavi (`contestoDi`), **profili-persone** (più profili per account, di tipo `generale | anime | bambini`, con anagrafica: crea, rinomina, cambia tipo, elimina, attiva — [`src/profile/anagrafica.js`](../src/profile/anagrafica.js)), leve derivate dal tipo (`src/profile/tipo.js`), Esplora (`cataloghiEsplora.js`), `ProfileUiState`, impressioni (`impressions.js`), staleness (`profileStaleness.js`) e `ProfileBuilder`/`ProfileScorer`. Il vecchio modello a cinque modalità con `MODI_ABILITATI` **non esiste più** (ticket 01–06 della mappa `cura-e-api`).
+- **Modulo Cura e API dell'agente (`src/cura/`, `src/api/agent/`)**: la cura (istruzioni dell'agente sulla home), la compilazione sincrona, l'istantanea viva con i titoli dentro, le rotte `/api/agent/v1` con token proprietario e Bearer (`AGENT_API=on`). Regole e contratto in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md).
 - **Modulo Configurazione (`src/configurazione/`)**: proprietario esclusivo di [`UserAccount`](../src/models/UserAccount.js) via `door.js`, credenziali/stato Trakt e risoluzione pura delle chiavi (`chiaveEffettiva`, `chiaveGlobale`) con motivi di degrado espliciti.
 - **Modulo Anime (`src/anime/`)**: porta unica [`src/anime/index.js`](../src/anime/index.js) con store a tre stati `'si' | 'non-lo-so' | 'no'` su `anime-mappings.json` (`mapping.js`), identità `_isAnime` (`identita.js`), policy (`politica.js`) e simulcast `anime_airing_state` (`airing.js`).
 - **Modulo Poster (`src/posters/`) & Client/Cache/Infra (`src/clients/`, `src/cache/`, `src/infra/`, `src/db/`, `src/models/`)**: serving e rendering on-miss `/erdb-poster/:file` con ERDB, coda eventi Redis (`codaEventi.js`), drenatore (`drenaCodaPoster.js`) e GC (`gcPosterCache.js`); adattatori TMDB, Trakt, `idMapping`, `graphClient`; caching L1/L2 (`CacheManager`, Redis) senza SWR; modelli Mongoose unificati in [`src/models/`](../src/models/) (salvo i modelli di dominio dentro `src/library/models/` e `src/profile/models/`) e connessione DB in [`src/db/`](../src/db/).
@@ -46,7 +47,10 @@ graph TD
 
     PoolMod -->|semiDi| LibMod["src/library/ (Fatti, Watchlist, Ingestione)"]
     StremioMod --> LibMod
-    StremioMod --> ProfMod["src/profile/ (contestoDi, 5 Modalità, Esplora, Impressioni)"]
+    StremioMod --> ProfMod["src/profile/ (contestoDi, profili-persone, Esplora, Impressioni)"]
+    App --> CuraMod["src/cura/ + src/api/agent/ (cura, compilazione, istantanea, /api/agent/v1)"]
+    CuraMod --> GraphSvc
+    CuraMod --> ProfMod
     ProfMod --> ConfMod["src/configurazione/ (UserAccount, Chiavi, Trakt)"]
     App --> ConfMod
 
@@ -94,7 +98,9 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 * **[LIBRARY_MODULE.md](LIBRARY_MODULE.md)**
   * *Descrizione*: Architettura del dominio Libreria (`src/library/`): separazione «la libreria fornisce fatti, il profilo deduce», porta di lettura (`semiDi`, `leggiWatchlist`, `storiaDi`, `identity.js`), 3 modelli isolati (`WatchHistory`, `UserLibraryItem`, `UserLibraryOrder`), contesto a tre chiavi, write path unificato e macchina a stati a 5 stati.
 * **[PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md)**
-  * *Descrizione*: Architettura dei domini Profilo (`src/profile/`) e Configurazione (`src/configurazione/`): proprietà esclusiva di `UserAccount` e test statici (`proprietaDocumenti.test.js`), contesto `contestoDi`, modello a 5 modalità dietro `MODI_ABILITATI=1`, Esplora (`cataloghiEsplora.js`), risoluzione pure delle chiavi (`chiaveEffettiva`/`chiaveGlobale`), staleness e impressioni.
+  * *Descrizione*: Architettura dei domini Profilo (`src/profile/`) e Configurazione (`src/configurazione/`): proprietà esclusiva di `UserAccount` e test statici (`proprietaDocumenti.test.js`), contesto `contestoDi`, **profili-persone** (più profili per account, tipi `generale | anime | bambini`, anagrafica e leve derivate dal tipo), Esplora (`cataloghiEsplora.js`), risoluzione pura delle chiavi (`chiaveEffettiva`/`chiaveGlobale`), staleness e impressioni. Il modello a cinque modalità (`MODI_ABILITATI`) è marcato **superato** nel documento.
+* **[CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md)**
+  * *Descrizione*: Le regole che valgono della mappa `cura-e-api`: contratto di `/api/agent/v1` (token proprietario, Bearer, `/state`, `/cure`, `/compile`, `/istantanee`, `/seeds`, `/rows`, `/signals`), cura / compilazione / istantanea, lista chiusa delle operazioni, limiti dichiarati (24 righe, 32 caratteri, 20 semi, 30 operazioni), campo `gruppi` del motore, scala di precedenza dei segnali e tabella degli errori.
 
 ### 4. 🦆 Motore Dati, Ricerca & Frontend
 * **[DUCKDB_ARCHITECTURE.md](DUCKDB_ARCHITECTURE.md)**
@@ -102,7 +108,7 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 * **[AI_ENGINE.md](AI_ENGINE.md)**
   * *Descrizione*: La ricerca deterministica senza LLM in `src/ricerca/`: parser a 16 operatori, regole sintattiche, risolutori (lessico italiano `lessico_it.js`, `sorelle-affini.json`, `people.db`, `semiTitoli`, `watch_providers_it`), compilatore verso DuckDB / `POST /vicini`, ricerca unificata Tier 1 + Tier 2 e cataloghi scritti in sintassi.
 * **[FRONTEND.md](FRONTEND.md)**
-  * *Descrizione*: Architettura della SPA Next.js 16 + React 19 + Tailwind v4 (`frontend/src/`), export statico servito da Express, regola «il client nomina solo il dominio» (`api.ts`), sessione cookie `yaca_session` (nota sullo stato reale del CSRF non attivo lato server), 5 modalità, cursori, creator, libreria touch e comportamenti di degrado.
+  * *Descrizione*: Architettura della SPA Next.js 16 + React 19 + Tailwind v4 (`frontend/src/`), export statico servito da Express, regola «il client nomina solo il dominio» (`api.ts`), sessione cookie `yaca_session` (nota sullo stato reale del CSRF non attivo lato server), profili e cursori, creator, libreria touch e comportamenti di degrado. La sezione sulle cinque modalità è **superata** (i profili sono persone, con tipo).
 
 ### 5. 🔀 Cataloghi, Preset & Protocollo Stremio
 * **[CATALOG_LOGIC.md](CATALOG_LOGIC.md)**
@@ -136,7 +142,7 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 
 ## 🔑 Tabella delle Variabili d'Ambiente Utilizzate
 
-Elenco completo delle variabili lette dal codice applicativo (`src/`, `index.js`, verificato con `rg "process\.env"` + `env?.MODI_ABILITATI`), più le variabili infrastrutturali usate dal compose/servizi.
+Elenco completo delle variabili lette dal codice applicativo (`src/`, `index.js`, verificato con `rg "process\.env"`), più le variabili infrastrutturali usate dal compose/servizi.
 
 ### Applicazione Node.js (`src/` e `index.js`)
 
@@ -152,7 +158,7 @@ Elenco completo delle variabili lette dal codice applicativo (`src/`, `index.js`
 | `FRONTEND_URL` | No | [`src/api/stremio.js:261`](../src/api/stremio.js#L261) — destinazione del redirect 302 da `GET /:userHandle/configure`. |
 | `PORT` | No | [`index.js:58`](../index.js#L58) — porta HTTP Express (default `7000`; impostata a `7860` in `Dockerfile` e `docker-compose.yml`). |
 | `NODE_ENV` | No | [`src/cache/redisClient.js:6,37`](../src/cache/redisClient.js#L6), [`errorMiddleware.js:29`](../src/api/middleware/errorMiddleware.js#L29), [`impressions.js:63`](../src/profile/impressions.js#L63) — comportamento `production` / `development` / `test`. |
-| `MODI_ABILITATI` | No | [`src/profile/modo.js:34,47`](../src/profile/modo.js#L34) — impostata a `'1'` (attiva in Compose) abilita il modello a 5 modalità invece dei selettori per-profilo. |
+| `AGENT_API` | No | [`src/api/agent/index.js:37-39`](../src/api/agent/index.js#L37-L39), [`index.js:178`](../index.js#L178) — se `'on'`, monta le rotte `/api/agent/v1` (l'API dell'agente esterno, [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md)); spento, ogni rotta risponde 404. |
 | `GRAPH_SERVICE_URL` | No | [`src/clients/graphClient.js:19`](../src/clients/graphClient.js#L19) — URL servizio grafo Python (default `http://graph:7862`). |
 | `TRAKT_CLIENT_ID` / `TRAKT_CLIENT_SECRET` | No | [`src/api/auth/index.js:328,360-361`](../src/api/auth/index.js#L328), [`src/api/stremio.js:42,61-62`](../src/api/stremio.js#L42), [`src/clients/trakt.js:21,45-46,277,471`](../src/clients/trakt.js#L21), [`src/library/traktFetchers.js:20,57`](../src/library/traktFetchers.js#L20) — OAuth Device Flow e cataloghi Trakt. |
 | `CATALOG_PAGE_SIZE` | No | [`src/config.js:14`](../src/config.js#L14) — dimensione pagina cataloghi (default `20`). |

@@ -2,6 +2,8 @@
 
 Questo documento descrive la struttura, l'inventario, la validazione, l'ordinamento e gli strumenti QA dei **preset curati** di YACA in `src/catalog/`. È rivolto a chi aggiunge o modifica preset, tocca i controlli di validazione/anteprima o aggiorna le regole di ordinamento e conformità.
 
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: la conformità di un preset non passa più dalle «leve di modalità» (`MODI_ABILITATI=1`, `src/profile/modo.js`, rimosso). Vale la conformità al **tipo del profilo** (`generale | anime | bambini`): `conformeAlTipo` in [`src/profile/tipo.js`](../src/profile/tipo.js) e `isCatalogConformant` in [`src/catalog/catalogKind.js`](../src/catalog/catalogKind.js).
+
 ---
 
 ## 1. Inventario e Tipo Catalogo (`src/catalog/`)
@@ -183,7 +185,7 @@ La traduzione e i default per famiglia vivono in un solo modulo: [src/catalog/ca
 
 ## 5. I Preset, il Selettore Anime e la Rimozione dei `profileTemplates`
 
-La conformità di un preset al selettore anime (`profile.settings.typeSelectors.anime = 'only' | 'exclude' | null`, o alle leve di modalità quando `MODI_ABILITATI=1`) è calcolata da `getCatalogKind` e `isCatalogConformant` in [catalogKind.js](../src/catalog/catalogKind.js#L67-L202):
+La conformità di un preset al tipo del profilo (via il selettore anime che ne proietta le leve: `only` / `exclude` / `null`; *la versione precedente di questa riga citava «le leve di modalità quando `MODI_ABILITATI=1`»: superata il 23/12/2026, ticket 02 della mappa `cura-e-api`*) è calcolata da `getCatalogKind` e `isCatalogConformant` in [catalogKind.js](../src/catalog/catalogKind.js#L67-L202):
 - **Preset**: `type` + `isAnime` (`'yes'` o `'no'`), non dalla `category` (i due preset anime per bambini stanno in `👨‍👩‍👧‍👦 Bambini & Famiglia` ma sono `anime: 'yes'`; `preset_donghua` sta in `🏮 Solo Anime` ma è `anime: 'no'`).
 - **20 hero di sistema e scaffali dinamici del grafo**: tutti `anime: 'agnostic'` (sempre conformi al gate del manifest; il contenuto viene filtrato per singolo item a valle).
 - **Custom**: `type` dichiarato (`anime` → `anime: 'yes'`).

@@ -2,6 +2,8 @@
 
 Questo documento descrive il contratto HTTP di **YACA** verso i client Stremio, così com'è implementato al 01/12/2026: manifest dinamico, grammatica degli id tipizzati, schede serie e cache `meta_v2`, punti di degrado e sincronizzazione della libreria utente. È destinato a chi mantiene o integra la superficie Stremio (`src/stremio/`, `src/api/stremio.js`) e vuole conoscere i vincoli reali del protocollo prima di toccare rotte, extra o id.
 
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: il manifest non conosce più le cinque modalità (`MODI_ABILITATI`, `src/profile/modo.js` e `attivazioneModi.js`, `config.cataloghi[modo]`, `config.activeModo`). I cataloghi attivi sono del **profilo** (`profile.catalogs`; chiave assente = seed di default, array vuoto = niente), le leve vengono dal **tipo** (`generale | anime | bambini`, [`src/profile/tipo.js`](../src/profile/tipo.js)), e con una istantanea viva il manifest dichiara le righe dell'istantanea (ticket 16–17: [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md), [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md)). Le righe di questo documento che citano `MODI_ABILITATI`, `leggiModoAttivo`, `config.cataloghi[modo]`, `activeModo` o `cataloghiDelModo` vanno lette come storia.
+
 ---
 
 ## 1. Il manifest dinamico (`src/stremio/manifest.js`)
@@ -253,7 +255,7 @@ In passato lo spread di oggetti TMDB raw dentro le card di catalogo portava i do
 - `TMDB_API_KEY`: chiave globale di fallback per dettagli meta, episodi e traduzioni `tt…` (risolta via `chiaveEffettiva` in `src/configurazione`).
 - `DISABLE_MANIFEST_RECONCILE`: impostato a `'1'` disattiva `reconcileManifests()` all'avvio ([index.js:231](../index.js#L231)).
 - `CATALOG_PAGE_SIZE`: override opzionale della dimensione pagina dei cataloghi (default `20`, [src/config.js:14](../src/config.js#L14)).
-- `MODI_ABILITATI`: impostato a `'1'` attiva le 5 modalità al posto dei selettori per-profilo ([src/profile/modo.js:34-48](../src/profile/modo.js#L34-L48)).
+- ~~`MODI_ABILITATI`~~: **rimossa il 23/12/2026** (ticket 02 della mappa `cura-e-api`). Accendeva le 5 modalità al posto dei profili-persone; oggi il tipo del profilo (`generale | anime | bambini`) è un dato del profilo (`AddonConfig.profiles[].tipo`).
 - `ERDB_CACHE_DIR` / `ERDB_LOCAL_BASE`: cartella e base dell'istanza ERDB locale per `/erdb-poster/:file` ([src/api/staticPosters.js:9,195](../src/api/staticPosters.js#L9)).
 - `ERDB_CONFIG`: segnalata come presenza globale su `/api/configurazione/preset` e `/api/profilo` (`hasGlobalErdb`, [configurazione.js:352](../src/api/configurazione.js#L352), [profilo.js:84](../src/api/profilo.js#L84)), non più usata per disegnare i poster nel formatter. La rotta `GET /api/presets` che la esponeva è stata rimossa il 04/12/2026.
 

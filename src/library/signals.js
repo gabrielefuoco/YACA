@@ -14,8 +14,8 @@
  * forte senza doverla riscrivere: `semiDi` legge già i segnali e tiene il tipo più forte.
  *
  * **Le tre regole, in una riga l'una.**
- * 1. Vince il segnale più forte (`PRECEDENZA_SEGNALE`, la stessa scala di
- *    `STREMIO_SIGNAL_PRECEDENCE`): l'agente non scavalca un segnale più forte, e non può
+ * 1. Vince il segnale più forte (`PRECEDENZA_SEGNALE`, la scala unica dei segnali: la
+ *    importa anche `ProfileBuilder`): l'agente non scavalca un segnale più forte, e non può
  *    abbassare il proprio.
  * 2. Una sorgente non tocca i segnali di un'altra: una sync Stremio successiva lascia stare
  *    quelli dell'agente, e viceversa.
@@ -31,9 +31,9 @@ const SORGENTE_AGENTE = 'agent';
 // watchlist è un fatto di libreria, non un segnale.
 const TIPI_SEGNALE_AGENTE = Object.freeze(['loved', 'liked', 'negative', 'watched']);
 
-// Stessa scala di `STREMIO_SIGNAL_PRECEDENCE` (`src/profile/ProfileBuilder.js`): qui è
-// rispecchiata perché la libreria non può dipendere dal profilo (che la importa). Se un
-// giorno la scala cambia, cambia in due punti — e il test del conflitto cade.
+// LA SCALA, una sola (ticket 22). La libreria possiede i fatti, quindi possiede anche
+// l'ordine di forza dei segnali: `ProfileBuilder` la importa da qui invece di riscriverla.
+// Se un giorno la scala cambia, cambia in questo punto e in nessun altro.
 const PRECEDENZA_SEGNALE = Object.freeze({
     loved: 4,
     liked: 3,
@@ -41,6 +41,34 @@ const PRECEDENZA_SEGNALE = Object.freeze({
     library: 1,
     negative: 0
 });
+
+// Le tre etichette pubbliche di provenienza di un fatto (ticket 22): è il vocabolario
+// chiuso che esce dalle letture dell'agente (`/seeds`).
+const SORGENTI_PUBBLICHE = Object.freeze({
+    agent: 'agent',
+    stremio: 'stremio',
+    manuale: 'manuale'
+});
+
+/**
+ * La provenienza di un segnale nella forma pubblica (`agent` | `stremio` | `manuale`).
+ *
+ * Regola (ticket 22, dove il ticket non diceva altro): `agent` e `stremio` si leggono
+ * dall'omonimo `source` scritto dai due percorsi; `manual` (la sync che riceve un array di
+ * titoli senza provenienza dichiarata) diventa `manuale`; **tutto il resto** — `source`
+ * assente, `'trakt'` di documenti vecchi, valori sconosciuti — è dichiarato `manuale`,
+ * perché non viene da nessuno dei due percorsi automatici che il progetto riconosce.
+ * Meglio un'etichetta di ripiego vera che attribuire a Stremio un fatto che non è suo.
+ *
+ * @param {string|null|undefined} source
+ * @returns {'agent'|'stremio'|'manuale'}
+ */
+function etichettaSorgente(source) {
+    const pulita = typeof source === 'string' ? source.trim().toLowerCase() : '';
+    if (pulita === 'agent') return SORGENTI_PUBBLICHE.agent;
+    if (pulita === 'stremio' || pulita.startsWith('stremio')) return SORGENTI_PUBBLICHE.stremio;
+    return SORGENTI_PUBBLICHE.manuale;
+}
 
 const getHistoryModel = () => (WatchHistory.getModel && WatchHistory.getModel()) || WatchHistory;
 
@@ -222,6 +250,8 @@ module.exports = {
     SORGENTE_AGENTE,
     TIPI_SEGNALE_AGENTE,
     PRECEDENZA_SEGNALE,
+    SORGENTI_PUBBLICHE,
+    etichettaSorgente,
     ErroreSegnale,
     unisciSegnaleAgente,
     scriviSegnaleAgente,
