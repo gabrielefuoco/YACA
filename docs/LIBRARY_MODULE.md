@@ -2,6 +2,8 @@
 
 Questo documento descrive il dominio della **Libreria dell'Utente** ([src/library/](../src/library/)) per chi mantiene l'ingestione da Stremio/Trakt, l'estrazione dei semi per le raccomandazioni e la watchlist. Spiega i confini con i moduli Profilo e Configurazione, le firme della porta di lettura e la macchina a stati della conversione TMDB.
 
+> **Superata il 23/12/2026** dal ticket 05 della mappa `cura-e-api`: la cronologia è **per profilo** (`context = profileId`), non più una copia sola in `'global'`; la sincronizzazione Stremio scrive a tutti i profili dell'account (fan-out). La riga di §4 sulla «cronologia unica con le modalità» va letta come storia; il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
+
 ---
 
 ## 🏛️ 1. Principi e Confini del Dominio
@@ -87,7 +89,7 @@ const { seeds, tipi, counts, ultimaVisione, plays } = await semiDi({
 
 ### 2.2 Regola del Profilo Mai Sincronizzato e Contesto Unico della Cronologia
 - **Profilo freddo** (`profiloHaCronologiaReale`, [`src/library/seeds.js:54-56`](../src/library/seeds.js#L54-L56)): se un profilo non possiede alcun documento in `WatchHistory` (`historyDocs.length === 0`), `UserLibraryItem` (che è per account) **non** viene interrogata. Un profilo secondario appena creato resta freddo finché non registra attività propria.
-- **Cronologia unica con le modalità** (`contestoCronologia`, [`src/library/reader.js:26-30`](../src/library/reader.js#L26-L30)): quando `MODI_ABILITATI=1`, `contestoCronologia(contesto)` forza `'global'`. In quel regime la storia appartiene all'account in una sola copia sotto `context: 'global'`, evitando duplicazioni per modalità, ed è letta da `storiaDi`, `trovaCronologiaPerIds`, `semiDi` e `ProfileBuilder`.
+- **Cronologia per profilo** (`contestoCronologia`, [`src/library/reader.js:27-29`](../src/library/reader.js#L27-L29)): `contestoCronologia(contesto)` restituisce l'id del **profilo** (`context = profileId`), con `'global'` solo come ripiego per un chiamante senza profilo; la sincronizzazione Stremio fa **fan-out** su tutti i profili dell'account (un documento per `(titolo, profilo)`, contatori `$max`), e la storia è letta da `storiaDi`, `trovaCronologiaPerIds`, `semiDi` e `ProfileBuilder`. *(La versione precedente di questa riga diceva che con `MODI_ABILITATI=1` la storia stava in una copia sola sotto `'global'`: superata il 23/12/2026 dal ticket 05 della mappa `cura-e-api`.)*
 
 ### 2.3 Lettura Dati, Stato e Ordine della Libreria (`reader.js`)
 - `leggiWatchlist` ([`src/library/reader.js:42-76`](../src/library/reader.js#L42-L76)): paginazione deterministica (`WATCHLIST_PAGE_SIZE = 20`) filtrata su `removed: false`, `duplicateOf: null` e ordinata per `_mtime DESC, itemId ASC`. Per `anime` include `type: 'anime'` o prefissi `kitsu:` / `hanime:` / `anilist:`; per `movie` / `series` li esclude.

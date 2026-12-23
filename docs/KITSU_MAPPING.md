@@ -2,6 +2,8 @@
 
 Questo documento descrive come **YACA** classifica i contenuti anime (`_isAnime`), mappa gli identificativi TMDB↔Kitsu per serie multi-stagione e film, gestisce fallback/collisioni in `metaHandler` e integra gli id Kitsu nella cache poster ERDB. È rivolto a chi lavora su `src/anime/`, `src/stremio/meta.js` e `src/indice/`.
 
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: `MODI_ABILITATI` non esiste più. La politica anime si legge dai `typeSelectors` passati dai consumatori (proiezione delle leve del tipo del profilo, `selettoriDaLeve` in [`src/profile/tipo.js`](../src/profile/tipo.js)): dove questo documento dice «con `MODI_ABILITATI=1` … `neutral`», leggi che senza selettore la politica è `neutral`.
+
 ---
 
 ## 1. L'incompatibilità strutturale e i confini del modulo Anime
@@ -104,7 +106,7 @@ La regola SQL esclude intenzionalmente le keyword TMDB (fragili e fonte di falsi
 
 ### 2.5 Politica Anime (`src/anime/politica.js`)
 
-`resolveAnimePolicy(profile, typeSelectors)` ([politica.js:83-99](../src/anime/politica.js#L83-L99)) applica `typeSelectors.anime` se presente (`only`, `favored`, `neutral`, `exclude`); con `MODI_ABILITATI=1`, in assenza di selettore ritorna `'neutral'` (il vecchio calcolo automatico da quota DNA è stato rimosso dal percorso vivo). `computeAnimeScoreMultiplier(item, policy, tipo)` ([politica.js:139-151](../src/anime/politica.js#L139-L151)) applica:
+`resolveAnimePolicy(profile, typeSelectors)` ([politica.js:83-99](../src/anime/politica.js#L83-L99)) applica `typeSelectors.anime` se presente (`only`, `favored`, `neutral`, `exclude`); in assenza di selettore ritorna `'neutral'` (il vecchio calcolo automatico da quota DNA è stato rimosso dal percorso vivo; il ramo `MODI_ABILITATI=1` che lo diceva è **superato** il 23/12/2026 dal ticket 02 della mappa `cura-e-api` — oggi vale sempre). `computeAnimeScoreMultiplier(item, policy, tipo)` ([politica.js:139-151](../src/anime/politica.js#L139-L151)) applica:
 - `only`: `1.25` anime / `0.4` non-anime;
 - `favored`: `1.15` / `0.85`;
 - `neutral`: `1.0`;

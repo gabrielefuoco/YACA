@@ -4,6 +4,20 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### Cura della home e API dell'agente esterno (ticket 07–22 di `cura-e-api`)
+
+**L'accesso.** `POST /api/agent/v1/auth` verifica la chiave Stremio contro Stremio, trova l'account (mai creato) e conia un **token proprietario** (in chiaro solo nella risposta; in `agenttokens` il `sha256`, con etichetta, ultimo uso a bassa frequenza, revoca). Il token viaggia come `Bearer` e `richiedeSessione` lo accetta accanto al cookie del frontend: un solo posto per l'identità. Tutto sotto `/api/agent/v1` vive dietro `AGENT_API=on` (spento ⇒ 404) (`src/api/agent/index.js`, `src/api/middleware/sessione.js`, `src/models/AgentToken.js`).
+
+**La cura, la compilazione, l'istantanea.** La cura è una lista chiusa di dieci operazioni per profilo (`GET/PUT /cure`, `expectedVersion` ⇒ 409 sul conflitto): scriverla non tocca la home. `POST /compile` chiama il motore in modo sincrono, una alla volta per profilo, e mette online una **istantanea** (le righe con i titoli dentro; una sola viva, le ultime 10 conservate, `POST /istantanee/:id/attiva` torna indietro). Limiti dichiarati in un posto solo: 24 righe, nome 32 caratteri, 20 semi per riga, 30 operazioni per richiesta, 20 s di tetto alla compilazione (`src/cura/`). Letture: `GET /state` (forma compatta), `GET /seeds` (peso, data, **sorgente**), `GET /rows`; nessuna chiamata al motore sul percorso di lettura (`src/cura/letture.js`).
+
+**Il motore.** `POST /scaffali` accetta `gruppi: [{riga, nome, semi}]` — «questi semi sono una riga, si chiama così»: i semi dichiarati escono dal clustering automatico, le righe dichiarate stanno sopra il budget `n`; senza `gruppi` la risposta resta identica bit-per-bit (`services/graph/servizio.py`, `services/graph/interessi.py`).
+
+**La home servita.** Con una istantanea viva (e `AGENT_API=on`) il manifest dichiara le righe dell'istantanea, nell'ordine dato, e i cataloghi servono solo quei titoli; l'id dell'istantanea entra nella chiave di cache solo quando esiste (`src/pool/istantanea.js`, `src/stremio/shelvesResolver.js`, `src/cache/shelfKey.js`).
+
+**I fatti dell'agente.** `POST/DELETE /signals` scrive e toglie segnali (`loved | liked | negative | watched`) con `source: 'agent'` nella cronologia del profilo; una sync Stremio successiva non li cancella e, sullo stesso titolo, vince il segnale più forte. La **scala di precedenza è una sola** (`src/library/signals.js`, importata da `ProfileBuilder`), e `/seeds` dichiara per ogni seme la provenienza (`agent | stremio | manuale`) del segnale più forte (`src/library/signals.js`, `src/library/seeds.js`, `src/cura/semi.js`).
+
+Il distillato delle regole che valgono è in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md).
+
 ### I profili tornano persone (ticket 01–06 di `cura-e-api`)
 
 **Il modello.** Un account ha **più profili**, ognuno una persona intera (storia, cursori, cataloghi attivi) con un `tipo: 'generale' | 'anime' | 'bambini'`. `film` e `serie` non sono più caselle: il tipo `generale` serve entrambi i medium. Le leve (medium, politica anime, kids, isolamento dei semi) sono **uscite** di `derivaLeve(tipo)` (`src/profile/tipo.js`), non più booleani scritti a mano: `settings.typeSelectors` e `settings.kidsMode` spariscono. `generale` include gli anime; `anime` restringe l'uscita e non perde i semi; `bambini` isola anche i **semi** (la libreria dell'account non diventa mai un suo seme). Gli id dei profili sono `nanoid` opachi: l'id speciale `global` non esiste più, e un account nuovo nasce con un profilo «Generale» (`src/models/AddonConfig.js`, `src/models/UserConfig.js`, `src/profile/door.js`, `src/profile/context.js`).
@@ -17,6 +31,8 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 ## [Novembre – Dicembre 2026]
 
 ### Cataloghi in modalità, watchlist disattivabili e ordinamenti coerenti
+
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: `MODI_ABILITATI`, `config.cataloghi[modo]` e `src/profile/modo.js` non esistono più (profili-persone, `profile.catalogs`, tipo `generale | anime | bambini`). Voce storica.
 
 **Manifest (`MODI_ABILITATI=1`).** `config.cataloghi[modo]` è l'unica verità dei cataloghi attivi: il manifest non filtra più gli scaffali hero con i vecchi `selectedPresets` statici (`yaca_mondi_*`) né ricade su «mostra tutte le righe» quando l'intersezione è vuota. Chiave della modalità **assente** = seed di default (watchlist applicabili in testa, scaffali correnti del grafo per slot, preset legacy mappabili); array **vuoto** = niente attivo. Le due ricerche restano fisse in testa, poi l'ordine utente di `cataloghi[modo].ordine`. Le tre watchlist sono voci normali della whitelist (seed in testa, disattivabili e riordinabili). Il primo toggle materializza il seed effettivo e poi applica +/-1 (`src/profile/cataloghiDefault.js`, `src/stremio/manifest.js`, `src/profile/cataloghiEsplora.js`, `src/profile/modo.js`).
 

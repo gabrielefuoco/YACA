@@ -2,6 +2,8 @@
 
 Questo documento descrive l'interfaccia web di YACA com'è implementata in [`frontend/`](../frontend/), come comunica con il backend Express, come viene compilata ed esposta in produzione, e come si comporta quando il backend rallenta o degrada. È rivolto a chi deve modificare la UI, toccare le API consumate dal client o diagnosticare problemi di sessione, salvataggio e deploy.
 
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: il backend non ha più il modello a cinque modalità (`MODI_ABILITATI`, `/api/profilo/modi*`, `config.cataloghi[modo]`, `activeModo`): i profili sono persone, di tipo `generale | anime | bambini`, con cataloghi e cursori propri (`/api/profilo/profili*`, `/api/profilo/cataloghi*`). Il frontend non è stato toccato da quella mappa e conserva ancora il codice delle cinque modalità (`useModoCatalogs.ts`, `activeModo`): la sezione §«Le cinque modalità dell'account» descrive quel codice, non il modello del backend. Il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
+
 ## 1. Stack, versioni reali e sistema visivo
 
 Le dipendenze effettive dichiarate in [`frontend/package.json`](../frontend/package.json#L11-L35) (verificate il 04/12/2026) sono:
@@ -258,6 +260,8 @@ Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/t
 ## 5. Modalità, cursori, creator e contratti UI
 
 ### Le cinque modalità dell'account
+
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: le rotte `/api/profilo/modi*` non esistono più nel backend (i profili sono persone, di tipo `generale | anime | bambini`). Il codice del frontend qui descritto (`useModoCatalogs.ts`, `activeModo`) è ancora quello vecchio: il frontend non è stato toccato da quella mappa. Il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
 
 [`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L57-L71) e [`useModoCatalogs.ts`](../frontend/src/hooks/useModoCatalogs.ts#L10-L209) organizzano la dashboard attorno a cinque modalità mutually-exclusive gestite via `/api/profilo/modi*` e `/api/profilo/cataloghi*`:
 

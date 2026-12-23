@@ -2,6 +2,8 @@
 
 Questo documento descrive l'integrazione tra **YACA** e **Trakt.tv**: autenticazione OAuth Device Code, gestione e rinnovo dei token single-use con failover, sincronizzazione verso la libreria e cataloghi Trakt. È pensato per chi opera sui moduli di autenticazione, libreria o client Trakt (`src/clients/trakt.js`, `src/api/auth/index.js`, `src/library/traktFetchers.js`, `src/library/syncRecommendations.js`).
 
+> **Superata il 23/12/2026** dal ticket 05 della mappa `cura-e-api`: la cronologia è **per profilo** (`context = profileId`) e la sincronizzazione Stremio fa **fan-out** su tutti i profili dell'account. La riga di §6 che citava `'global'` con `MODI_ABILITATI=1` va letta come storia; il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md) e [LIBRARY_MODULE.md](LIBRARY_MODULE.md).
+
 ---
 
 ## 1. Componenti principali
@@ -175,7 +177,7 @@ I fetcher e la riconciliazione incrementale non vivono più in `src/engines/`, m
   2. Scarica in parallelo **40** elementi di cronologia (`fetchRecentHistory(traktToken, traktType, 40, userConfig)`) e **40** valutazioni (`fetchRecentRatings(traktToken, traktType, 40, userConfig)`).
   3. Se entrambi sono vuoti aggiorna `lastUpdated` via `touchTasteProfile` e ritorna `false`; altrimenti passa la lista combinata a `ProfileBuilder.syncUserHistory(userId, context, combined)`.
 - **Cosa scrive `ProfileBuilder.syncUserHistory` ([src/profile/ProfileBuilder.js:87-235](../src/profile/ProfileBuilder.js#L87-L235))**:
-  - Scrive in `WatchHistory` (tramite `scriviBatchCronologia`) su **un solo contesto** deciso da `contestoCronologia(context)` (`'global'` quando `MODI_ABILITATI=1`, altrimenti `context`), evitando il fan-out su più profili.
+  - Scrive in `WatchHistory` (tramite `scriviBatchCronologia`) sul contesto del profilo (`contestoCronologia(profileId)` = l'id del profilo; `'global'` resta solo come ripiego per un chiamante senza profilo). *(La versione precedente di questa riga diceva «un solo contesto, `'global'` quando `MODI_ABILITATI=1`»: superata il 23/12/2026 dal ticket 05 della mappa `cura-e-api`.)*
   - Scarta voci prive di `ids.tmdb`. Mappa le valutazioni Trakt in segnali: `>= 9` → `loved`, `>= 7` → `liked`, `>= 5` → `watched`, `< 5` → `negative`; le voci di cronologia diventano `watched`.
   - **Dedup Stremio-first**: se il documento `WatchHistory` ha già almeno un segnale con `source === 'stremio'` (o prefisso `stremio`), il rating Trakt viene saltato.
   - **Conteggio episodi idempotente**: conta gli episodi distinti presenti nel batch (`season-number`, o `at:<timestamp>` per i film) e aggiorna `episodesWatched` con `$max` (mai `$inc`), così sincronizzazioni ripetute non gonfiano il contatore.

@@ -2,6 +2,8 @@
 
 Questo documento analizza l'architettura dei cataloghi di **YACA**, descrivendo come le richieste provenienti da Stremio vengono validate, instradate alle sei fonti del registro, filtrate, annotate e memorizzate nella cache. È rivolto a chi interviene sul serving (`src/stremio/`), sulla definizione dei cataloghi (`src/catalog/`) o sulle chiavi di cache (`src/cache/`).
 
+> **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: il modello a cinque modalità (`MODI_ABILITATI`, `src/profile/modo.js`, `config.cataloghi[modo]`, `modoAttivo`, `conformeAlModo`) è stato **rimosso** — i profili sono persone, di tipo `generale | anime | bambini`, con i cataloghi attivi sul profilo (`profile.catalogs`, [`src/profile/cataloghiDefault.js`](../src/profile/cataloghiDefault.js)) e la conformità decisa da `conformeAlTipo` ([`src/profile/tipo.js`](../src/profile/tipo.js)); la chiave degli scaffali include l'id dell'istantanea viva quando esiste (ticket 16). Le parti di questo documento che citano le modalità vanno lette come storia: il modello in vigore è in [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
+
 ---
 
 ## 1. Ciclo di Vita di una Richiesta di Catalogo
@@ -38,7 +40,7 @@ graph TD
 |---|---|---|---|
 | 1. Ingresso HTTP | [src/api/stremio.js:128-197](../src/api/stremio.js#L128-L197) | Estrae `type`, `id`, `extra` (`parseExtra` + `req.query`), forza `skip >= 0`, preserva `SORT_ITA`, risolve `userConfig.context` | Prima della cache |
 | 2. Normalizzazione e definizione | [catalogHandler.js:54-117](../src/stremio/catalogHandler.js#L54-L117) | Piegatura `lingua`/`SORT_ITA` su `onlyIta: true`, normalizzazione dell'extra (`lingua` via, `sortBy: 'popularity.desc'` canonico), chiamata `resolveCatalogDefinition` | Prima della cache |
-| 3. Guardie conformità | [catalogHandler.js:122-137](../src/stremio/catalogHandler.js#L122-L137) | Verifica `conformeAlModo` (se `MODI_ABILITATI=1`) e `isCatalogConformant`; su esito negativo esce con `{ metas: [] }` | Prima della cache (non scrive) |
+| 3. Guardie conformità | [catalogHandler.js:135-155](../src/stremio/catalogHandler.js#L135-L155) | Verifica la conformità al tipo del profilo (`conformeAlTipo`, ticket 02 della mappa `cura-e-api`) e `isCatalogConformant`; su esito negativo esce con `{ metas: [] }` | Prima della cache (non scrive) |
 | 4. Lettura cache / bypass | [catalogHandler.js:139-165,325-357](../src/stremio/catalogHandler.js#L139-L165) | Costruisce `catalogDesc` (con `graphVersions` sugli hero), calcola `ttlEffettivo` e legge `cache.leggi` (`catalogRequestCache`). Ricerche e hero con `versioniGrafoIgnote` bypassano la cache | **Scatta la cache L2 (`tmdb_catalog`)** |
 | 5. Dispatch alla fonte | [CatalogRouter.js:20-63](../src/stremio/CatalogRouter.js#L20-L63), [src/ricerca/registry.js:359-406](../src/ricerca/registry.js#L359-L406) | `findSourceForCatalog` seleziona la prima fonte applicabile in `CATALOG_EVALUATION_ORDER` ed esegue `source.serveCatalog` | Dentro `fetchCatalog` (solo su miss/bypass) |
 | 6. Filtri post-fetch e loop `skip` | [catalogHandler.js:176-287](../src/stremio/catalogHandler.js#L176-L287) | Applica `normalizeAnimeMarker`, filtro medium, `kidsMode` e selettori anime (con loop fino a `MAX_PAGES` se `hasPostFetchFilter`), deduplica e taglia `[0, 20]` | Dentro `fetchCatalog` (prima della scrittura) |
@@ -49,7 +51,7 @@ graph TD
 2. **Normalizzazione `SORT_ITA` & Impostazioni ([catalogHandler.js](../src/stremio/catalogHandler.js#L54-L99))**: `linguaSoloIta(extra)` e `sortSoloIta(extra)` convergono su `activeProfileSettings.onlyIta = true` per la singola richiesta. `catalogHandler` consuma `'Solo in italiano'` e normalizza l'extra: via `lingua`, `sortBy: 'popularity.desc'` canonico (salvo un altro ordinamento esplicito), così SQL non riceve `ORDER BY "Solo in italiano"` e `sortBy=Solo in italiano` / `lingua=Solo italiano` producono la stessa chiave di cache.
 3. **Risoluzione della Definizione ([catalogDefinition.js](../src/catalog/catalogDefinition.js#L39-L76))**: `resolveCatalogDefinition(id, userConfig, baseId)` cerca in ordine nei preset di codice (`getPresets()`), nei cataloghi del profilo attivo, in `customCatalogs` e negli scaffali dinamici del grafo (`shelvesList`).
 4. **Guardie di Conformità ([catalogHandler.js](../src/stremio/catalogHandler.js#L122-L137))**:
-   - Se `MODI_ABILITATI=1` (`modoAttivo` valorizzato), verifica `conformeAlModo(daValutare, leve)`.
+   - Se il profilo ha un tipo che restringe l'uscita (per esempio `anime`), verifica la conformità al tipo (`conformeAlTipo`) sulle leve del profilo. *(La riga originale citava `conformeAlModo` con `MODI_ABILITATI=1`: superata il 23/12/2026, ticket 02 della mappa `cura-e-api`.)*
    - Verifica `isCatalogConformant(targetCatalog, activeProfileSettings?.typeSelectors)`.
    - Un catalogo non conforme restituisce immediatamente `{ metas: [] }` (nessun errore 4xx/5xx durante la finestra in cui Stremio conserva il manifest precedente).
 5. **Chiave di Cache & Lettura ([catalogDefinition.js](../src/catalog/catalogDefinition.js#L86-L141), [cache/index.js](../src/cache/index.js#L189-L225))**:
@@ -69,10 +71,10 @@ graph TD
 
 ### 1.1 Il selettore `Solo Anime` / `No Anime`
 
-Un profilo può restringere i **cataloghi di suggerimento** sulla dimensione anime tramite `profile.settings.typeSelectors` (`anime: 'only' | 'exclude' | null`), oppure tramite le leve della modalità attiva quando `MODI_ABILITATI=1` ([src/profile/modo.js:66-72](../src/profile/modo.js#L66-L72)). **Campo assente = nessun vincolo**.
+Un profilo può restringere i **cataloghi di suggerimento** sulla dimensione anime in base al proprio **tipo** (`generale | anime | bambini`: `anime` restringe l'uscita, `bambini` filtra e isola i semi), tramite `conformeAlTipo` ([`src/profile/tipo.js`](../src/profile/tipo.js)). **Campo assente = nessun vincolo**. *(La versione precedente di questa riga citava `profile.settings.typeSelectors` e le leve della «modalità attiva» con `MODI_ABILITATI=1`: superata il 23/12/2026, ticket 02 della mappa `cura-e-api`.)*
 
 > [!NOTE]
-> I selettori `Solo Film` / `Solo Serie` **non esistono più** (ticket 16 di `confini`). I **254 preset** curati (misurato il 04/12/2026) sono già tutti mono-tipo (`155` film, `99` serie). In [catalogKind.js:170-202](../src/catalog/catalogKind.js#L170-L202) `isCatalogConformant` valuta esclusivamente `typeSelectors.anime` (mentre con `MODI_ABILITATI=1` la modalità `film`/`serie` filtra anche il medium tramite `conformeAlModo`).
+> I selettori `Solo Film` / `Solo Serie` **non esistono più** (ticket 16 di `confini`). I **254 preset** curati (misurato il 04/12/2026) sono già tutti mono-tipo (`155` film, `99` serie). In [catalogKind.js:170-202](../src/catalog/catalogKind.js#L170-L202) `isCatalogConformant` valuta esclusivamente `typeSelectors.anime`. Lo stesso vale per il tipo del profilo: `conformeAlTipo` ([`src/profile/tipo.js`](../src/profile/tipo.js)) applica la conformità anime e, se le leve fissassero un medium, il medium.
 
 L'identità di un catalogo (`kind = { mediaSet, anime: 'yes' | 'no' | 'mixed' | 'agnostic' }`) è calcolata da [catalogKind.js](../src/catalog/catalogKind.js#L67-L147):
 - `yaca_search_standard` e `yaca_watchlist_*`: censiti in `FIXED_CATALOGS_REGISTRY` con `alwaysVisible: true` ([catalogKind.js:19-34](../src/catalog/catalogKind.js#L19-L34)). Nel manifest ([manifest.js:169-174, 211-220](../src/stremio/manifest.js#L169-L174)) la **watchlist** segue comunque il selettore `anime` (`yaca_watchlist_anime` su `only`, esclusa su `exclude`).
@@ -191,7 +193,7 @@ Componenti di `params` ([src/cache/index.js:207-221](../src/cache/index.js#L207-
   - `catalogDef`: output di `canonicalCatalogDefinition(catalogMeta)` ([catalogDefinition.js:16-33](../src/catalog/catalogDefinition.js#L16-L33)), che serializza ricorsivamente a chiavi ordinate **l'intero oggetto catalogo** (esclusi solo `_id` e `__v`) — quindi qualsiasi modifica a `name`, `type`, `isAnime`, `where`, `orderBy`, `queries` (comprese le date risolte), `_provider`, `showEpisodeBadge` o `weights` genera una nuova impronta e invalida la cache;
   - `artefatto` e `ricetta` (`graphVersions`, solo per righe hero/scaffali).
 
-Per la chiave delle chiamate `POST /scaffali` al grafo, `buildShelfCacheKey` ([shelfKey.js:82-98](../src/cache/shelfKey.js#L82-L98)) include `CHIAVE_VERSIONE` (`2`), `artefatto|ricetta`, `med`, `cap`, `n`, `modo` (se `MODI_ABILITATI=1`), `opt` (`tono`, `complessita`, `canone`, `kids`) e `semi` normalizzati/ordinati (`k`, `p`, `e`, `m`); il flag derivato `anime` dello scaffale è escluso per evitare ridondanze. La cache in RAM per profilo usa `chiaveCacheScaffali` ([shelfKey.js:113-123](../src/cache/shelfKey.js#L113-L123)).
+Per la chiave delle chiamate `POST /scaffali` al grafo, `buildShelfCacheKey` ([shelfKey.js:88-104](../src/cache/shelfKey.js#L88-L104)) include `CHIAVE_VERSIONE`, `artefatto|ricetta`, `med`, `cap`, `n`, l'id dell'istantanea viva (`ist`, solo quando esiste — ticket 16), `opt` (`tono`, `complessita`, `canone`, `kids`) e `semi` normalizzati/ordinati (`k`, `p`, `e`, `m`); il flag derivato `anime` dello scaffale è escluso per evitare ridondanze. La cache in RAM per profilo usa `chiaveCacheScaffali` ([shelfKey.js:123-127](../src/cache/shelfKey.js#L123-L127)).
 
 ### 4.2 Meccanismi di Protezione
 
@@ -225,5 +227,5 @@ Il segnale italiano ha un'unica sorgente di verità, il file `ita_annotations.js
 * `REDIS_URL`: URL di connessione a Redis per il caching L2 distribuito (default: `redis://127.0.0.1:6379`, [redisClient.js:19](../src/cache/redisClient.js#L19)).
 * `TMDB_API_KEY`: Chiave TMDB usata per l'arricchimento dei dettagli (`getTmdbMetaDetails`) e fallback di risoluzione titolo.
 * `TMDB_DUMP_DIR` / `ITA_ANNOTATIONS_DIR` / `ITA_ANNOTATIONS_PATH`: Percorsi dei parquet locali e del file `ita_annotations.jsonl` (default `/data/tmdb` o `.cache/tmdb`, [itaAnnotations.js:40-49](../src/catalog/itaAnnotations.js#L40-L49)).
-* `MODI_ABILITATI`: Se `'1'`, attiva il modello delle cinque modalità (`generale`, `film`, `serie`, `anime`, `bambini`) su manifest, `catalogHandler` ed Esplora ([src/profile/modo.js:34-48](../src/profile/modo.js#L34-L48)).
+* ~~`MODI_ABILITATI`~~: **rimossa il 23/12/2026** (ticket 02 della mappa `cura-e-api`). Accendeva il modello delle cinque modalità (`generale`, `film`, `serie`, `anime`, `bambini`); oggi il tipo del profilo (`generale | anime | bambini`) è un dato del profilo (`AddonConfig.profiles[].tipo`).
 * `CATALOG_PAGE_SIZE`: Dimensione pagina dei cataloghi (default `20`, [src/config.js:14](../src/config.js#L14)).
