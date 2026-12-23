@@ -76,14 +76,21 @@ jest.mock('../src/models/AgentToken', () => ({
     updateOne: jest.fn()
 }));
 
-jest.mock('../src/library', () => ({
-    semiDi: jest.fn(),
-    cronologiaDi: jest.fn(),
-    getSeedTimestamp: jest.fn(v => {
-        const t = v instanceof Date ? v.getTime() : Date.parse(String(v));
-        return Number.isFinite(t) ? t : 0;
-    })
-}));
+jest.mock('../src/library', () => {
+    // La scala di precedenza e le etichette di provenienza sono le VERE (ticket 22): il
+    // modulo cura le legge dalla porta della libreria, e qui si sostituisce solo la lettura.
+    const segnali = require('../src/library/signals');
+    return {
+        PRECEDENZA_SEGNALE: segnali.PRECEDENZA_SEGNALE,
+        etichettaSorgente: segnali.etichettaSorgente,
+        semiDi: jest.fn(),
+        cronologiaDi: jest.fn(),
+        getSeedTimestamp: jest.fn(v => {
+            const t = v instanceof Date ? v.getTime() : Date.parse(String(v));
+            return Number.isFinite(t) ? t : 0;
+        })
+    };
+});
 
 jest.mock('../src/indice', () => ({
     getById: jest.fn()
@@ -237,23 +244,29 @@ function semiDiProfilo(profileId, medium) {
             movie: {
                 seeds: { 603: 4, 13: 3 },
                 tipi: { 603: 'loved', 13: 'liked' },
+                sorgenti: { 603: 'agent', 13: 'stremio' },
                 ultimaVisione: { 603: Date.parse('2026-12-01T10:00:00.000Z') },
                 plays: { 603: 2 }
             },
             series: {
                 seeds: { 1399: 2 },
                 tipi: { 1399: 'watched' },
+                sorgenti: { 1399: 'stremio' },
                 ultimaVisione: { 1399: Date.parse('2026-12-02T10:00:00.000Z') },
                 plays: { 1399: 1 }
             }
         },
-        p_a2: { movie: { seeds: { 550: 3 }, tipi: { 550: 'liked' } }, series: { seeds: {}, tipi: {} } },
+        p_a2: {
+            movie: { seeds: { 550: 3 }, tipi: { 550: 'liked' }, sorgenti: { 550: 'manuale' } },
+            series: { seeds: {}, tipi: {} }
+        },
         p_b: { movie: { seeds: { 603: 1 }, tipi: { 603: 'watched' } }, series: { seeds: {}, tipi: {} } }
     };
     const dato = (tabella[profileId] || {})[medium] || { seeds: {}, tipi: {} };
     return {
         seeds: new Map(Object.entries(dato.seeds || {})),
         tipi: new Map(Object.entries(dato.tipi || {})),
+        sorgenti: new Map(Object.entries(dato.sorgenti || {})),
         ultimaVisione: new Map(Object.entries(dato.ultimaVisione || {})),
         plays: new Map(Object.entries(dato.plays || {}))
     };
@@ -677,7 +690,7 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
         expect(stato.body.segnaliDopo).toBe(2);
     });
 
-    test('/seeds porta peso e data dalla porta della libreria e il titolo dall\'indice', async () => {
+    test('/seeds porta peso, data e sorgente dalla porta della libreria e il titolo dall\'indice', async () => {
         const res = await richiesta('GET', '/api/agent/v1/seeds?profileId=p_a');
         expect(res.status).toBe(200);
         expect(Object.keys(res.body).sort()).toEqual(['semi', 'versioni']);
@@ -687,10 +700,15 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
             tmdbId: 603,
             titolo: 'Film 603',
             tipo: 'loved',
+            sorgente: 'agent',
             peso: 4,
             at: '2026-12-01T10:00:00.000Z'
         });
-        expect(res.body.semi[2]).toMatchObject({ tmdbId: 1399, titolo: 'Serie 1399', tipo: 'watched' });
+        expect(res.body.semi[1].sorgente).toBe('stremio');
+        expect(res.body.semi[2]).toMatchObject({ tmdbId: 1399, titolo: 'Serie 1399', tipo: 'watched', sorgente: 'stremio' });
+        // Una sorgente non riconosciuta si dichiara `manuale`, non si attribuisce a Stremio.
+        const altro = await richiesta('GET', '/api/agent/v1/seeds?profileId=p_a2');
+        expect(altro.body.semi[0]).toMatchObject({ tmdbId: 550, sorgente: 'manuale' });
         expect(graphClient.scaffali).not.toHaveBeenCalled();
     });
 

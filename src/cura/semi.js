@@ -12,15 +12,16 @@
 const library = require('../library');
 const { nonDisponibile, richiestaNonValida } = require('./errori');
 
-// Stesso ordine di forza di `src/library/seeds.js`: il tipo del seme è il segnale più forte.
-const FORZA_TIPO = Object.freeze({ watched: 0, library: 1, liked: 2, loved: 3 });
+// La forza dei tipi di seme è quella dei segnali: si legge dalla libreria, che ne è la
+// proprietaria (`PRECEDENZA_SEGNALE`, ticket 22), invece di riscriverne una copia.
 
 /**
  * Unisce i semi dei due medium in una mappa per tmdbId.
  *
  * @param {{userId: string, profilo: {id: string, leve?: object}}} params
  * @returns {Promise<Map<string, {tmdbId: number, peso: number, tipo: string,
- *   at: number|null, medium: 'movie'|'series', plays: number}>>}
+ *   sorgente: 'agent'|'stremio'|'manuale', at: number|null, medium: 'movie'|'series',
+ *   plays: number}>>}
  */
 async function raccoltaSemi({ userId, profilo }) {
     const uniti = new Map();
@@ -43,6 +44,11 @@ async function raccoltaSemi({ userId, profilo }) {
 
         const seeds = esito.seeds instanceof Map ? esito.seeds : new Map(Object.entries(esito.seeds || {}));
         const tipi = esito.tipi instanceof Map ? esito.tipi : new Map(Object.entries(esito.tipi || {}));
+        // La sorgente del segnale più forte (ticket 22), con lo stesso ripiego del tipo per
+        // i chiamanti che non la dichiarano: `manuale` = provenienza non riconosciuta.
+        const sorgenti = esito.sorgenti instanceof Map
+            ? esito.sorgenti
+            : new Map(Object.entries(esito.sorgenti || {}));
         const ultimaVisione = esito.ultimaVisione instanceof Map ? esito.ultimaVisione : new Map();
         const plays = esito.plays instanceof Map ? esito.plays : new Map();
 
@@ -51,6 +57,10 @@ async function raccoltaSemi({ userId, profilo }) {
             if (!Number.isFinite(tmdbId) || tmdbId <= 0) continue;
             const chiave = String(tmdbId);
             const tipo = tipi.get(idGrezzo) ?? tipi.get(tmdbId) ?? tipi.get(chiave) ?? 'watched';
+            const sorgente = sorgenti.get(idGrezzo)
+                ?? sorgenti.get(tmdbId)
+                ?? sorgenti.get(chiave)
+                ?? library.etichettaSorgente(null);
             const peso = Number(pesoGrezzo) || 0;
             const atGrezzo = ultimaVisione.get(idGrezzo) ?? ultimaVisione.get(tmdbId) ?? ultimaVisione.get(chiave);
             const at = Number(atGrezzo) > 0 ? Number(atGrezzo) : null;
@@ -62,17 +72,21 @@ async function raccoltaSemi({ userId, profilo }) {
                     tmdbId,
                     peso,
                     tipo,
+                    sorgente,
                     at,
                     medium,
                     plays: Number.isFinite(nPlays) && nPlays >= 0 ? nPlays : 1
                 });
             } else {
-                // Stesso id nei due medium (raro): vince il segnale più forte, il peso maggiore.
-                const tipoVincente = (FORZA_TIPO[tipo] ?? 0) > (FORZA_TIPO[esistente.tipo] ?? 0) ? tipo : esistente.tipo;
+                // Stesso id nei due medium (raro): vince il segnale più forte, il peso maggiore,
+                // e la sorgente viaggia col tipo vincente.
+                const vinceIlNuovo = (library.PRECEDENZA_SEGNALE[tipo] ?? 0)
+                    > (library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0);
                 uniti.set(chiave, {
                     ...esistente,
                     peso: Math.max(esistente.peso, peso),
-                    tipo: tipoVincente,
+                    tipo: vinceIlNuovo ? tipo : esistente.tipo,
+                    sorgente: vinceIlNuovo ? sorgente : esistente.sorgente,
                     at: Math.max(esistente.at || 0, at || 0) || null
                 });
             }
@@ -203,7 +217,6 @@ function mappaSemiDaRighe(righe) {
 }
 
 module.exports = {
-    FORZA_TIPO,
     raccoltaSemi,
     conteggiSemi,
     chiaveDaMedium,

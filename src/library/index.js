@@ -169,6 +169,8 @@ module.exports = {
     SORGENTE_AGENTE: segnali.SORGENTE_AGENTE,
     TIPI_SEGNALE_AGENTE: segnali.TIPI_SEGNALE_AGENTE,
     PRECEDENZA_SEGNALE: segnali.PRECEDENZA_SEGNALE,
+    SORGENTI_PUBBLICHE: segnali.SORGENTI_PUBBLICHE,
+    etichettaSorgente: segnali.etichettaSorgente,
     ErroreSegnale: segnali.ErroreSegnale,
     scriviSegnaleAgente: segnali.scriviSegnaleAgente,
     rimuoviSegnaleAgente: segnali.rimuoviSegnaleAgente,

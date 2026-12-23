@@ -7,6 +7,9 @@
 
 const { WatchHistory, UserLibraryItem } = require('./models');
 const { eVisioneStremio, leggiStatoStremio } = require('./stremioState');
+// La scala di forza dei segnali e le etichette di provenienza sono della libreria
+// (`signals.js`): qui si leggono, non si riscrivono (ticket 22).
+const { PRECEDENZA_SEGNALE, etichettaSorgente } = require('./signals');
 
 const getLibraryModel = () => (UserLibraryItem.getModel && UserLibraryItem.getModel()) || UserLibraryItem;
 const getHistoryModel = () => (WatchHistory.getModel && WatchHistory.getModel()) || WatchHistory;
@@ -42,6 +45,23 @@ function getSeedTimestamp(...values) {
 function keepMostRecentSeed(map, id, at) {
     const previous = map.get(id);
     if (previous === undefined || at > previous) map.set(id, at);
+}
+
+/**
+ * Tiene l'istante più recente di un bucket E la sorgente che lo ha portato (ticket 22):
+ * le due cose viaggiano insieme, altrimenti il tipo verrebbe da un segnale e la
+ * provenienza da un altro. A parità di istante resta la sorgente già registrata.
+ *
+ * @param {Map<string, number>} istanti
+ * @param {Map<string, string>} sorgenti
+ * @param {string} id
+ * @param {number} at
+ * @param {string} sorgente etichetta pubblica (`agent` | `stremio` | `manuale`)
+ */
+function keepMostRecentConSorgente(istanti, sorgenti, id, at, sorgente) {
+    const prima = istanti.get(id);
+    keepMostRecentSeed(istanti, id, at);
+    if (prima === undefined || at > prima) sorgenti.set(id, sorgente);
 }
 
 // Segnaposto che YACA scrive nella libreria per conto dei propri profili: non sono
@@ -304,11 +324,13 @@ async function risolviAddonUuid({ userId, user }) {
  * @param {string} [params.medium] - 'movie' o 'tv'/'series'
  * @param {string} [params.mediaType] - Alias di medium per compatibilità
  * @param {Object} [params.user] - Dati utente opzionali per addonUuid
- * @returns {Promise<{ seeds: Map<string, number>, tipi: Map<string, string>, counts: { loved: number, liked: number, watched: number, library: number }, ultimaVisione: Map<string, number>, plays: Map<string, number>, fuoriCanone: Array<{itemId: string|null, name: string|null, motivo: string}>, conteggiLibreria: { itemLetti: number, nonMappati: number, visioni: number, watchlist: number, fuoriCanone: number } }>}
+ * @returns {Promise<{ seeds: Map<string, number>, tipi: Map<string, string>, sorgenti: Map<string, string>, counts: { loved: number, liked: number, watched: number, library: number }, ultimaVisione: Map<string, number>, plays: Map<string, number>, fuoriCanone: Array<{itemId: string|null, name: string|null, motivo: string}>, conteggiLibreria: { itemLetti: number, nonMappati: number, visioni: number, watchlist: number, fuoriCanone: number } }>}
  * `tipi` (Ticket 17): id -> 'loved' | 'liked' | 'library' | 'watched'. Il tipo e' un DATO, non un
  * numero da indovinare: prima `convertiSemiPerGrafo` lo deduceva dal peso con soglie cablate
  * (`w >= 4 -> loved`), che e' la ragione per cui il ticket 02 ha dovuto smettere di mandare il peso.
- * Se un id riceve piu' segnali vince il piu' forte (loved > liked > library > watched).
+ * Se un id riceve piu' segnali vince il piu' forte (`PRECEDENZA_SEGNALE`).
+ * `sorgenti` (Ticket 22): id -> 'agent' | 'stremio' | 'manuale', la provenienza del segnale più
+ * forte (lo stesso che ha dato `tipi` e peso).
  * ultimaVisione: Map<id string, timestamp ms> dell'ULTIMA VISIONE, fonte WatchHistory
  * (lastWatchedAt / signals[].at / createdAt / daysAgo). Solo i segnali di visione
  * (watched/liked/loved): un'aggiunta in libreria non e' una visione. Data mancante => assente.
@@ -324,6 +346,14 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
         watched: new Map(),
         library: new Map()
     };
+    // Per ogni bucket, la sorgente del segnale che ha vinto l'istante (ticket 22): la
+    // provenienza del seme è quella del segnale più forte, lo stesso che dà tipo e peso.
+    const sorgentiPerTipo = {
+        loved: new Map(),
+        liked: new Map(),
+        watched: new Map(),
+        library: new Map()
+    };
     const ultimaVisione = new Map();
     const plays = new Map();
 
@@ -334,6 +364,7 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
             return {
                 seeds: new Map(),
                 tipi: new Map(),
+                sorgenti: new Map(),
                 counts: { loved: 0, liked: 0, watched: 0, library: 0 },
                 ultimaVisione: new Map(),
                 plays: new Map(),
@@ -370,7 +401,13 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
             if (!bucket) continue;
             const signalAt = getSeedTimestamp(signal.at)
                 || (typeof signal.daysAgo === 'number' ? Date.now() - signal.daysAgo * 86400000 : 0);
-            keepMostRecentSeed(bucket, id, signalAt || fallbackAt);
+            keepMostRecentConSorgente(
+                bucket,
+                sorgentiPerTipo[signal.type],
+                id,
+                signalAt || fallbackAt,
+                etichettaSorgente(signal.source || doc.source)
+            );
             if (SIGNALI_VISIONE.has(signal?.type)) {
                 // L'età di una visione viene SOLO dalla data di un segnale di visione. Non da
                 // `lastWatchedAt`, che è un riassunto scritto da chi sincronizza e può essere
@@ -415,7 +452,14 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
                     if (toSeedMediaType(visione.tipo) !== targetType) continue;
                     const id = normalizeSeedId(visione.tmdbId);
                     if (!id) continue;
-                    keepMostRecentSeed(buckets.watched, id, Number(visione.at) || 0);
+                    // La libreria dell'account è di Stremio: un fatto letto da lì viene da lì.
+                    keepMostRecentConSorgente(
+                        buckets.watched,
+                        sorgentiPerTipo.watched,
+                        id,
+                        Number(visione.at) || 0,
+                        'stremio'
+                    );
                     // La data è quella che Stremio dichiara (`state.lastWatched`): se non
                     // c'è, l'id resta un seme ma senza età — una data non si inventa.
                     if (Number(visione.at) > 0) keepMostRecentSeed(ultimaVisione, id, Number(visione.at));
@@ -431,7 +475,13 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
                     if (toSeedMediaType(aggiunta.tipo) !== targetType) continue;
                     const id = normalizeSeedId(aggiunta.tmdbId);
                     if (!id) continue;
-                    keepMostRecentSeed(buckets.library, id, aggiunta.at || 0);
+                    keepMostRecentConSorgente(
+                        buckets.library,
+                        sorgentiPerTipo.library,
+                        id,
+                        aggiunta.at || 0,
+                        'stremio'
+                    );
                 }
 
                 if (letturaLibreria.fuoriCanone.length > 0) {
@@ -449,13 +499,18 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
 
     const seeds = new Map();
     const tipi = new Map();
+    // La sorgente del seme segue il tipo vincente: stesso segnale, stessa riga di risposta.
+    const sorgenti = new Map();
     const counts = { loved: 0, liked: 0, watched: 0, library: 0 };
-    // Il tipo viaggia col seme (Ticket 17). Fra piu' segnali vince il piu' forte: loved > liked >
-    // library > watched. `watched` e' il piu' debole ma resta il default quando non c'e' altro.
-    const FORZA_TIPO = { watched: 0, library: 1, liked: 2, loved: 3 };
+    // Il tipo viaggia col seme (Ticket 17). Fra piu' segnali vince il piu' forte secondo
+    // `PRECEDENZA_SEGNALE` (ticket 22). `watched` e' il piu' debole ma resta il default
+    // quando non c'e' altro.
     const registraTipo = (id, tipo) => {
         const attuale = tipi.get(id);
-        if (!attuale || (FORZA_TIPO[tipo] ?? 0) > (FORZA_TIPO[attuale] ?? 0)) tipi.set(id, tipo);
+        if (!attuale || (PRECEDENZA_SEGNALE[tipo] ?? 0) > (PRECEDENZA_SEGNALE[attuale] ?? 0)) {
+            tipi.set(id, tipo);
+            sorgenti.set(id, sorgentiPerTipo[tipo].get(id) || etichettaSorgente(null));
+        }
     };
     const now = Date.now();
     for (const [type, bucket] of Object.entries(buckets)) {
@@ -482,6 +537,7 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
     return {
         seeds,
         tipi,
+        sorgenti,
         counts,
         ultimaVisione,
         plays,
