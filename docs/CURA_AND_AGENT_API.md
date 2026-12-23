@@ -77,6 +77,9 @@ cerca l'account YACA esistente e conia un token proprietario (`crypto.randomByte
   si salva solo `sha256(token)` con `{ tokenHash, userId, label, createdAt, lastUsedAt, revokedAt }`.
 - La password di Stremio non entra mai in YACA.
 
+> **Nota sulla porta**: gli esempi usano `http://localhost:7860` (la porta di `docker-compose.yml`);
+> in locale la porta è quella impostata in `PORT` nel proprio `.env` (es. `7000`).
+
 ```bash
 curl -sS -X POST http://localhost:7860/api/agent/v1/auth \
   -H 'Content-Type: application/json' \
@@ -246,8 +249,17 @@ oppure cookie `yaca_session`).
 - **Intestazione `versioni`**: le rotte di cura, compilazione, lettura e spiegazione
   restituiscono in testa `versioni: { artefatto, ricetta }` (i nomi veri del `/health` del
   grafo), più `istantanea` (l'id della viva) quando esiste
-  ([`src/cura/versioni.js:15-23`](../src/cura/versioni.js#L15-L23)). Le rotte `/auth`,
-  `/auth/revoke` e `/signals` non includono `versioni`.
+  ([`src/cura/versioni.js:15-23`](../src/cura/versioni.js#L15-L23)). Finché non esiste
+  almeno un'istantanea salvata in Mongo, `artefatto` e `ricetta` sono **`null`** (il percorso
+  di lettura non chiama il motore), e il campo `istantanea` è assente:
+
+  ```json
+  { "artefatto": null, "ricetta": null }
+  ```
+
+  Fa eccezione `GET /neighbors`, che non dipende dall'istantanea e legge le versioni di
+  `/health` da `graphClient` (cache in RAM, con recupero a richiesta se la cache è vuota).
+  Le rotte `/auth`, `/auth/revoke` e `/signals` non includono `versioni`.
 
 ### 4.1 `POST /api/agent/v1/auth`
 
@@ -343,7 +355,7 @@ decrescente ([`src/cura/letture.js:136-179`](../src/cura/letture.js#L136-L179)).
 | `semi[].titolo` | string \| null | Titolo dall'indice (o `null` se assente) |
 | `semi[].tipo` | string | `loved` \| `liked` \| `watched` \| `library` (il più forte per quel titolo) |
 | `semi[].sorgente` | string | `agent` \| `stremio` \| `manuale` (provenienza del segnale vincente) |
-| `semi[].peso` | number | Peso arrotondato a 4 decimali |
+| `semi[].peso` | number | Peso del segnale nella libreria, arrotondato a 4 decimali: `loved` = `4`, `liked` = `3`, `library` = `1`, `watched` = `max(0.20, 0.5^(giorni/60))` dalla data del segnale (senza data ⇒ `0.20`). **Attenzione**: è un peso diverso dal campo `peso` di `/explain` (che è il peso del seme calcolato dal motore da `plays`/`eta`) |
 | `semi[].at` | string \| null | Data ISO 8601 o `null` se assente |
 
 ```json
@@ -355,7 +367,7 @@ decrescente ([`src/cura/letture.js:136-179`](../src/cura/letture.js#L136-L179)).
       "titolo": "Matrix",
       "tipo": "loved",
       "sorgente": "agent",
-      "peso": 1.0,
+      "peso": 4,
       "at": "2026-12-20T18:30:00.000Z"
     }
   ]
@@ -392,7 +404,7 @@ istantanea viva risponde `righe: []` (nessun 404). Non chiama il motore.
 | `righe[].stato` | string | `'accesa'` \| `'spenta'` |
 | `righe[].medium` | string | `'movie'` \| `'series'` |
 | `righe[].semi` | number[] | `tmdbId` dei semi della riga (senza il campo interno `semiChiavi`) |
-| `righe[].titoli` | array | Oggetti titolo così come restituiti dal motore |
+| `righe[].titoli` | array | Oggetti titolo così come restituiti dal motore (`{ key, tmdbId, medium, punteggio, anime }`; **non** contiene `titolo`) |
 
 ```json
 {
@@ -408,7 +420,7 @@ istantanea viva risponde `righe: []` (nessun 404). Non chiama il motore.
       "medium": "movie",
       "semi": [603, 9297],
       "titoli": [
-        { "tmdbId": 13, "medium": "movie", "titolo": "Forrest Gump" }
+        { "key": "movie:863", "tmdbId": 863, "medium": "movie", "punteggio": 0.019593, "anime": false }
       ]
     }
   ]
@@ -522,7 +534,7 @@ motore e mettendo online la nuova istantanea. Il dettaglio del ciclo di vita è 
       "stato": "accesa",
       "medium": "movie",
       "semi": [603, 1399],
-      "titoli": [ { "tmdbId": 62, "medium": "movie", "titolo": "2001: Odissea nello spazio" } ]
+      "titoli": [ { "key": "movie:62", "tmdbId": 62, "medium": "movie", "punteggio": 0.024118, "anime": false } ]
     }
   ]
 }
@@ -727,7 +739,7 @@ Medium e titoli sia dei semi sia del candidato sono risolti dall'indice esistent
 | `contributi` | array | Ordinato per `contributo` decrescente |
 | `contributi[].tmdbId` | number | Id TMDB del seme |
 | `contributi[].titolo` | string \| null | Titolo dall'indice |
-| `contributi[].peso` | number | Peso assegnato dal motore (`pesi_semi`) |
+| `contributi[].peso` | number | Peso assegnato dal motore (`pesi_semi`, da `plays`/`eta`; diverso dal `peso` dei segnali in `/seeds`) |
 | `contributi[].attivazione` | number | PPR del seme **da solo** sul candidato (somma 1) |
 | `contributi[].contributo` | number | `(peso / Σ pesi) * attivazione` |
 
@@ -768,7 +780,7 @@ motore (lettura diretta della matrice precalcolata `vicini-top100.npz`).
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta }` |
+| `versioni` | object | `{ artefatto, ricetta }` — **le stesse versioni di `/health`** viste in `/state` (lette dalla cache di `graphClient`, con recupero a richiesta se vuota), **non** quelle dell'artefatto vicini (`POST /vicini` espone hash diversi a 16 hex) |
 | `titoli` | array | Vicini ordinati come restituiti dal motore |
 | `titoli[].tmdbId` | number | Id TMDB del vicino |
 | `titoli[].titolo` | string \| null | Titolo dall'indice |
@@ -900,6 +912,15 @@ accettata in scrittura è strutturalmente identica a quella compilata.
    `{ riga: rowId, nome, semi: ["movie:603", ...] }`.
 5. **Controlli finali**: nessun seme può apparire in due gruppi dichiarati; ogni riga
    dichiarata ha tra `1` e `20` semi; il totale delle righe non supera `24`.
+
+   - `riga.unisci`, `riga.sposta`, `riga.separa` e `riga.togli` su una riga del motore
+     richiedono che quella riga esista nell'**istantanea viva**; altrimenti `PUT /cure`
+     risponde `400 richiesta_non_valida`, es.:
+     `«Riga sconosciuta per riga.unisci: yaca_680_movie.»`
+     ([`src/cura/risoluzione.js:138-144`](../src/cura/risoluzione.js#L138-L144)).
+   - Se uno stesso seme finisce in due righe dichiarate: `400 richiesta_non_valida`, es.:
+     `«Il seme movie:603 compare in due righe dichiarate: r_a e r_b.»`
+     ([`src/cura/risoluzione.js:306-315`](../src/cura/risoluzione.js#L306-L315)).
 
 ### Esempio di `PUT /cure` con più operazioni
 
