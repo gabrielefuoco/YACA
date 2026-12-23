@@ -1,0 +1,302 @@
+/**
+ * src/cura/operazioni.js
+ *
+ * LA LISTA CHIUSA DELLE OPERAZIONI DELLA CURA (ticket 12 §2) e la sua validazione
+ * strutturale (ticket 15).
+ *
+ * Perché una lista chiusa: la cura è il linguaggio con cui un agente scrive la home. Ogni
+ * operazione in più è una superficie che qualcuno deve capire, validare e compilare; qui
+ * c'è il minimo che serve alla prima versione, e nient'altro. La forma di ogni operazione
+ * è `{ op: 'riga.rinomina', … }` — il campo discriminante è `op` (scelta nostra, il ticket
+ * non lo nominava).
+ *
+ * Le macro (`riga.sposta`, `riga.unisci`, `riga.separa`) non chiedono niente di nuovo al
+ * motore: si risolvono in gruppi dichiarati (ticket 10) usando i semi dell'istantanea viva.
+ */
+const { nanoid } = require('nanoid');
+const { LIMITI } = require('./limiti');
+const { richiestaNonValida } = require('./errori');
+
+const OPERAZIONI_AMMESSE = Object.freeze([
+    'riga.rinomina',
+    'riga.stato',
+    'riga.ordina',
+    'riga.aggiungi',
+    'riga.togli',
+    'riga.semi',
+    'riga.sposta',
+    'riga.unisci',
+    'riga.separa',
+    'cura.svuota'
+]);
+const OPERAZIONI_SET = new Set(OPERAZIONI_AMMESSE);
+
+const CAMPI_PER_OPERAZIONE = Object.freeze({
+    'riga.rinomina': ['op', 'rowId', 'nome'],
+    'riga.stato': ['op', 'rowId', 'acceso'],
+    'riga.ordina': ['op', 'ids'],
+    'riga.aggiungi': ['op', 'rowId', 'nome', 'semi'],
+    'riga.togli': ['op', 'rowId'],
+    'riga.semi': ['op', 'rowId', 'aggiungi', 'togli'],
+    'riga.sposta': ['op', 'seme', 'da', 'a'],
+    'riga.unisci': ['op', 'righe', 'nome'],
+    'riga.separa': ['op', 'rowId', 'nome', 'semi'],
+    'cura.svuota': ['op']
+});
+
+const ID_AGENTE = /^r_[A-Za-z0-9_-]{1,64}$/;
+
+function lunghezzaCaratteri(valore) {
+    return Array.from(String(valore)).length;
+}
+
+function validaNome(valore, campo = 'nome') {
+    if (typeof valore !== 'string' || !valore.trim()) {
+        throw richiestaNonValida(`Il campo \`${campo}\` deve essere una stringa non vuota.`);
+    }
+    const pulito = valore.trim();
+    if (lunghezzaCaratteri(pulito) > LIMITI.NOME_RIGA_MAX) {
+        throw richiestaNonValida(
+            `Il campo \`${campo}\` supera il limite di ${LIMITI.NOME_RIGA_MAX} caratteri.`
+        );
+    }
+    return pulito;
+}
+
+function validaRowId(valore, campo = 'rowId') {
+    if (typeof valore !== 'string' || !valore.trim()) {
+        throw richiestaNonValida(`Il campo \`${campo}\` deve essere un id di riga non vuoto.`);
+    }
+    const pulito = valore.trim();
+    if (pulito.length > 256) {
+        throw richiestaNonValida(`Il campo \`${campo}\` è troppo lungo.`);
+    }
+    return pulito;
+}
+
+function validaSeme(valore) {
+    const numero = typeof valore === 'string' && /^\d+$/.test(valore.trim())
+        ? Number(valore.trim())
+        : valore;
+    if (typeof numero !== 'number' || !Number.isInteger(numero) || numero <= 0) {
+        throw richiestaNonValida('Un seme deve essere un tmdbId intero positivo.');
+    }
+    return numero;
+}
+
+function validaListaSemi(valore, campo) {
+    if (!Array.isArray(valore) || valore.length === 0) {
+        throw richiestaNonValida(`Il campo \`${campo}\` deve essere una lista non vuota di tmdbId.`);
+    }
+    if (valore.length > LIMITI.SEMI_PER_RIGA_MAX) {
+        throw richiestaNonValida(
+            `Il campo \`${campo}\` supera il limite di ${LIMITI.SEMI_PER_RIGA_MAX} semi per riga.`
+        );
+    }
+    const normalizzati = valore.map(validaSeme);
+    const visti = new Set();
+    for (const seme of normalizzati) {
+        if (visti.has(seme)) {
+            throw richiestaNonValida(`Il campo \`${campo}\` contiene il seme duplicato ${seme}.`);
+        }
+        visti.add(seme);
+    }
+    return normalizzati;
+}
+
+function campiSconosciuti(op, ammessi) {
+    return Object.keys(op).filter(k => !ammessi.includes(k));
+}
+
+function validaOperazioneGrezza(op, indice) {
+    if (!op || typeof op !== 'object' || Array.isArray(op)) {
+        throw richiestaNonValida(`L'operazione ${indice + 1} deve essere un oggetto.`);
+    }
+    if (typeof op.op !== 'string' || !OPERAZIONI_SET.has(op.op)) {
+        throw richiestaNonValida(
+            `Operazione ${indice + 1} sconosciuta: ${op.op === undefined ? '(assente)' : String(op.op)}. ` +
+            `Ammesse: ${OPERAZIONI_AMMESSE.join(', ')}.`
+        );
+    }
+    const sconosciuti = campiSconosciuti(op, CAMPI_PER_OPERAZIONE[op.op]);
+    if (sconosciuti.length > 0) {
+        throw richiestaNonValida(
+            `L'operazione ${op.op} non ammette il campo \`${sconosciuti[0]}\`.`
+        );
+    }
+}
+
+/**
+ * Valida la struttura e normalizza le operazioni (trim, numeri, rowId generati).
+ * Non guarda ancora le righe esistenti: quello è il mestiere di `risoluzione.js`.
+ *
+ * @param {*} operazioni
+ * @returns {Array<object>} operazioni normalizzate (con rowId generati dove mancava)
+ */
+function validaOperazioniStruttura(operazioni) {
+    if (!Array.isArray(operazioni)) {
+        throw richiestaNonValida('Il campo `operazioni` deve essere una lista.');
+    }
+    if (operazioni.length > LIMITI.OPERAZIONI_PER_RICHIESTA_MAX) {
+        throw richiestaNonValida(
+            `La richiesta supera il limite di ${LIMITI.OPERAZIONI_PER_RICHIESTA_MAX} operazioni.`
+        );
+    }
+    if (operazioni.some(o => o && o.op === 'cura.svuota') && operazioni.length > 1) {
+        throw richiestaNonValida('`cura.svuota` deve essere l\'unica operazione della richiesta.');
+    }
+
+    const uscite = [];
+    const rowIdAggiunti = new Set();
+    for (let i = 0; i < operazioni.length; i += 1) {
+        const op = operazioni[i];
+        validaOperazioneGrezza(op, i);
+
+        switch (op.op) {
+            case 'cura.svuota':
+                uscite.push({ op: 'cura.svuota' });
+                break;
+            case 'riga.rinomina':
+                uscite.push({
+                    op: op.op,
+                    rowId: validaRowId(op.rowId),
+                    nome: validaNome(op.nome)
+                });
+                break;
+            case 'riga.stato':
+                if (typeof op.acceso !== 'boolean') {
+                    throw richiestaNonValida('Il campo `acceso` deve essere booleano (true/false).');
+                }
+                uscite.push({ op: op.op, rowId: validaRowId(op.rowId), acceso: op.acceso });
+                break;
+            case 'riga.ordina': {
+                if (!Array.isArray(op.ids)) {
+                    throw richiestaNonValida('Il campo `ids` deve essere una lista di id di riga.');
+                }
+                if (op.ids.length > LIMITI.RIGHE_PER_PROFILO) {
+                    throw richiestaNonValida(
+                        `Il campo \`ids\` supera il limite di ${LIMITI.RIGHE_PER_PROFILO} righe per profilo.`
+                    );
+                }
+                const ids = op.ids.map(validaRowId);
+                const visti = new Set();
+                for (const id of ids) {
+                    if (visti.has(id)) {
+                        throw richiestaNonValida(`Il campo \`ids\` contiene la riga duplicata ${id}.`);
+                    }
+                    visti.add(id);
+                }
+                uscite.push({ op: op.op, ids });
+                break;
+            }
+            case 'riga.aggiungi': {
+                let rowId = op.rowId;
+                if (rowId === undefined || rowId === null) {
+                    do {
+                        rowId = `r_${nanoid(10)}`;
+                    } while (rowIdAggiunti.has(rowId));
+                } else {
+                    rowId = validaRowId(rowId);
+                    if (!ID_AGENTE.test(rowId)) {
+                        throw richiestaNonValida(
+                            'Il `rowId` di una riga aggiunta dalla cura deve avere la forma `r_<nanoid>`.'
+                        );
+                    }
+                }
+                if (rowIdAggiunti.has(rowId)) {
+                    throw richiestaNonValida(`Il rowId ${rowId} è già usato da un'altra riga aggiunta.`);
+                }
+                rowIdAggiunti.add(rowId);
+                uscite.push({
+                    op: op.op,
+                    rowId,
+                    nome: validaNome(op.nome),
+                    semi: validaListaSemi(op.semi, 'semi')
+                });
+                break;
+            }
+            case 'riga.togli':
+                uscite.push({ op: op.op, rowId: validaRowId(op.rowId) });
+                break;
+            case 'riga.semi': {
+                const haAggiungi = op.aggiungi !== undefined;
+                const haTogli = op.togli !== undefined;
+                if (!haAggiungi && !haTogli) {
+                    throw richiestaNonValida('`riga.semi` richiede almeno un campo fra `aggiungi` e `togli`.');
+                }
+                const aggiungi = haAggiungi ? validaListaSemi(op.aggiungi, 'aggiungi') : [];
+                const togli = haTogli ? validaListaSemi(op.togli, 'togli') : [];
+                if (aggiungi.length === 0 && togli.length === 0) {
+                    throw richiestaNonValida('`riga.semi` richiede almeno un seme da aggiungere o togliere.');
+                }
+                uscite.push({ op: op.op, rowId: validaRowId(op.rowId), aggiungi, togli });
+                break;
+            }
+            case 'riga.sposta': {
+                const da = validaRowId(op.da, 'da');
+                const a = validaRowId(op.a, 'a');
+                if (da === a) {
+                    throw richiestaNonValida('`riga.sposta` richiede due righe diverse (`da` e `a`).');
+                }
+                uscite.push({ op: op.op, seme: validaSeme(op.seme), da, a });
+                break;
+            }
+            case 'riga.unisci': {
+                if (!Array.isArray(op.righe) || op.righe.length !== 2) {
+                    throw richiestaNonValida('`riga.unisci` richiede esattamente due id in `righe`.');
+                }
+                const righe = op.righe.map(validaRowId);
+                if (righe[0] === righe[1]) {
+                    throw richiestaNonValida('`riga.unisci` richiede due righe diverse.');
+                }
+                uscite.push({
+                    op: op.op,
+                    righe,
+                    nome: validaNome(op.nome)
+                });
+                break;
+            }
+            case 'riga.separa':
+                uscite.push({
+                    op: op.op,
+                    rowId: validaRowId(op.rowId),
+                    nome: validaNome(op.nome),
+                    semi: validaListaSemi(op.semi, 'semi')
+                });
+                break;
+            default:
+                throw richiestaNonValida('Operazione non gestita.');
+        }
+    }
+    return uscite;
+}
+
+/**
+ * Tutti i tmdbId esplicitamente nominati dalle operazioni: sono i soli che vanno verificati
+ * contro l'indice in fase di scrittura.
+ */
+function raccogliSemiDalleOperazioni(operazioni) {
+    const ids = new Set();
+    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+        if (op.op === 'riga.aggiungi' || op.op === 'riga.separa') {
+            for (const s of op.semi || []) ids.add(Number(s));
+        } else if (op.op === 'riga.semi') {
+            for (const s of [...(op.aggiungi || []), ...(op.togli || [])]) ids.add(Number(s));
+        } else if (op.op === 'riga.sposta') {
+            ids.add(Number(op.seme));
+        }
+    }
+    return ids;
+}
+
+module.exports = {
+    OPERAZIONI_AMMESSE,
+    CAMPI_PER_OPERAZIONE,
+    validaOperazioniStruttura,
+    raccogliSemiDalleOperazioni,
+    validaNome,
+    validaRowId,
+    validaSeme,
+    validaListaSemi,
+    ID_AGENTE
+};
