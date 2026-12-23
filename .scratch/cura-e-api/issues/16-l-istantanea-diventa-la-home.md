@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 14
 
@@ -33,3 +33,27 @@ viva, **non deve chiamarlo**.
 
 Test del pool con motore finto (non chiamato quando l'istantanea c'è); test di regressione sul
 profilo non curato: stessa impronta di oggi.
+
+## Esito
+
+Fatto. Con `AGENT_API=on` e un'istantanea viva per il profilo, `src/pool` serve **le righe
+dell'istantanea** e non chiama più il motore sul percorso di lettura.
+
+- `src/cura/index.js` espone `istantaneaViva({ userId, profileId })`: legge dal modello
+  dell'istantanea viva, restituisce le righe ordinate (solo `esito: 'ok'`; `null` se manca).
+- `src/pool/istantanea.js` concentra la regola: flag `AGENT_API`, righe accese (`stato !==
+  'spenta'`), righe con almeno un titolo, ordine `ordine`, medium della riga. Scelta nostra:
+  una riga **spenta** non si serve né si dichiara (resta visibile in `/state`).
+- `righeDelGrafo` (`src/pool/index.js`): se c'è l'istantanea viva, popola `assigned[catalog_id]`
+  per tutte le righe servibili (mappando i titoli sul medium della riga, non su quello della
+  richiesta), mette `sharedState.shelves` nell'ordine dato e non chiama `graphClient.scaffali`
+  (né `library.semiDi`). `getHeroPool` salta anche il decadimento/alpha del giorno: la home
+  curata resta ferma. Senza istantanea, o con `AGENT_API` spento, il percorso è quello di oggi.
+- Cache: `chiaveCacheScaffali(base, istantanea)` aggiunge `::<id>` solo quando l'id esiste;
+  `buildShelfCacheKey` già includeva `istantanea` (usato nei test); `toHeroDesc` /
+  `buildSharedHeroCacheKey` / `cache.deriva('heroes')` includono l'id dell'istantanea come
+  suffisso `_ist_<id>` solo quando c'è; la RAM degli scaffali salva l'istantanea sotto la
+  chiave col suo id, raggruppando per medium.
+- Test: `tests/istantaneaHomePool.test.js` (motore non chiamato, assigned/sharedState dalle
+  righe, medium giusto, niente decadimento; profilo senza istantanea e flag spento con la
+  stessa impronta di oggi; nuova istantanea ⇒ nuova chiave e nuova voce in RAM).

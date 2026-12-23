@@ -111,12 +111,19 @@ function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, istantane
  * lo stesso `userId`; ora ogni profilo ha il suo id opaco, quindi due profili dello
  * stesso account non si scambiano più le righe per costruzione (ticket 05).
  *
+ * Ticket 16: quando esiste un'istantanea viva (e solo con `AGENT_API=on`, decide il
+ * chiamante) il suo id entra nella chiave. Così una nuova compilazione non riusa le
+ * righe vecchie, e i profili senza istantanea restano sulla chiave di sempre: nessuna
+ * invalidazione globale per gli altri.
+ *
  * @param {string|null} base id del profilo
+ * @param {string|{id?: string}|null} [istantanea] id (o documento) dell'istantanea viva
  * @returns {string|null}
  */
-function chiaveCacheScaffali(base) {
+function chiaveCacheScaffali(base, istantanea = null) {
     if (!base) return null;
-    return String(base);
+    const idIst = istantanea && typeof istantanea === 'object' ? istantanea.id : istantanea;
+    return idIst ? `${String(base)}::${String(idIst)}` : String(base);
 }
 
 module.exports = {

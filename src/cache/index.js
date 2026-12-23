@@ -133,7 +133,13 @@ function deriva(descrizione) {
                 shelvesSuffix = `_sh_${crypto.createHash('md5').update(shelfSig).digest('hex').slice(0, 8)}`;
             }
 
-            chiave = `${utente}_${profilo}_heroes_${vNorm}${gSuffix}_${media}${kidsSuffix}${animeSuffix}${sliderSuffix}${shelvesSuffix}`;
+            // Ticket 16: l'id dell'istantanea viva entra nella chiave solo quando esiste
+            // (il chiamante lo passa solo con `AGENT_API=on`). Senza, la chiave di oggi
+            // resta identica byte per byte.
+            const istantanea = varia.istantanea ?? invalida.istantanea;
+            const istSuffix = istantanea ? `_ist_${String(istantanea)}` : '';
+
+            chiave = `${utente}_${profilo}_heroes_${vNorm}${gSuffix}_${media}${kidsSuffix}${animeSuffix}${sliderSuffix}${istSuffix}${shelvesSuffix}`;
             break;
         }
 
@@ -215,6 +221,7 @@ function deriva(descrizione) {
                 landscape: Boolean(varia.landscape),
                 ...(slCat ? { slider: slCat } : {}),
                 ...(varia.onlyIta ? { onlyIta: true } : {}),
+                ...(varia.istantanea ? { istantanea: String(varia.istantanea) } : {}),
                 badgeV,
                 ...(artefatto ? { artefatto } : {}),
                 ...(ricetta ? { ricetta } : {})
