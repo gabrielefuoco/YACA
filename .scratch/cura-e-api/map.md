@@ -81,7 +81,7 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
   documento per (titolo, profilo) e contatori `$max`. Trakt fuori dal progetto. *(ticket 01)*
 - **`/state` è compatto con conteggi**: profilo, semi per segnale più forte, righe con
   nome/ordine/stato/origine, cura, compilata, `segnaliDopo` come **numero**. Nomi in italiano.
-  *(ticket 09)*
+  *(forma: ticket 09; costruzione: ticket 21, con `/seeds` e `/rows`)*
 - **Il motore riceve `gruppi` su `POST /scaffali`**: `{riga, nome, semi: [chiavi]}`; i semi
   dichiarati **escono dal clustering automatico**; `catalog_id = yaca_<riga>_<medium>`; le righe
   dichiarate stanno **sopra** il budget `n`; senza `gruppi` tutto identico. *(ticket 10)*
