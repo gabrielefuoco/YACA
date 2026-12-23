@@ -25,6 +25,7 @@ const { risolviProfiloAttivo, profiliDi, contestoDi } = require('../../profile')
 const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/sessione');
 const cura = require('../../cura');
 const library = require('../../library');
+const graphClient = require('../../clients/graphClient');
 
 const router = express.Router();
 
@@ -339,9 +340,303 @@ async function segnaliDeleteHandler(req, res) {
 router.post('/signals', richiedeSessione, eseguiRottaSegnale(segnaliPostHandler));
 router.delete('/signals', richiedeSessione, eseguiRottaSegnale(segnaliDeleteHandler));
 
+/**
+ * Le rotte delle spiegazioni (ticket 23): `POST /explain` e `GET /neighbors`.
+ *
+ * **Perché esistono.** Rispondono alle due domande dell'agente in chat: «perché questo titolo
+ * è in questa riga?» (contributi PPR per seme da `POST /spiegazione`, ticket 19) e «chi
+ * somiglia a questo titolo?» (lettura diretta da `POST /vicini`). Nessuna seconda camminata
+ * sul grafo, nessun sidecar di canali: i semi della riga si leggono dalla porta di `src/cura`,
+ * medium e titoli dall'indice esistente.
+ */
+const NEIGHBORS_K_DEFAULT = 20;
+// Il tetto rispecchia la matrice precalcolata `vicini-top100.npz` del motore.
+const NEIGHBORS_K_MAX = 100;
+
+function parseTmdbId(valore) {
+    if (valore === undefined || valore === null || valore === '') return null;
+    const numero = Number(valore);
+    return Number.isInteger(numero) && numero > 0 ? numero : null;
+}
+
+function normalizzaMedium(valore) {
+    if (valore === undefined || valore === null || valore === '') return null;
+    const pulito = String(valore).trim().toLowerCase();
+    if (pulito === 'movie') return 'movie';
+    if (pulito === 'series' || pulito === 'tv') return 'series';
+    return undefined;
+}
+
+function estraiTitolo(riga) {
+    return riga?.title || riga?.name || riga?.original_title || riga?.original_name || null;
+}
+
+function caricaIndice() {
+    try {
+        const indice = require('../../indice');
+        return indice && typeof indice.getById === 'function' ? indice : null;
+    } catch (_err) {
+        return null;
+    }
+}
+
+async function cercaInIndice(indice, tmdbId, mediumRichiesto) {
+    if (!indice) return null;
+    const tipi = mediumRichiesto === 'series'
+        ? ['tv']
+        : mediumRichiesto === 'movie'
+            ? ['movie']
+            : ['movie', 'tv'];
+
+    for (const tipo of tipi) {
+        try {
+            const riga = await indice.getById(tmdbId, tipo);
+            if (riga) {
+                return {
+                    medium: tipo === 'tv' ? 'series' : 'movie',
+                    titolo: estraiTitolo(riga),
+                    riga
+                };
+            }
+        } catch (_err) {
+            return null;
+        }
+    }
+    return null;
+}
+
+function versioniRisposta(versioniMotore, istantaneaId = null) {
+    const versioni = {
+        artefatto: versioniMotore?.artefatto ?? null,
+        ricetta: versioniMotore?.ricetta ?? null
+    };
+    if (istantaneaId) versioni.istantanea = String(istantaneaId);
+    return versioni;
+}
+
+function erroreDalMotore(res, err) {
+    const stato = err?.response?.status;
+    if (stato === 400) {
+        const messaggio = err?.response?.data?.errore
+            || err?.response?.data?.error?.message
+            || 'Richiesta non valida per il motore.';
+        return erroreDominio(res, 400, 'richiesta_non_valida', messaggio);
+    }
+    console.error('[AgentSpiegazioni] Chiamata al motore fallita:', err?.message || err);
+    return erroreDominio(res, 503, 'motore_giu', 'Il motore non è raggiungibile.');
+}
+
+async function explainHandler(req, res) {
+    const corpo = req.body || {};
+    const profilo = await profiloDiAccount(req.utenteId, corpo.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+
+    // Accetta sia `candidato: { tmdbId, medium? }`, sia `candidato: tmdbId`, sia `tmdbId` top-level.
+    let candidatoTmdbId = null;
+    let candidatoMedium = null;
+    if (corpo.candidato && typeof corpo.candidato === 'object') {
+        candidatoTmdbId = parseTmdbId(corpo.candidato.tmdbId);
+        candidatoMedium = normalizzaMedium(corpo.candidato.medium);
+    } else if (corpo.candidato !== undefined && corpo.candidato !== null) {
+        candidatoTmdbId = parseTmdbId(corpo.candidato);
+    } else {
+        candidatoTmdbId = parseTmdbId(corpo.tmdbId);
+        candidatoMedium = normalizzaMedium(corpo.medium);
+    }
+
+    if (!candidatoTmdbId) {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'candidato mancante o non valido.');
+    }
+    if (candidatoMedium === undefined) {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'medium del candidato non valido.');
+    }
+
+    const haRowId = corpo.rowId !== undefined && corpo.rowId !== null && String(corpo.rowId).trim() !== '';
+    let istantaneaId = null;
+    let semiGrezzi = null;
+
+    if (haRowId) {
+        const rowId = String(corpo.rowId).trim();
+        const istantanea = await cura.istantaneaViva({
+            userId: req.utenteId,
+            profileId: String(profilo.id)
+        });
+        if (!istantanea) {
+            return erroreDominio(res, 404, 'non_trovato', 'Nessuna istantanea viva per questo profilo.');
+        }
+        const riga = (Array.isArray(istantanea.righe) ? istantanea.righe : [])
+            .find(r => r && String(r.rowId) === rowId);
+        if (!riga) {
+            return erroreDominio(res, 404, 'non_trovato', `Riga non trovata: ${rowId}.`);
+        }
+        istantaneaId = istantanea.id;
+        semiGrezzi = Array.isArray(riga.semi) ? riga.semi : [];
+        if (semiGrezzi.length === 0) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', 'La riga non contiene semi.');
+        }
+    } else if (Array.isArray(corpo.semi)) {
+        if (corpo.semi.length === 0) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', 'semi non può essere vuoto.');
+        }
+        semiGrezzi = corpo.semi;
+    } else {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'Indicare rowId oppure semi.');
+    }
+
+    const indice = caricaIndice();
+    if (!indice) {
+        return erroreDominio(res, 500, 'non_disponibile', "L'indice non è disponibile per risolvere i semi.");
+    }
+
+    const visti = new Set();
+    const semiRisolti = [];
+    const infoPerId = new Map();
+    for (const grezzo of semiGrezzi) {
+        const id = parseTmdbId(grezzo);
+        if (!id) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', 'Seme non valido: serve un intero positivo.');
+        }
+        if (visti.has(id)) continue;
+        visti.add(id);
+
+        const trovato = await cercaInIndice(indice, id, null);
+        if (!trovato) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', `Seme sconosciuto: ${id} non esiste nell'indice.`);
+        }
+        infoPerId.set(id, trovato);
+        semiRisolti.push({
+            key: `${trovato.medium === 'series' ? 'tv' : 'movie'}:${id}`,
+            tmdbId: id,
+            medium: trovato.medium,
+            plays: 1
+        });
+    }
+
+    let candidatoPerMotore = { tmdbId: candidatoTmdbId };
+    if (candidatoMedium) {
+        candidatoPerMotore.medium = candidatoMedium;
+        candidatoPerMotore.key = `${candidatoMedium === 'series' ? 'tv' : 'movie'}:${candidatoTmdbId}`;
+    } else {
+        const trovatoCand = await cercaInIndice(indice, candidatoTmdbId, null);
+        if (trovatoCand) {
+            candidatoPerMotore.medium = trovatoCand.medium;
+            candidatoPerMotore.key = `${trovatoCand.medium === 'series' ? 'tv' : 'movie'}:${candidatoTmdbId}`;
+        }
+    }
+
+    let esitoMotore;
+    try {
+        esitoMotore = await graphClient.spiegazione({
+            semi: semiRisolti,
+            candidato: candidatoPerMotore
+        });
+    } catch (err) {
+        return erroreDalMotore(res, err);
+    }
+
+    const contributiGrezzi = Array.isArray(esitoMotore?.contributi) ? esitoMotore.contributi : [];
+    const contributi = await Promise.all(contributiGrezzi.map(async voce => {
+        const id = Number(voce?.tmdbId);
+        let info = infoPerId.get(id);
+        if (!info && Number.isFinite(id) && id > 0) {
+            info = await cercaInIndice(indice, id, voce?.key && String(voce.key).startsWith('tv:') ? 'series' : null);
+        }
+        return {
+            tmdbId: id,
+            titolo: info?.titolo ?? null,
+            peso: Number(voce?.peso) || 0,
+            attivazione: Number(voce?.attivazione) || 0,
+            contributo: Number(voce?.contributo) || 0
+        };
+    }));
+    contributi.sort((a, b) => b.contributo - a.contributo);
+
+    return res.json({
+        versioni: versioniRisposta(esitoMotore?.versioni, istantaneaId),
+        punteggio: Number(esitoMotore?.punteggio) || 0,
+        contributi
+    });
+}
+
+async function neighborsHandler(req, res) {
+    const query = req.query || {};
+    const profilo = await profiloDiAccount(req.utenteId, query.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+
+    const tmdbId = parseTmdbId(query.tmdbId);
+    if (!tmdbId) {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'tmdbId mancante o non valido.');
+    }
+
+    let k = NEIGHBORS_K_DEFAULT;
+    if (query.k !== undefined && query.k !== null && query.k !== '') {
+        const kNum = Number(query.k);
+        if (!Number.isInteger(kNum) || kNum < 1 || kNum > NEIGHBORS_K_MAX) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', `k deve essere un intero tra 1 e ${NEIGHBORS_K_MAX}.`);
+        }
+        k = kNum;
+    }
+
+    let medium = normalizzaMedium(query.medium);
+    if (medium === undefined) {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'medium non valido.');
+    }
+
+    const indice = caricaIndice();
+    if (!medium) {
+        if (!indice) {
+            return erroreDominio(res, 500, 'non_disponibile', "L'indice non è disponibile per risolvere il medium.");
+        }
+        const trovato = await cercaInIndice(indice, tmdbId, null);
+        if (!trovato) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', `Titolo sconosciuto: ${tmdbId} non esiste nell'indice.`);
+        }
+        medium = trovato.medium;
+    }
+
+    let esitoMotore;
+    try {
+        esitoMotore = await graphClient.vicini({
+            semi: [{ tmdbId, medium }],
+            medium,
+            cap: k
+        });
+    } catch (err) {
+        return erroreDalMotore(res, err);
+    }
+
+    const vicini = Array.isArray(esitoMotore?.vicini) ? esitoMotore.vicini : [];
+    const titoli = await Promise.all(vicini.map(async v => {
+        const id = Number(v?.tmdbId);
+        const m = v?.medium === 'tv' ? 'series' : (v?.medium || medium);
+        const trovato = Number.isFinite(id) && id > 0 ? await cercaInIndice(indice, id, m) : null;
+        return {
+            tmdbId: id,
+            titolo: trovato?.titolo ?? null,
+            medium: m,
+            punteggio: Number(v?.punteggio) || 0
+        };
+    }));
+
+    return res.json({
+        versioni: versioniRisposta(esitoMotore?.versioni),
+        titoli
+    });
+}
+
+router.post('/explain', richiedeSessione, explainHandler);
+router.get('/neighbors', richiedeSessione, neighborsHandler);
+
 module.exports = router;
 module.exports.agenteAbilitato = agenteAbilitato;
 module.exports.authHandler = authHandler;
 module.exports.revokeHandler = revokeHandler;
 module.exports.segnaliPostHandler = segnaliPostHandler;
 module.exports.segnaliDeleteHandler = segnaliDeleteHandler;
+module.exports.explainHandler = explainHandler;
+module.exports.neighborsHandler = neighborsHandler;
+module.exports.NEIGHBORS_K_MAX = NEIGHBORS_K_MAX;
