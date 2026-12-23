@@ -95,6 +95,7 @@ function buildCatalogDesc({
     activeProfileSettings,
     badgeVersion = BADGE_CATALOG_VERSION,
     graphVersions,
+    istantanea,
     ttl
 } = {}) {
     const presetIds = getPresetIds();
@@ -127,6 +128,9 @@ function buildCatalogDesc({
                 landscape: Boolean(activeProfileSettings?.isLandscapeEnabled),
                 ...(activeProfileSettings?.sliders ? { slider: activeProfileSettings.sliders } : {}),
                 ...(activeProfileSettings?.onlyIta ? { onlyIta: true } : {}),
+                // Ticket 17: una nuova istantanea cambia la chiave della pagina servita,
+                // così il catalogo non resta fermo sulla home compilata prima.
+                ...(istantanea ? { istantanea: String(istantanea) } : {}),
                 condiviso
             },
             invalida: {

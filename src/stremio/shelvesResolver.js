@@ -23,6 +23,7 @@ const library = require('../library');
 const { graphClient } = require('../clients');
 const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
+const { leggiIstantaneaViva, shelvesDaSnapshot } = require('../pool/istantanea');
 const { risolviProfiloAttivo } = require('../profile');
 const { leveDiProfilo } = require('../profile/tipo');
 
@@ -115,6 +116,14 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
 
     const idProfilo = profile?.id || activeProfileId || null;
     const userId = userConfig?.userId || userConfig?.owner;
+
+    // Ticket 16–17: con un'istantanea viva (e AGENT_API=on) il manifest dichiara le righe
+    // dell'istantanea, nell'ordine dato e con i nomi dati. Nessuna chiamata al motore,
+    // nessuna fusione per medium: le righe portano già il proprio medium.
+    const istantanea = await leggiIstantaneaViva({ userId, profileId: idProfilo });
+    if (istantanea) {
+        return shelvesDaSnapshot(istantanea);
+    }
 
     // 2. Controllo cache RAM in-memory del pool per medium
     // La chiave è l'id del profilo: due profili non si scambiano le righe (ticket 05).

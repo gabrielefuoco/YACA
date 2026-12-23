@@ -99,8 +99,13 @@ function cataloghiDefaultDelProfilo({
     }
 
     const scaffali = Array.isArray(shelves) ? [...shelves] : [];
-    scaffali.sort((a, b) => (Number(a?.slot ?? 0) - Number(b?.slot ?? 0)));
-    for (const shelf of scaffali) push(shelf?.catalog_id || shelf?.id);
+    // Stessa regola del manifest: spenta o senza titoli non entra nel seed. I riassunti
+    // del pool non hanno `titoli`, quindi il controllo tocca solo le righe grezze.
+    const dichiarabili = scaffali
+        .filter(s => s && s.stato !== 'spenta')
+        .filter(s => !(Array.isArray(s.titoli) && s.titoli.length === 0));
+    dichiarabili.sort((a, b) => (Number(a?.slot ?? a?.ordine ?? 0) - Number(b?.slot ?? b?.ordine ?? 0)));
+    for (const shelf of dichiarabili) push(shelf?.catalog_id || shelf?.id);
 
     return ids;
 }
