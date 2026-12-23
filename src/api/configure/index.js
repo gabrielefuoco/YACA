@@ -33,6 +33,7 @@ function validaDefinizioniCatalogo(definizioni) {
     }
 }
 const { processProfiles, createGlobalProfileInput } = require('./profileProcessor');
+const { profiloDiPartenza } = require('../../profile/door');
 const { updateStremioAddonCollection } = require('../../stremio');
 const { getHeroUiGroups } = require('../../catalog/registry');
 
@@ -70,19 +71,23 @@ module.exports = async (req, res) => {
 
         // Process profiles only if provided
         if (req.body.profiles || req.body.selectedPresets || req.body.prompts) {
-            let inputProfiles = bodyProfiles || [];
+            let inputProfiles = Array.isArray(bodyProfiles) ? bodyProfiles : [];
             if (inputProfiles.length === 0) {
+                // Salvataggio rapido di soli preset: si applica al profilo ATTIVO (o a uno di
+                // partenza se l'account non ne ha ancora). L'id speciale global non esiste più.
+                const esistenti = existingUser?.profiles || [];
+                const attivoId = existingUser?.activeProfileId || existingUser?.config?.activeProfileId;
+                const attivo = esistenti.find(p => p && String(p.id) === String(attivoId)) || esistenti[0] || null;
+                const base = attivo || profiloDiPartenza();
                 inputProfiles = [{
-                    id: 'global',
-                    name: 'Generale',
-                    selectedPresets: req.body.selectedPresets || [],
+                    ...base,
+                    id: base.id,
+                    name: base.name || 'Generale',
+                    tipo: base.tipo,
+                    selectedPresets: req.body.selectedPresets || base.raw_ui_state?.selectedPresets || [],
                     existingCatalogs: [],
                     newPrompts: req.body.prompts || []
                 }];
-            }
-
-            if (!inputProfiles.some(p => p.id === 'global')) {
-                inputProfiles = [createGlobalProfileInput(), ...inputProfiles];
             }
 
             parsedProfiles = await processProfiles(inputProfiles, userId, warnings, effectiveTmdbKey);

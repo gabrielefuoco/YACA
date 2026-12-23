@@ -1,17 +1,18 @@
 const { nanoid } = require('nanoid');
 const { getPresets } = require('../../catalog/presets');
 const { sanitizeCustomCatalogs } = require('./validators');
+const { isTipoValido } = require('../../profile/tipo');
 
 /**
- * Creates default input object for the global profile.
- * Ensures the global profile has default catalogs and correct presets initialized.
- * 
+ * Input di partenza per un account senza profili: il profilo «Generale» del ticket 01 §3.
+ *
  * @returns {Object} Raw profile input object
  */
 function createGlobalProfileInput() {
     return {
-        id: 'global',
+        id: nanoid(12),
         name: 'Generale',
+        tipo: 'generale',
         selectedPresets: ['pop_movies', 'pop_series'],
         existingCatalogs: [],
         settings: { onlyIta: false }
@@ -19,9 +20,70 @@ function createGlobalProfileInput() {
 }
 
 /**
+ * Porta i cursori del payload nella forma del profilo (`tonalita`, `notorieta`).
+ * La dashboard può ancora mandare i nomi storici `cozy`/`canone`: si accettano in
+ * ingresso e si normalizzano qui.
+ */
+function slidersDelPayload(input) {
+    const sorgente = input.sliders || input.settings?.sliders || null;
+    if (!sorgente || typeof sorgente !== 'object') return undefined;
+    const tonalita = Number(sorgente.tonalita ?? sorgente.cozy ?? 0);
+    const notorieta = Number(sorgente.notorieta ?? sorgente.canone ?? 0);
+    return {
+        tonalita: Number.isFinite(tonalita) ? tonalita : 0,
+        notorieta: Number.isFinite(notorieta) ? notorieta : 0
+    };
+}
+
+/**
+ * La whitelist dei cataloghi attivi del profilo (`profile.catalogs`): `[{ id, ordine }]`.
+ *
+ * Nasce da ciò che il payload porta già (whitelist `catalogs` o `existingCatalogs`) più i
+ * preset scelti (`selectedPresets`): è la stessa informazione di prima (quali righe sono
+ * accese) nella forma nuova. Niente definizioni qui: una definizione vive nei preset di
+ * codice o fra le creazioni dell'account.
+ */
+function whitelistDi(input, presetIds = null) {
+    const ids = [];
+    const visti = new Set();
+    const aggiungi = (id) => {
+        if (typeof id !== 'string') return;
+        const pulito = id.trim();
+        if (!pulito || visti.has(pulito)) return;
+        visti.add(pulito);
+        ids.push(pulito);
+    };
+
+    if (Array.isArray(input.catalogs)) {
+        for (const voce of input.catalogs) {
+            const id = typeof voce === 'string' ? voce : voce?.id;
+            aggiungi(id);
+        }
+    }
+    if (Array.isArray(input.existingCatalogs)) {
+        for (const catalogo of input.existingCatalogs) aggiungi(catalogo?.id);
+    }
+    if (Array.isArray(input.selectedPresets)) {
+        for (const presetId of input.selectedPresets) {
+            const id = String(presetId || '').trim();
+            if (!id) continue;
+            const canonico = id.startsWith('yaca_preset_') ? id : `yaca_preset_${id}`;
+            // Un id che non è un preset di codice (es. una riga del grafo, o un id
+            // storico) non entra dalla porta dei preset: non è una definizione, è un
+            // riferimento a qualcosa che non esiste più.
+            if (presetIds && !presetIds.has(canonico)) continue;
+            aggiungi(canonico);
+        }
+    }
+
+    return ids.map((id, ordine) => ({ id, ordine }));
+}
+
+/**
  * Processes incoming profile data from the frontend.
- * Resolves presets into catalog objects and structures the profile for saving.
- * 
+ * Struttura il profilo nella forma del ticket 01: tipo, cataloghi attivi (whitelist),
+ * cursori, stato UI.
+ *
  * @param {Array} inputProfiles - Raw profile objects from request body
  * @param {string} userId - Current user ID
  * @param {Array} warnings - Array to collect processing warnings
@@ -29,21 +91,20 @@ function createGlobalProfileInput() {
  */
 async function processProfiles(inputProfiles, userId, warnings, tmdbKey) {
     const allPresets = getPresets();
-    const presetMap = new Map(allPresets.map(p => [p.id, p]));
-    
+    const presetIds = new Set(allPresets.map(p => `yaca_preset_${p.id}`));
+
     const processed = [];
 
     for (const input of inputProfiles) {
-        const isGlobal = input.id === 'global';
-        
         // 1. Basic Structure
+        const sliders = slidersDelPayload(input);
         const profile = {
             id: input.id || nanoid(8),
-            // Il nome non è più forzato per il globale: si può rinominare come gli altri.
-            // 'Generale' resta solo il default di chi non ne manda uno.
-            name: (typeof input.name === 'string' && input.name.trim()) ? input.name.trim() : (isGlobal ? 'Generale' : 'Nuovo Profilo'),
+            // Il nome è libero: 'Generale' resta solo il default di chi non ne manda uno.
+            name: (typeof input.name === 'string' && input.name.trim()) ? input.name.trim() : 'Generale',
             ...(typeof input.emoji === 'string' && input.emoji.trim() ? { emoji: input.emoji.trim().slice(0, 8) } : {}),
-            catalogs: Array.isArray(input.existingCatalogs) ? sanitizeCustomCatalogs(input.existingCatalogs) : [],
+            ...(isTipoValido(input.tipo) ? { tipo: String(input.tipo).trim().toLowerCase() } : {}),
+            catalogs: whitelistDi(input, presetIds),
             raw_ui_state: {
                 selectedPresets: Array.isArray(input.selectedPresets) ? [...new Set(input.selectedPresets)] : [],
                 catalogOrder: Array.isArray(input.catalogOrder) ? [...new Set(input.catalogOrder)] : [],
@@ -54,43 +115,17 @@ async function processProfiles(inputProfiles, userId, warnings, tmdbKey) {
                 heroPresetsInitialized: input.heroPresetsInitialized ?? false
             },
             settings: {
-                ...(input.settings || {}),
                 onlyIta: Boolean(input.settings?.onlyIta),
-                ...(input.sliders ? { sliders: input.sliders } : {})
+                ...(Array.isArray(input.settings?.manualDNA) ? { manualDNA: input.settings.manualDNA } : {}),
+                ...(Array.isArray(input.settings?.suggestedDNA) ? { suggestedDNA: input.settings.suggestedDNA } : {})
             },
-            ...(input.sliders || input.settings?.sliders ? { sliders: input.sliders || input.settings?.sliders } : {})
+            ...(sliders ? { sliders } : {})
         };
 
-        // 2. Resolve Presets to Catalogs (Upsert Logic)
-        if (profile.raw_ui_state.selectedPresets.length > 0) {
-            // Usa una Map per prevenire duplicati storici e permettere l'upsert
-            const catalogsMap = new Map();
-            profile.catalogs.forEach(c => catalogsMap.set(c.id, c));
-
-            for (const presetId of profile.raw_ui_state.selectedPresets) {
-                const preset = presetMap.get(presetId);
-                if (preset) {
-                    const expectedId = `yaca_preset_${presetId}`;
-                    // Upsert: se esiste lo sovrascriviamo coi dati aggiornati dal preset
-                    catalogsMap.set(expectedId, {
-                        id: expectedId,
-                        name: preset.name,
-                        type: preset.type,
-                        emoji: preset.emoji,
-                        category: preset.category,
-                        where: preset.where || [],
-                        orderBy: preset.orderBy || null,
-                        _provider: preset._provider || null,
-                        sortable: preset.sortable !== false,
-                        queries: preset.queries || [],
-                        isAnime: preset.isAnime || false
-                    });
-                } else {
-                    warnings.push(`Preset non riconosciuto: ${presetId}`);
-                }
-            }
-            // Riconvertiamo la Map pulita in Array
-            profile.catalogs = Array.from(catalogsMap.values());
+        // 2. Nessuno scarto silenzioso: un preset scelto che non esiste si dichiara.
+        for (const presetId of profile.raw_ui_state.selectedPresets) {
+            const canonico = String(presetId).startsWith('yaca_preset_') ? String(presetId) : `yaca_preset_${presetId}`;
+            if (!presetIds.has(canonico)) warnings.push(`Preset non riconosciuto: ${presetId}`);
         }
 
         processed.push(profile);
@@ -101,5 +136,6 @@ async function processProfiles(inputProfiles, userId, warnings, tmdbKey) {
 
 module.exports = {
     processProfiles,
-    createGlobalProfileInput
+    createGlobalProfileInput,
+    whitelistDi
 };

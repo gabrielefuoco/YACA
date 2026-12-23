@@ -129,8 +129,14 @@ async function loginHandler(req, res) {
         if (account?.addonUuid) {
             addonConfig = await AddonConfig.findOne({ uuid: account.addonUuid }).lean();
             if (!addonConfig) {
-                // Cold start safety: create empty AddonConfig if it doesn't exist
-                addonConfig = await AddonConfig.create({ uuid: account.addonUuid, profiles: [] });
+                // Cold start: un account nuovo nasce con un profilo «Generale» (ticket 01 §3).
+                const { profiloDiPartenza } = require('../../profile/door');
+                const partenza = profiloDiPartenza();
+                addonConfig = await AddonConfig.create({
+                    uuid: account.addonUuid,
+                    profiles: [partenza],
+                    config: { activeProfileId: partenza.id }
+                });
             }
         }
 

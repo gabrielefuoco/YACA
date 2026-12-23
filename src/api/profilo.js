@@ -45,17 +45,19 @@ router.get('/', async (req, res) => {
         };
 
         const { getCachedProfileShelves } = require('../pool');
-        const { chiaveCacheScaffali } = require('../cache/shelfKey');
         const { resolveProfileShelves } = require('../stremio');
-        const activeProfId = (req.query.profileId && String(req.query.profileId).trim())
-            || user.activeProfileId
-            || 'global';
-        const profileObj = (user.profiles || []).find(p => p.id === activeProfId);
+        const { risolviProfiloAttivo } = require('../profile');
+        const { chiaveCacheScaffali } = require('../cache/shelfKey');
+        const activeProfId = risolviProfiloAttivo({
+            requested: req.query.profileId ? String(req.query.profileId).trim() : undefined,
+            userConfig: user
+        });
+        const profileObj = (user.profiles || []).find(p => String(p.id) === String(activeProfId));
         // La cache si legge con la STESSA chiave con cui si scrive (`chiaveCacheScaffali`), che
         // porta l'utente e la modalita'. Prima si leggeva con l'id nudo del profilo (`global`):
         // miss a ogni apertura, quindi si aspettava il grafo (~1,5-4 s x 2 medium) per un campo
         // — `heroCatalogs` — che la dashboard non usa per i cataloghi.
-        const chiaveProfilo = chiaveCacheScaffali(activeProfId, user);
+        const chiaveProfilo = chiaveCacheScaffali(activeProfId);
         let profileShelves = profileObj?.shelves
             || profileObj?.scaffali
             || getCachedProfileShelves(chiaveProfilo)
@@ -77,7 +79,7 @@ router.get('/', async (req, res) => {
             email: user.email || null,
             addonUuid: user.addonUuid || null,
             profiles: user.profiles || [],
-            activeProfileId: user.activeProfileId || 'global',
+            activeProfileId: activeProfId,
             configVersion: user.configVersion || null,
             customCatalogs: user.customCatalogs || [],
             apiKeys: safeApiKeys,
@@ -91,59 +93,97 @@ router.get('/', async (req, res) => {
 });
 
 /**
- * GET /api/profilo/modi
- * Le cinque modalità dell'account: nome fisso, emoji, chi è attiva, leve derivate.
- * Rotta spenta con `MODI_ABILITATI` off: il prodotto senza modalità non la espone.
+ * GET /api/profilo/profili
+ * L'anagrafica dei profili dell'account: id, nome, emoji, tipo, chi è attivo.
  */
-router.get('/modi', async (req, res) => {
-    const { modiAbilitati } = require('../profile/modo');
-    if (!modiAbilitati()) {
-        return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-    }
+router.get('/profili', async (req, res) => {
     try {
-        const { elencaModi } = require('../profile/attivazioneModi');
-        const user = await UserConfig.resolveUserConfig(req.utenteId);
-        if (!user) {
-            return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
-        }
-        const addon = user.addonUuid ? await AddonConfig.findOne({ uuid: user.addonUuid }).lean() : null;
-        return res.json({
-            ...elencaModi(addon || { profiles: user.profiles }),
-            configVersion: addon?.config?.configVersion || user.configVersion || null
-        });
+        const { elencaProfili } = require('../profile/anagrafica');
+        return res.json(await elencaProfili({ userId: req.utenteId }));
     } catch (err) {
-        console.error('[ProfiloAPI] Errore lettura modalità:', err.message);
-        return erroreDominio(res, 500, 'non_disponibile', 'Impossibile caricare le modalità.');
+        return rispostaErroreDominio(res, err, 'Impossibile caricare i profili');
     }
 });
 
 /**
- * POST /api/profilo/modi/attiva
- * Body: { modo: 'generale'|'film'|'serie'|'anime'|'bambini' }
- * Mutuamente esclusivo; un modo sconosciuto è 400, mai un default silenzioso.
+ * POST /api/profilo/profili
+ * Body: { nome, emoji?, tipo? } — crea un profilo nuovo (non lo attiva).
  */
-router.post('/modi/attiva', async (req, res) => {
-    const { modiAbilitati } = require('../profile/modo');
-    if (!modiAbilitati()) {
-        return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-    }
+router.post('/profili', async (req, res) => {
     try {
-        const { attivaModo } = require('../profile/attivazioneModi');
-        const risultato = await attivaModo({
+        const { creaProfilo } = require('../profile/anagrafica');
+        const risultato = await creaProfilo({
             userId: req.utenteId,
-            modo: req.body?.modo
+            nome: req.body?.nome,
+            emoji: req.body?.emoji,
+            tipo: req.body?.tipo
         });
-
-        // Propagazione a Stremio (ticket 04): stessa catena della dashboard, con
-        // l'URL che porta il nuovo configVersion. Il client vede al prossimo avvio.
         await propagaAStremio(req, risultato);
-
         return res.json(risultato);
     } catch (err) {
-        const status = err.status || 500;
-        const code = err.code || (status === 400 ? 'richiesta_non_valida' : 'non_disponibile');
-        if (status >= 500) console.error('[ProfiloAPI] Errore attivazione modalità:', err.message);
-        return erroreDominio(res, status, code, err.message || 'Impossibile attivare la modalità.');
+        return rispostaErroreDominio(res, err, 'Impossibile creare il profilo');
+    }
+});
+
+/**
+ * PATCH /api/profilo/profili/:profileId
+ * Body: { nome?, emoji?, tipo? } — rinomina e/o cambia il tipo.
+ * Il tipo è modificabile (ticket 01 §2): cambiarlo butta l'istantanea viva, la cura resta.
+ */
+router.patch('/profili/:profileId', async (req, res) => {
+    try {
+        const { rinominaProfilo, cambiaTipoProfilo } = require('../profile/anagrafica');
+        const profileId = req.params.profileId;
+        let risultato = null;
+        if (req.body?.nome !== undefined || req.body?.emoji !== undefined) {
+            risultato = await rinominaProfilo({
+                userId: req.utenteId,
+                profileId,
+                nome: req.body?.nome,
+                emoji: req.body?.emoji
+            });
+        }
+        if (req.body?.tipo !== undefined) {
+            const esitoTipo = await cambiaTipoProfilo({ userId: req.utenteId, profileId, tipo: req.body.tipo });
+            risultato = risultato ? { ...esitoTipo, profilo: { ...esitoTipo.profilo, ...risultato.profilo, tipo: esitoTipo.profilo.tipo } } : esitoTipo;
+        }
+        if (!risultato) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', 'Serve almeno un campo fra `nome`, `emoji` e `tipo`.');
+        }
+        await propagaAStremio(req, risultato);
+        return res.json(risultato);
+    } catch (err) {
+        return rispostaErroreDominio(res, err, 'Impossibile aggiornare il profilo');
+    }
+});
+
+/**
+ * DELETE /api/profilo/profili/:profileId
+ * Elimina un profilo. L'ultimo non si elimina (400 dichiarato).
+ */
+router.delete('/profili/:profileId', async (req, res) => {
+    try {
+        const { eliminaProfilo } = require('../profile/anagrafica');
+        const risultato = await eliminaProfilo({ userId: req.utenteId, profileId: req.params.profileId });
+        await propagaAStremio(req, risultato);
+        return res.json(risultato);
+    } catch (err) {
+        return rispostaErroreDominio(res, err, 'Impossibile eliminare il profilo');
+    }
+});
+
+/**
+ * POST /api/profilo/profili/:profileId/attiva
+ * Attiva un profilo: è lui a decidere cosa Stremio serve (un solo addon per account).
+ */
+router.post('/profili/:profileId/attiva', async (req, res) => {
+    try {
+        const { attivaProfilo } = require('../profile/anagrafica');
+        const risultato = await attivaProfilo({ userId: req.utenteId, profileId: req.params.profileId });
+        await propagaAStremio(req, risultato);
+        return res.json(risultato);
+    } catch (err) {
+        return rispostaErroreDominio(res, err, 'Impossibile attivare il profilo');
     }
 });
 
@@ -166,6 +206,17 @@ async function propagaAStremio(req, risultato) {
     }
 }
 
+/**
+ * Legge il documento AddonConfig di un addonUuid, accettando sia una query Mongoose
+ * (con `.lean()`) sia un documento già materializzato (mock dei test).
+ */
+async function documentoAddon(uuid) {
+    if (!uuid) return null;
+    const esito = AddonConfig.findOne({ uuid });
+    const documento = esito && typeof esito.lean === 'function' ? await esito.lean() : await esito;
+    return documento || null;
+}
+
 /** Forma d'errore unica per le rotte di dominio (400 dichiarato, mai un default). */
 function rispostaErroreDominio(res, err, etichetta) {
     const status = err.status || 500;
@@ -176,22 +227,18 @@ function rispostaErroreDominio(res, err, etichetta) {
 
 /**
  * GET /api/profilo/cataloghi
- * Tutto ciò che Esplora disegna per la modalità attiva: suggerimenti del grafo
- * (stesso resolver del manifest), watchlist, creazioni e «Tutti».
+ * Tutto ciò che Esplora disegna per il profilo (query `?profileId=`): suggerimenti
+ * del grafo (stesso resolver del manifest), watchlist, creazioni e «Tutti».
  * I gruppi vuoti sono omessi, non restituiti come `[]`.
  */
 router.get('/cataloghi', async (req, res) => {
-    const { modiAbilitati } = require('../profile/modo');
-    if (!modiAbilitati()) {
-        return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-    }
     try {
         const { elencaEsplora } = require('../profile/cataloghiEsplora');
         const user = await UserConfig.resolveUserConfig(req.utenteId);
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
         }
-        return res.json(await elencaEsplora(user, req.query?.modo ?? null));
+        return res.json(await elencaEsplora(user, req.query?.profileId ?? null));
     } catch (err) {
         return rispostaErroreDominio(res, err, 'Impossibile caricare i cataloghi');
     }
@@ -199,22 +246,22 @@ router.get('/cataloghi', async (req, res) => {
 
 /**
  * POST /api/profilo/cataloghi/attiva
- * Body: { id: string, attivo: boolean, modo?: string } — idempotente, in coda
- * all'attivazione. `modo` permette di modificare le liste di una modalità non attiva:
- * i cataloghi appartengono alla modalità, non all'atto di attivarla.
+ * Body: { id: string, attivo: boolean, profileId?: string } — idempotente, in coda
+ * all'attivazione. I cataloghi appartengono al profilo, non all'atto di attivarlo.
  */
 router.post('/cataloghi/attiva', async (req, res) => {
-    const { modiAbilitati } = require('../profile/modo');
-    if (!modiAbilitati()) {
-        return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-    }
     try {
         const { attivaCatalogo } = require('../profile/cataloghiEsplora');
         const user = await UserConfig.resolveUserConfig(req.utenteId);
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
         }
-        const risultato = await attivaCatalogo({ userConfig: user, id: req.body?.id, attivo: req.body?.attivo, modo: req.body?.modo ?? null });
+        const risultato = await attivaCatalogo({
+            userConfig: user,
+            id: req.body?.id,
+            attivo: req.body?.attivo,
+            profileId: req.body?.profileId ?? null
+        });
         await propagaAStremio(req, risultato);
         return res.json(risultato);
     } catch (err) {
@@ -224,20 +271,21 @@ router.post('/cataloghi/attiva', async (req, res) => {
 
 /**
  * POST /api/profilo/cataloghi/ordine
- * Body: { ids: string[], modo?: string } — permutazione esatta dei cataloghi attivi della modalità.
+ * Body: { ids: string[], profileId?: string } — permutazione esatta dei cataloghi
+ * attivi del profilo.
  */
 router.post('/cataloghi/ordine', async (req, res) => {
-    const { modiAbilitati } = require('../profile/modo');
-    if (!modiAbilitati()) {
-        return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-    }
     try {
         const { riordinaCataloghi } = require('../profile/cataloghiEsplora');
         const user = await UserConfig.resolveUserConfig(req.utenteId);
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
         }
-        const risultato = await riordinaCataloghi({ userConfig: user, ids: req.body?.ids, modo: req.body?.modo ?? null });
+        const risultato = await riordinaCataloghi({
+            userConfig: user,
+            ids: req.body?.ids,
+            profileId: req.body?.profileId ?? null
+        });
         await propagaAStremio(req, risultato);
         return res.json(risultato);
     } catch (err) {
@@ -415,7 +463,7 @@ router.delete('/libreria/:itemId', async (req, res) => {
  * Aggiorna l'ordine personalizzato della libreria nel profilo.
  */
 router.put('/libreria/ordine', async (req, res) => {
-    const { itemIds, profileId = 'global' } = req.body || {};
+    const { itemIds } = req.body || {};
     if (!Array.isArray(itemIds)) {
         return erroreDominio(res, 400, 'richiesta_non_valida', 'itemIds deve essere un array.');
     }
@@ -426,12 +474,15 @@ router.put('/libreria/ordine', async (req, res) => {
             return erroreDominio(res, 404, 'non_trovato', 'Account utente non trovato.');
         }
 
-        const addonConfig = await AddonConfig.findOne({ uuid: account.addonUuid });
+        const addonConfig = await documentoAddon(account.addonUuid);
         if (!addonConfig) {
             return erroreDominio(res, 404, 'non_trovato', 'Configurazione addon non trovata.');
         }
 
-        const profile = (addonConfig.profiles || []).find(p => p.id === profileId);
+        // Il profilo si accetta dal client solo se è di QUESTO account: un id altrui è 404.
+        const { risolviProfiloAttivo } = require('../profile');
+        const profileId = req.body?.profileId || risolviProfiloAttivo({ addonConfig });
+        const profile = (addonConfig.profiles || []).find(p => String(p.id) === String(profileId));
         if (!profile) {
             return erroreDominio(res, 404, 'non_trovato', 'Profilo specificato non trovato.');
         }
@@ -510,13 +561,15 @@ router.post('/libreria/visti', async (req, res) => {
  * Restituisce lo stato di avanzamento e i dati della sincronizzazione del profilo.
  */
 router.get('/sincronizzazione', async (req, res) => {
-    const profileId = (req.query && req.query.profileId) || 'global';
     try {
         const account = await accountDi(req.utenteId);
-        const addonConfig = account?.addonUuid
-            ? await AddonConfig.findOne({ uuid: account.addonUuid }).lean()
-            : null;
-        const profileSettings = (addonConfig?.profiles || []).find((p) => p.id === profileId)?.settings || {};
+        const addonConfig = account?.addonUuid ? await documentoAddon(account.addonUuid) : null;
+        const { risolviProfiloAttivo } = require('../profile');
+        const profileId = risolviProfiloAttivo({
+            requested: req.query && req.query.profileId,
+            addonConfig: addonConfig || { profiles: [] }
+        });
+        const profileSettings = (addonConfig?.profiles || []).find((p) => String(p.id) === String(profileId))?.settings || {};
         const profile = await TasteProfile.findOne({ owner: req.utenteId, context: profileId });
 
         return res.json({
@@ -537,12 +590,17 @@ router.get('/sincronizzazione', async (req, res) => {
  * Avvia l'orchestrazione della sincronizzazione: aggiornamento Stremio, conversione metadati.
  */
 router.post('/sincronizzazione', async (req, res) => {
-    const profileId = (req.body && req.body.profileId) || 'global';
     try {
         const account = await accountDi(req.utenteId);
         if (!account) {
             return erroreDominio(res, 404, 'non_trovato', 'Account utente non trovato.');
         }
+        const addonConfigSync = account.addonUuid ? await documentoAddon(account.addonUuid) : null;
+        const { risolviProfiloAttivo } = require('../profile');
+        const profileId = risolviProfiloAttivo({
+            requested: req.body && req.body.profileId,
+            addonConfig: addonConfigSync || { profiles: [] }
+        });
 
         await TasteProfile.updateOne(
             { owner: req.utenteId, context: profileId },
