@@ -122,6 +122,84 @@ ALLOWED_SEED_KEYS: frozenset[str] = frozenset({
     "tipo", "tipi", "eta_giorni", "watched", "library_only"
 })
 
+# Le chiavi ammesse in un gruppo dichiarato (`gruppi` di POST /scaffali, ticket 10).
+ALLOWED_GRUPPO_KEYS: frozenset[str] = frozenset({"riga", "nome", "semi"})
+
+
+def valida_gruppi(
+    gruppi_raw: Any,
+    chiavi_semi: set[str] | frozenset[str],
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Valida il campo opzionale `gruppi` di `POST /scaffali` (ticket 10 di `cura-e-api`).
+
+    Un gruppo e' «questi semi sono una riga, si chiama cosi'»:
+    `{"riga": "r_7", "nome": "Serate con amici", "semi": ["movie:603", "movie:9297"]}`.
+
+    Funzione PURA (nessun motore, nessun HTTP): rende `(gruppi normalizzati, None)` oppure
+    `(None, messaggio)` — il messaggio diventa il 400 della rotta. Le regole sono quelle del
+    contratto, non opinioni:
+      · `riga` e' un id OPACO del chiamante (non vuoto, non ripetuto): e' quello che compone il
+        `catalog_id` (`yaca_<riga>_<medium>`), e due righe con lo stesso id sarebbero un solo
+        catalogo servito due volte;
+      · `nome` lo da' il chiamante, con lo stesso tetto dei nomi del motore (`NAMING_MAX_CHARS`,
+        32): e' la lunghezza che l'UI sa mostrare;
+      · `semi` sono CHIAVI che devono esistere fra i `semi` della richiesta (una lista sola, una
+        fonte di pesi sola): chiave sconosciuta ⇒ errore. Lo stesso seme in due gruppi ⇒ errore,
+        perche' la riga dichiarata e' l'unico posto dove va. Un seme ripetuto dentro lo stesso
+        gruppo si conta una volta; un gruppo con un seme solo e' ammesso.
+    """
+    if gruppi_raw is None:
+        return [], None
+    if not isinstance(gruppi_raw, list):
+        return None, "il campo 'gruppi' deve essere una lista"
+
+    gruppi: list[dict[str, Any]] = []
+    righe_viste: set[str] = set()
+    semi_visti: dict[str, str] = {}
+    for idx, g in enumerate(gruppi_raw):
+        if not isinstance(g, dict):
+            return None, f"ogni elemento di 'gruppi' deve essere un oggetto (indice {idx})"
+        sconosciute = set(g.keys()) - ALLOWED_GRUPPO_KEYS
+        if sconosciute:
+            return None, f"chiave non riconosciuta nel gruppo: '{sorted(sconosciute)[0]}'"
+
+        riga_raw = g.get("riga")
+        if not isinstance(riga_raw, str) or not riga_raw.strip():
+            return None, "ogni gruppo deve avere un campo 'riga' non vuoto"
+        riga = riga_raw.strip()
+        if riga in righe_viste:
+            return None, f"riga duplicata: {riga!r}"
+
+        nome_raw = g.get("nome")
+        if not isinstance(nome_raw, str) or not nome_raw.strip():
+            return None, f"ogni gruppo deve avere un campo 'nome' non vuoto (riga {riga!r})"
+        nome = nome_raw.strip()
+        if len(nome) > int(P.NAMING_MAX_CHARS):
+            return None, (f"il campo 'nome' supera i {int(P.NAMING_MAX_CHARS)} caratteri "
+                          f"(riga {riga!r}): {nome!r}")
+
+        semi_raw = g.get("semi")
+        if not isinstance(semi_raw, list) or not semi_raw:
+            return None, (f"il campo 'semi' di un gruppo deve essere una lista non vuota "
+                          f"(riga {riga!r})")
+        semi_g: list[str] = []
+        for k in semi_raw:
+            if not isinstance(k, str) or ":" not in k:
+                return None, (f"chiave di gruppo non valida: {k!r} "
+                              f"(atteso 'movie:<id>' o 'tv:<id>', riga {riga!r})")
+            if k not in chiavi_semi:
+                return None, (f"chiave di gruppo sconosciuta: {k!r} "
+                              "(non e' fra i 'semi' della richiesta)")
+            if k in semi_visti and semi_visti[k] != riga:
+                return None, (f"il seme {k!r} compare in due gruppi: "
+                              f"{semi_visti[k]!r} e {riga!r}")
+            semi_visti[k] = riga
+            if k not in semi_g:
+                semi_g.append(k)
+        righe_viste.add(riga)
+        gruppi.append({"riga": riga, "nome": nome, "semi": semi_g})
+    return gruppi, None
+
 
 def risolvi_percorso_transizione(path: str | Path | None = None) -> Path:
     target = path or TRANSIZIONE_PATH
@@ -550,6 +628,14 @@ def esegui_scaffali(
     if semi_raw is None or not isinstance(semi_raw, list):
         return 400, {"ok": False, "errore": "il campo 'semi' deve essere una lista"}
 
+    # IL CAMPO OPZIONALE `gruppi` (ticket 10 di `cura-e-api`): «questi semi sono una riga».
+    # Si valida qui, prima di ogni scorciatoia: un gruppo che nomina una chiave inesistente e' un
+    # 400 anche quando `semi` e' vuota, altrimenti la richiesta malformata uscirebbe 200 vuota.
+    chiavi_richiesta = {k for k in (_chiave_seme(s) for s in semi_raw) if k}
+    gruppi_norm, errore_gruppi = valida_gruppi(dati.get("gruppi"), chiavi_richiesta)
+    if errore_gruppi:
+        return 400, {"ok": False, "errore": errore_gruppi}
+
     req_medium = dati.get("medium")
     if req_medium is not None:
         if req_medium == "tv":
@@ -827,6 +913,7 @@ def esegui_scaffali(
             kids=kids,
             diagnostica=diagnostica,
             modo_anime=(filtro_anime == "only"),
+            gruppi=gruppi_norm or None,
         )
     except Exception as exc:
         return 500, {"ok": False, "errore": f"errore durante la generazione degli scaffali: {exc}"}
@@ -944,7 +1031,9 @@ def esegui_scaffali(
             "nome": str(sh.nome),
             "nome_display": str(getattr(sh, "nome_display", sh.nome)),
             "nome_fonte": str(sh.nome_fonte),
-            "confidenza": round(float(sh.confidenza), 3),
+            # `None` per le righe dichiarate dalla cura (ticket 10): il client la accetta gia'.
+            "confidenza": (None if sh.confidenza is None
+                           else round(float(sh.confidenza), 3)),
             "medium": str(sh.medium),
             "anime": bool(getattr(sh, "anime", False)),
             "solo_watchlist": bool(getattr(sh, "solo_watchlist", False)),

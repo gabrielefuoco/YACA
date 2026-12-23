@@ -415,8 +415,9 @@ class Shelf:
     """Rappresentazione di uno scaffale personale di interesse qualificato."""
     catalog_id: str
     nome: str
-    nome_fonte: str  # "tema" | "saga" | "tassonomia" | "keyword" | "perche_hai_visto"
-    confidenza: float
+    nome_fonte: str  # "tema" | "saga" | "tassonomia" | "keyword" | "perche_hai_visto" | "cura"
+    # `None` per le righe DICHIARATE dal chiamante (ticket 10: il contratto vuole `null`).
+    confidenza: float | None
     medium: str  # "movie" | "series"
     semi_rappresentativi: list[dict[str, Any]]
     semi_membri: list[dict[str, Any]]
@@ -5196,57 +5197,31 @@ def _fonde_due_righe(
     return True
 
 
-def scaffali(
+# ==============================================================================
+# «QUESTI SEMI SONO UNA RIGA» (ticket 10 e 11 di `cura-e-api`)
+# ==============================================================================
+# Il motore non conosce cura, istantanea ne' agente: riceve semi e gruppi, restituisce righe. Un
+# gruppo dichiarato e' una riga che il CHIAMANTE ha deciso (un id opaco, un nome, le sue chiavi);
+# il motore ci mette quello che sa fare — la camminata, i titoli, il medium, il flag anime. Le
+# righe dichiarate stanno SOPRA il budget `n` (che resta per quelle automatiche) e non
+# attraversano il clustering: i loro semi escono dal pool automatico, altrimenti lo stesso seme
+# farebbe due righe, una col nome dato e una no.
+
+
+def _risolvi_semi(
     engine: Engine,
     semi: Sequence[Any],
-    n: int = 8,
-    medium: str | None = None,
-    W_aff: sp.csr_matrix | None = None,
-    label_merge: bool = False,
-    cap: int = 60,
-    cand_cap: int | None = None,
-    weighted_support: bool = True,
-    esclusi: Sequence[str] | None = None,
-    tono: float = 0.0,
-    complessita: float = 0.0,
-    kids: bool = False,
-    diagnostica: dict | None = None,
-    modo_anime: bool = False,
-) -> list[Shelf]:
-    """Genera gli scaffali serviti per il profilo spendendo il budget N per copertura (Steps 9-10).
+) -> tuple[list[int], list[float], list[float], list[str], list[Any], list[str]]:
+    """Traduce i semi della richiesta negli indici del canone, allineati posizione per posizione.
 
-    Args:
-        engine: Istanza dell'Engine per calcolo raccomandazioni.
-        semi: Lista di semi (possono essere dict TMDB, stringhe key o interi riga).
-        n: Budget massimo di scaffali base da servire (default 8).
-        medium: Filtro medium opzionale ("movie", "series").
-        W_aff: Matrice non potata opzionale per l'affinità.
-        label_merge: Se True, fonde i cluster con la stessa etichetta tassonomica prima del budget step.
-        cap: Cap massimo di candidati per riga servita (default 60, ammessi tra 20 e cap).
-        cand_cap: Alias esplicito per il cap dei candidati per riga (se None, usa cap).
-        weighted_support: Se True, la selezione greedy e il rank supporto usano il peso/interazioni dei semi.
-        esclusi: Lista di chiavi escluse dalle raccomandazioni.
-        diagnostica: Dizionario opzionale che viene riempito con `{"semi_fuori_canone": [...],
-            "semi_ricevuti": n}`. Serve a NOMINARE i semi scartati: prima sparivano senza lasciare
-            traccia, e chi guarda solo titoli nuovi non sapeva perche' non arrivava nulla.
+    Ritorna `(righe, eta_list, plays_list, chiavi, spec_validi, fuori_canone)`. Un seme che il
+    canone non conosce non entra: finisce in `fuori_canone` con la sua chiave, perche' un
+    conteggio senza il nome dice che il buco esiste ma non quale titolo lo ha aperto.
 
-    Returns:
-        Lista di oggetti `Shelf` ordinati per esposizione UI (righe primarie + controparti ammesse).
+    UNA funzione per due chiamanti (righe automatiche e righe dichiarate): eta' e pesi dei semi
+    devono nascere dallo stesso posto, altrimenti la stessa chiave peserebbe in due modi diversi
+    a seconda di chi l'ha chiesta.
     """
-    if cand_cap is None:
-        cand_cap = cap
-    # DUE cose diverse, e prima erano la stessa:
-    #   · `lunghezza_riga` = quanti titoli escono nella riga servita (non cresce MAI: il cap
-    #     anti-monopolio riordina, non allunga);
-    #   · `cand_cap` = quanti candidati chiede la camminata. Con i cap attivi serve un margine,
-    #     altrimenti un titolo scartato lascia un buco e la riga esce corta.
-    lunghezza_riga = int(cand_cap)
-    if cap_saga_attivo() or cap_regista_attivo():
-        cand_cap = lunghezza_riga + int(getattr(_P, "DIVERSITA_CANDIDATI_EXTRA", 0))
-    if not semi:
-        return []
-
-    # Risoluzione indici e metadati
     righe: list[int] = []
     eta_list: list[float] = []
     plays_list: list[float] = []
@@ -5292,6 +5267,336 @@ def scaffali(
             # Il seme non e' nel canone: si conta E si nomina. Un conteggio senza il nome
             # dice che il buco esiste; il nome dice quale titolo lo ha aperto.
             fuori_canone.append(_chiave_seme(s))
+
+    return righe, eta_list, plays_list, chiavi, spec_validi, fuori_canone
+
+
+def _cap_riga(cap: int, cand_cap: int | None) -> tuple[int, int]:
+    """I DUE cap di una riga, in un posto solo: `(lunghezza_riga, cap_candidati_camminata)`.
+
+    Non sono la stessa cosa e prima erano la stessa variabile:
+      · `lunghezza_riga` = quanti titoli ESCONO nella riga servita (non cresce mai: il cap
+        anti-monopolio riordina, non allunga);
+      · il cap della camminata = quanti candidati si chiedono, con il margine
+        `DIVERSITA_CANDIDATI_EXTRA` quando i cap sono attivi — senza margine un titolo scartato
+        lascia un buco e la riga esce corta.
+    """
+    lunghezza = int(cap if cand_cap is None else cand_cap)
+    camminata = lunghezza
+    if cap_saga_attivo() or cap_regista_attivo():
+        camminata = lunghezza + int(getattr(_P, "DIVERSITA_CANDIDATI_EXTRA", 0))
+    return lunghezza, camminata
+
+
+def _semi_riga_da(
+    indici: Sequence[int],
+    chiavi: Sequence[str],
+    spec_validi: Sequence[Any],
+    seed_weights: np.ndarray,
+    is_library_flags: Sequence[bool],
+) -> list[dict[str, Any]]:
+    """Il vettore di restart di una riga: i suoi semi con i pesi, cap watchlist compreso.
+
+    Uno solo per le righe automatiche e per quelle dichiarate: una riga dichiarata semina con
+    gli stessi pesi di una riga nata dal clustering, altrimenti lo stesso seme varrebbe due
+    cose a seconda di chi l'ha nominata.
+    """
+    idx_list = list(indici)
+    w_raw = [float(seed_weights[i]) for i in idx_list]
+    lib_flags = [bool(is_library_flags[i]) for i in idx_list]
+    w_capped = applica_cap_watchlist(w_raw, lib_flags)
+    out: list[dict[str, Any]] = []
+    for i, lib, w_eff in zip(idx_list, lib_flags, w_capped):
+        spec = spec_validi[i] if i < len(spec_validi) else None
+        voce = dict(spec) if isinstance(spec, dict) else {}
+        voce["key"] = chiavi[i]
+        if lib and voce.get("peso") is None:
+            voce["peso"] = float(w_eff)
+        out.append(voce)
+    return out
+
+
+def _medium_di_gruppo(chiavi: Sequence[str], indici: Sequence[int]) -> str:
+    """Il medium di una riga dichiarata: quello dei SEMI che il chiamante le ha dato.
+
+    Maggioranza, e a parita' `movie`. Il campo `medium` della richiesta resta il filtro delle
+    righe automatiche: una riga dichiarata parla la lingua dei semi che la compongono (una
+    raccolta di serie non diventa un catalogo di film perche' la richiesta era per i film).
+    """
+    if not indici:
+        return "movie"
+    n_tv = sum(1 for i in indici if str(chiavi[int(i)]).startswith("tv:"))
+    return "series" if (n_tv * 2) > len(indici) else "movie"
+
+
+def _righe_dichiarate(
+    engine: Engine,
+    gruppi: Sequence[Mapping[str, Any]],
+    semi: Sequence[Any],
+    *,
+    tono: float = 0.0,
+    complessita: float = 0.0,
+    kids: bool = False,
+    esclusi: Sequence[str] | None = None,
+    cap: int = 60,
+    cand_cap: int | None = None,
+) -> tuple[list[Shelf], list[str]]:
+    """Le righe che il chiamante ha dichiarato: id opaco, nome dato, semi suoi.
+
+    Il motore mette i TITOLI (la camminata PPR, con gli stessi pesi e gli stessi cap di una riga
+    automatica), il `medium` della riga e il flag `anime` dalla testa servita. Non passa dal
+    clustering, non prende il nome dal motore, non attraversa la guardia sulla testa: nasce
+    dichiarata. `catalog_id` = `yaca_<riga>_<medium>`, `nome_fonte` = "cura", `confidenza` =
+    `None` (il client la accetta gia': `src/catalog/registry.js`).
+
+    Un gruppo senza titoli si omette: uno scaffale senza titoli non si dichiara. Le chiavi del
+    gruppo che il canone non conosce non spariscono in silenzio: tornano in `fuori_canone`.
+
+    L'ordine dei titoli e' quello della camminata, con i cap anti-saga/anti-regista di sempre
+    (`_diversifica_titoli`): qui non c'e' nessun riordino per tema, perche' il tema e' il motore
+    che lo da' ai nomi e questo nome l'ha gia' dato il chiamante.
+    """
+    righe, eta_list, plays_list, chiavi, spec_validi, fuori_canone = _risolvi_semi(engine, semi)
+    chiavi_dichiarate = {str(k) for g in gruppi for k in (g.get("semi") or ())}
+    fuori_dichiarati = [k for k in fuori_canone if str(k) in chiavi_dichiarate]
+    if not gruppi or not righe:
+        return [], fuori_dichiarati
+
+    righe_arr = np.asarray(righe, dtype=np.int64)
+    plays_arr = np.asarray(plays_list, dtype=np.float32)
+    seed_weights, is_library_flags = _calcola_pesi_base_semi(
+        engine, righe_arr, chiavi, plays_arr, spec_validi
+    )
+
+    pos_di_chiave: dict[str, int] = {}
+    for _i, _k in enumerate(chiavi):
+        pos_di_chiave.setdefault(str(_k), _i)
+
+    meta = K.metadati()
+    titles = meta.get("TIT")
+    years = meta.get("ANNO")
+    anime_flags = meta.get("ANIME")
+    coll = meta.get("COLL")
+
+    # I piani: le posizioni in canone di ogni gruppo (nell'ordine dichiarato) e il suo medium.
+    piani: list[dict[str, Any]] = []
+    for g in gruppi:
+        indici: list[int] = []
+        for k in (g.get("semi") or ()):
+            p = pos_di_chiave.get(str(k))
+            if p is not None and p not in indici:
+                indici.append(p)
+        if not indici:
+            continue            # nessun seme in canone: nessun titolo possibile, si omette
+        piani.append({"riga": str(g.get("riga") or ""), "nome": str(g.get("nome") or ""),
+                      "indici": indici, "medium": _medium_di_gruppo(chiavi, indici)})
+    if not piani:
+        return [], fuori_dichiarati
+
+    # La camminata di profilo (`PROFILO_PESO`) entra nel punteggio delle righe automatiche: se
+    # accesa, una riga dichiarata la riceve come tutte le altre (di default e' spenta, quindi non
+    # costa nulla).
+    r_profilo = None
+    profilo_peso = float(_param("PROFILO_PESO", 0.0))
+    if profilo_peso > 0.0:
+        try:
+            r_profilo = engine.diffusione(list(spec_validi))
+        except Exception:
+            r_profilo = None
+    if r_profilo is None:
+        profilo_peso = 0.0
+
+    lunghezza_riga, cap_camminata = _cap_riga(cap, cand_cap)
+    batch_semi = [
+        _semi_riga_da(p["indici"], chiavi, spec_validi, seed_weights, is_library_flags)
+        for p in piani
+    ]
+    # I semi del profilo non si raccomandano mai (come per le righe automatiche): un titolo del
+    # chiamante non torna indietro tra i titoli suggeriti.
+    tutti_esclusi = set(chiavi) | set(esclusi or [])
+
+    def _anime_dei_semi(indici: Sequence[int]) -> bool:
+        if anime_flags is None or not indici:
+            return False
+        n_a = sum(1 for i in indici
+                  if righe[int(i)] < len(anime_flags) and bool(anime_flags[righe[int(i)]]))
+        return (n_a / float(len(indici))) >= ANIME_SHELF_THRESHOLD
+
+    recs_tutte = engine.raccomanda_multi(
+        batch_semi,
+        cap=cap_camminata,
+        medium=[p["medium"] for p in piani],
+        esclusi=tutti_esclusi,
+        tono=tono,
+        complessita=complessita,
+        anime=[_anime_dei_semi(p["indici"]) for p in piani],
+        kids=kids,
+        base=r_profilo,
+        base_peso=profilo_peso,
+    )
+
+    dichiarate: list[Shelf] = []
+    for i, p in enumerate(piani):
+        indici = list(p["indici"])
+        med = str(p["medium"])
+        recs = list((recs_tutte[i] if i < len(recs_tutte) else None) or [])
+        righe_seed = [int(righe[j]) for j in indici]
+        titoli = _diversifica_titoli(
+            engine, recs, lunghezza_riga, titoli_testo=titles,
+            coll_esente=_coll_esente(righe_seed, coll, lunghezza_riga),
+        )
+        if not titoli:
+            # Uno scaffale senza titoli non si dichiara (stessa regola delle righe automatiche
+            # svuotate dai filtri).
+            continue
+
+        membri: list[dict[str, Any]] = []
+        rappresentativi: list[dict[str, Any]] = []
+        for j in indici:
+            _k = str(chiavi[j])
+            _r = int(righe[j])
+            _tmdb = int(_k.split(":", 1)[1]) if ":" in _k else _r
+            # Il medium del SEME, non quello della riga: un gruppo puo' mescolare film e serie, e
+            # il popup deve dire di ciascun seme cosa e'.
+            _med_seme = "series" if _k.startswith("tv:") else "movie"
+            voce = {
+                "titolo": str(titles[_r]) if titles is not None and _r < len(titles) else _k,
+                "anno": int(years[_r]) if years is not None and _r < len(years) else 0,
+                "tmdbId": _tmdb,
+                "medium": _med_seme,
+            }
+            membri.append(dict(voce))
+            _eta = float(eta_list[j])
+            rappresentativi.append({
+                **voce, "plays": float(plays_list[j]),
+                **({} if math.isnan(_eta) else {"eta_giorni": _eta}),
+            })
+
+        # Il `catalog_id` si compone di `riga` (id opaco del chiamante) e `medium`: stabile
+        # finche' la riga esiste, anche se il chiamante cambia i suoi semi.
+        _riga_id = str(p["riga"])
+        sh = Shelf(
+            catalog_id=f"yaca_{_riga_id}_{med}",
+            nome=str(p["nome"]),
+            nome_fonte="cura",
+            confidenza=None,
+            medium=med,
+            semi_rappresentativi=rappresentativi[:3],
+            semi_membri=membri,
+            titoli=titoli,
+            size=len(indici),
+            seeds_indices=indici,
+            min_eta=min((float(eta_list[j]) for j in indici
+                         if not math.isnan(float(eta_list[j]))), default=float("inf")),
+            solo_watchlist=all(bool(is_library_flags[j]) for j in indici),
+        )
+        sh.top20_keys = _top20_keys(titoli)
+        sh.top10_cands = set(sh.top20_keys[:10])
+        sh._core_seeds_indices = list(indici)
+        # Lo strato e il flag anime dalla TESTA SERVIITA, come per ogni riga (`strato_riga`):
+        # il client filtra gli scaffali anime su questo booleano.
+        _testa = []
+        for _t in titoli[: int(_param("RIGA_TESTA_N", 5))]:
+            _rt = engine.row_of.get(str((_t or {}).get("key") or ""))
+            if _rt is not None:
+                _testa.append(int(_rt))
+        _strato, _an = strato_riga(med, _testa, anime_flags)
+        sh._strato = _strato
+        sh.anime = bool(_an)
+        dichiarate.append(sh)
+
+    return dichiarate, fuori_dichiarati
+
+
+def _assegna_titoli_esclusivi(
+    dichiarate: Sequence[Shelf],
+    automatiche: Sequence[Shelf],
+    lunghezza_min: int,
+) -> tuple[list[Shelf], list[Shelf]]:
+    """L'assegnazione esclusiva dei titoli: un titolo sta in UNA riga sola (ticket 10, punto 6).
+
+    Un solo giro per tutto il pool, con le righe dichiarate PRIME e nell'ordine dato: sono quelle
+    che l'utente vedra' in cima e la cura le ha chieste per nome, quindi hanno la precedenza sui
+    titoli. Una dichiarata a cui non resta nemmeno un titolo si omette; un'automatica a cui
+    restano meno di `lunghezza_min` titoli si scarta — una riga mezza svuotata non e' un
+    interesse. I titoli tolti non si rimpiazzano: meglio una riga corta che una riga rifatta con
+    criteri diversi da quelli che l'hanno scelta.
+    """
+    prese: set[str] = set()
+    out_d: list[Shelf] = []
+    for sh in dichiarate:
+        titoli = [t for t in (sh.titoli or []) if str((t or {}).get("key") or "") not in prese]
+        if not titoli:
+            continue
+        for t in titoli:
+            prese.add(str((t or {}).get("key") or ""))
+        sh.titoli = titoli
+        sh.top20_keys = _top20_keys(titoli)
+        sh.top10_cands = set(sh.top20_keys[:10])
+        out_d.append(sh)
+    out_a: list[Shelf] = []
+    for sh in automatiche:
+        titoli = [t for t in (sh.titoli or []) if str((t or {}).get("key") or "") not in prese]
+        if len(titoli) < int(lunghezza_min):
+            continue
+        sh.titoli = titoli
+        sh.top20_keys = _top20_keys(titoli)
+        sh.top10_cands = set(sh.top20_keys[:10])
+        out_a.append(sh)
+    return out_d, out_a
+
+
+def _scaffali_automatici(
+    engine: Engine,
+    semi: Sequence[Any],
+    n: int = 8,
+    medium: str | None = None,
+    W_aff: sp.csr_matrix | None = None,
+    label_merge: bool = False,
+    cap: int = 60,
+    cand_cap: int | None = None,
+    weighted_support: bool = True,
+    esclusi: Sequence[str] | None = None,
+    tono: float = 0.0,
+    complessita: float = 0.0,
+    kids: bool = False,
+    diagnostica: dict | None = None,
+    modo_anime: bool = False,
+) -> list[Shelf]:
+    """LA FUNZIONE PURA DEL CLUSTERING: le righe che il motore sa trovare da solo.
+
+    Estratta da `esegui_scaffali` (ticket 11) e chiamata da `scaffali` — con o senza gruppi
+    dichiarati — cosi' la strada vecchia e quella nuova hanno UNA implementazione sola: senza
+    `gruppi` questa funzione gira sugli stessi ingressi di sempre e restituisce lo stesso JSON,
+    bit per bit.
+
+    Args:
+        engine: Istanza dell'Engine per calcolo raccomandazioni.
+        semi: Lista di semi (possono essere dict TMDB, stringhe key o interi riga).
+        n: Budget massimo di scaffali base da servire (default 8).
+        medium: Filtro medium opzionale ("movie", "series").
+        W_aff: Matrice non potata opzionale per l'affinità.
+        label_merge: Se True, fonde i cluster con la stessa etichetta tassonomica prima del budget step.
+        cap: Cap massimo di candidati per riga servita (default 60, ammessi tra 20 e cap).
+        cand_cap: Alias esplicito per il cap dei candidati per riga (se None, usa cap).
+        weighted_support: Se True, la selezione greedy e il rank supporto usano il peso/interazioni dei semi.
+        esclusi: Lista di chiavi escluse dalle raccomandazioni.
+        diagnostica: Dizionario opzionale che viene riempito con `{"semi_fuori_canone": [...],
+            "semi_ricevuti": n}`. Serve a NOMINARE i semi scartati: prima sparivano senza lasciare
+            traccia, e chi guarda solo titoli nuovi non sapeva perche' non arrivava nulla.
+
+    Returns:
+        Lista di oggetti `Shelf` ordinati per esposizione UI (righe primarie + controparti ammesse).
+    """
+    # DUE cose diverse, e prima erano la stessa: `lunghezza_riga` = quanti titoli ESCONO nella
+    # riga servita; il cap della camminata = quanti candidati si chiedono (col margine
+    # `DIVERSITA_CANDIDATI_EXTRA` quando i cap sono attivi). Vedi `_cap_riga`.
+    lunghezza_riga, cand_cap = _cap_riga(cap, cand_cap)
+    if not semi:
+        return []
+
+    # Risoluzione indici e metadati (la funzione condivisa con le righe dichiarate)
+    righe, eta_list, plays_list, chiavi, spec_validi, fuori_canone = _risolvi_semi(engine, semi)
 
     if diagnostica is not None:
         diagnostica["semi_ricevuti"] = len(semi)
@@ -5390,19 +5695,9 @@ def scaffali(
     )
 
     def _semi_riga(indici) -> list[dict]:
-        idx_list = list(indici)
-        w_raw = [float(seed_weights[i]) for i in idx_list]
-        lib_flags = [bool(is_library_flags[i]) for i in idx_list]
-        w_capped = applica_cap_watchlist(w_raw, lib_flags)
-        out = []
-        for i, lib, w_eff in zip(idx_list, lib_flags, w_capped):
-            spec = spec_validi[i] if i < len(spec_validi) else None
-            voce = dict(spec) if isinstance(spec, dict) else {}
-            voce["key"] = chiavi[i]
-            if lib and voce.get("peso") is None:
-                voce["peso"] = float(w_eff)
-            out.append(voce)
-        return out
+        # Un solo posto costruisce il vettore di restart (`_semi_riga_da`): lo usano anche le
+        # righe dichiarate dal chiamante, cosi' lo stesso seme pesa uguale in tutta la risposta.
+        return _semi_riga_da(indici, chiavi, spec_validi, seed_weights, is_library_flags)
 
     chosen: list[Shelf] = []
     covered_seeds: set[int] = set()
@@ -8666,3 +8961,93 @@ def scaffali(
     )
 
     return all_served
+
+
+def scaffali(
+    engine: Engine,
+    semi: Sequence[Any],
+    n: int = 8,
+    medium: str | None = None,
+    W_aff: sp.csr_matrix | None = None,
+    label_merge: bool = False,
+    cap: int = 60,
+    cand_cap: int | None = None,
+    weighted_support: bool = True,
+    esclusi: Sequence[str] | None = None,
+    tono: float = 0.0,
+    complessita: float = 0.0,
+    kids: bool = False,
+    diagnostica: dict | None = None,
+    modo_anime: bool = False,
+    gruppi: Sequence[Mapping[str, Any]] | None = None,
+) -> list[Shelf]:
+    """Le righe servite: quelle DICHIARATE dal chiamante sopra, quelle automatiche sotto.
+
+    PERCHE' ESISTE (ticket 10-11 di `cura-e-api`). Il motore sapeva ricevere solo un elenco di
+    semi e faceva tutto da solo; la cura invece SA gia' che «questi cinque semi sono una riga, si
+    chiama cosi'». Qui i due ingressi convivono in un giro solo:
+
+      · `gruppi` = `[{riga, nome, semi: [chiavi]}]` (chiavi del chiamante, validate a monte);
+      · i semi di un gruppo ESCONO dal clustering automatico: la riga dichiarata e' l'unico posto
+        dove vanno, altrimenti lo stesso seme produrrebbe due righe (una col nome dato e una no);
+      · le righe dichiarate stanno SOPRA il budget `n` (che resta per le automatiche), nell'ordine
+        dato, e prendono gli slot 1..k; poi seguono le automatiche;
+      · l'assegnazione dei titoli e' esclusiva su tutto il pool: le dichiarate scelgono per prime,
+        le automatiche tengono solo i titoli che avanza;
+      · senza `gruppi` (o con `gruppi` vuota) la strada e' UNA sola ed e' quella di sempre:
+        `_scaffali_automatici` sugli stessi ingressi, stesso JSON bit per bit.
+
+    Returns:
+        Lista di `Shelf`: prima le dichiarate (ordine del chiamante), poi le automatiche.
+    """
+    if not gruppi:
+        # PARITA' BIT-PER-BIT (ticket 11): nessun ramo nuovo, nessuna riga in piu' nel percorso.
+        return _scaffali_automatici(
+            engine, semi, n=n, medium=medium, W_aff=W_aff, label_merge=label_merge, cap=cap,
+            cand_cap=cand_cap, weighted_support=weighted_support, esclusi=esclusi, tono=tono,
+            complessita=complessita, kids=kids, diagnostica=diagnostica, modo_anime=modo_anime,
+        )
+
+    # I semi dichiarati escono dal pool automatico. `mappa` riporta le posizioni delle righe
+    # automatiche (indici nel pool ridotto) nello spazio dei semi della richiesta: cosi'
+    # `seeds_indices` di tutte le righe servite parla la stessa lingua (lo legge `semi_coperti`).
+    chiavi_dichiarate = {str(k) for g in gruppi for k in (g.get("semi") or ())}
+    semi_auto = [s for s in semi if _chiave_seme(s) not in chiavi_dichiarate]
+    mappa = [i for i, s in enumerate(semi) if _chiave_seme(s) not in chiavi_dichiarate]
+
+    diag_auto: dict = {}
+    automatiche = _scaffali_automatici(
+        engine, semi_auto, n=n, medium=medium, W_aff=W_aff, label_merge=label_merge, cap=cap,
+        cand_cap=cand_cap, weighted_support=weighted_support, esclusi=esclusi, tono=tono,
+        complessita=complessita, kids=kids, diagnostica=diag_auto, modo_anime=modo_anime,
+    ) if semi_auto else []
+    for sh in automatiche:
+        sh.seeds_indices = [mappa[i] for i in sh.seeds_indices if 0 <= i < len(mappa)]
+        if getattr(sh, "_core_seeds_indices", None) is not None:
+            sh._core_seeds_indices = [mappa[i] for i in sh._core_seeds_indices
+                                      if 0 <= i < len(mappa)]
+
+    dichiarate, fuori_dichiarati = _righe_dichiarate(
+        engine, gruppi, semi, tono=tono, complessita=complessita, kids=kids,
+        esclusi=esclusi, cap=cap, cand_cap=cand_cap,
+    )
+
+    if diagnostica is not None:
+        diagnostica.update(diag_auto)
+        diagnostica["semi_ricevuti"] = len(semi)
+        # I nomi degli scarti si sommano: un seme dichiarato che il canone non conosce non deve
+        # sparire dal conteggio solo perche' il chiamante l'aveva messo in una riga.
+        diagnostica["semi_fuori_canone"] = (
+            list(fuori_dichiarati) + list(diag_auto.get("semi_fuori_canone") or [])
+        )
+
+    # Esclusivita' dei titoli: le dichiarate prendono i loro (in ordine), le automatiche quello
+    # che avanza. `L_OTT_MIN` e' la stessa soglia sotto la quale una riga non si serve.
+    dichiarate, automatiche = _assegna_titoli_esclusivi(
+        dichiarate, automatiche, int(getattr(_P, "L_OTT_MIN", 8))
+    )
+
+    servite: list[Shelf] = list(dichiarate) + list(automatiche)
+    for posizione, sh in enumerate(servite, 1):
+        sh.slot_position = posizione
+    return servite
