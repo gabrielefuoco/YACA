@@ -360,50 +360,43 @@ describe('CatalogLivePreview con ID scaffale dinamici (yaca_<tmdbId>_<medium>)',
     });
 });
 
-describe('Anteprima con la modalità dichiarata dal client', () => {
-    // L'anteprima usava il profilo ATTIVO: guardando un catalogo di Serie TV mentre la
-    // modalità in uso è Film, il contesto rispondeva `serie:false` e l'anteprima tornava
-    // vuota su un catalogo che Stremio serviva. Ora il client dice per quale modalità guarda.
+describe('Anteprima con il profilo dichiarato dal client', () => {
+    // L'anteprima usava il profilo ATTIVO: guardando un catalogo di un altro profilo il
+    // contesto rispondeva con le leve sbagliate e l'anteprima tornava vuota su un catalogo
+    // che Stremio serviva. Ora il client dice per quale profilo guarda (`profileId`).
     const utenteBase = () => ({
         userId: 'utente-preview-test',
         addonUuid: 'addon-preview',
-        activeProfileId: 'modo_film',
-        config: { activeModo: 'film' },
+        activeProfileId: 'p-generale',
         apiKeys: { tmdb: 'tmdb-test-key' },
         profiles: [
-            { id: 'modo_film', modo: 'film', settings: { kidsMode: false } },
-            { id: 'modo_serie', modo: 'serie', settings: { kidsMode: false } }
+            { id: 'p-generale', name: 'Generale', tipo: 'generale' },
+            { id: 'p-anime', name: 'Anime', tipo: 'anime' }
         ],
         shelves: FAKE_3_SHELFS
     });
 
     beforeEach(() => {
-        process.env.MODI_ABILITATI = '1';
         UserConfig.resolveUserConfig.mockResolvedValue(utenteBase());
     });
 
-    afterEach(() => {
-        delete process.env.MODI_ABILITATI;
-    });
-
-    test('una modalità inventata è 400 modo_non_valido', async () => {
+    test('un profilo che non è dell\'account è 404, non un default silenzioso', async () => {
         const { status } = await request('POST', '/api/configurazione/anteprima', {
             id: 'yaca_12609_series',
             type: 'series',
-            modo: 'documentari'
+            profileId: 'profilo-inventato'
         });
-        expect(status).toBe(400);
+        expect(status).toBe(404);
     });
 
-    test('la modalità dichiarata sostituisce quella attiva nel contesto', async () => {
+    test('il profilo dichiarato sostituisce quello attivo nel contesto', async () => {
         const spia = jest.spyOn(require('../src/profile'), 'contestoDi');
         await request('POST', '/api/configurazione/anteprima', {
             id: 'yaca_12609_series',
             type: 'series',
-            modo: 'serie'
+            profileId: 'p-anime'
         });
         const argomenti = spia.mock.calls.at(-1)?.[0] || {};
-        expect(argomenti.user?.activeModo).toBe('serie');
-        expect(argomenti.profileId).toBe('modo_serie');
+        expect(argomenti.profileId).toBe('p-anime');
     });
 });

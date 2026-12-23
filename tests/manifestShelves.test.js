@@ -44,12 +44,8 @@ describe('Manifest with dynamic shelves (Task 5)', () => {
                 {
                     id: 'profile-main',
                     name: 'Principale',
-                    catalogs: [],
-                    shelves,
-                    settings: {
-                        typeSelectors: { film: true, serie: true, anime: null },
-                        kidsMode: false
-                    }
+                    // Niente `catalogs`: campo assente = seed di default (watchlist + scaffali).
+                    shelves
                 }
             ],
             customCatalogs: []

@@ -1,9 +1,10 @@
 /**
- * Esplora e Cataloghi attivi, lato server (ticket 05/06).
+ * Esplora e Cataloghi attivi, lato server (ticket 05/06) — modello a PROFILI.
  *
- * Fissa le regole decise: un catalogo compare solo dove è servibile, i gruppi
- * vuoti spariscono, l'attivazione è idempotente e in coda, l'ordine rifiuta id
- * estranei/duplicati/mancanti, e ogni scrittura invalida il manifest.
+ * Fissa le regole decise: un catalogo compare solo dove è servibile (per il TIPO del
+ * profilo), i gruppi vuoti spariscono, l'attivazione è idempotente e in coda, l'ordine
+ * rifiuta id estranei/duplicati/mancanti, e ogni scrittura che tocca il profilo attivo
+ * invalida il manifest.
  */
 
 jest.mock('../src/stremio/shelvesResolver', () => ({
@@ -17,10 +18,9 @@ const {
     attivaCatalogo,
     riordinaCataloghi,
     tipoDi,
-    servibileNelModo,
-    modoAttivoStretto
+    servibileNelProfilo
 } = require('../src/profile/cataloghiEsplora');
-const { derivaLeve } = require('../src/profile/modo');
+const { derivaLeve } = require('../src/profile/tipo');
 const { buildManifestFingerprint } = require('../src/stremio/fingerprint');
 
 const SCAFFALI = [
@@ -29,20 +29,24 @@ const SCAFFALI = [
 ];
 
 function utente({
-    modo = 'film',
-    cataloghi = {},
+    tipo = 'generale',
+    catalogs = undefined,
     customCatalogs = [],
-    activeModo = undefined
+    profili = null
 } = {}) {
+    const profilo = {
+        id: 'p1',
+        name: 'Profilo',
+        tipo,
+        ...(catalogs !== undefined ? { catalogs } : {})
+    };
     return {
         userId: 'u1',
         addonUuid: 'addon-esplora',
-        activeProfileId: `modo_${modo}`,
-        ...(activeModo !== undefined ? { activeModo } : { activeModo: modo }),
-        cataloghi,
+        activeProfileId: 'p1',
         configVersion: 'v1',
         manifestFingerprint: 'fp-vecchia',
-        profiles: [{ id: `modo_${modo}`, modo }],
+        profiles: profili || [profilo],
         customCatalogs
     };
 }
@@ -52,30 +56,25 @@ function voci(...ids) {
 }
 
 beforeEach(() => {
-    process.env.MODI_ABILITATI = '1';
     jest.restoreAllMocks();
     resolveProfileShelves.mockResolvedValue(SCAFFALI);
     jest.spyOn(AddonConfig, 'updateOne').mockResolvedValue({ matchedCount: 1 });
 });
 
-afterAll(() => {
-    delete process.env.MODI_ABILITATI;
-});
-
-describe('GET: gruppi per modalità', () => {
-    it('in Film una creazione film c\'è, in Bambini no', async () => {
+describe('GET: gruppi per profilo', () => {
+    it('in un profilo Bambini una creazione non curata non c\'è; in Generale sì', async () => {
         const creazione = [{ id: 'crea-film', name: 'La mia creazione', type: 'movie' }];
 
-        const film = await elencaEsplora(utente({ modo: 'film', customCatalogs: creazione }));
-        expect(film.gruppi.creazioni.map(v => v.id)).toEqual(['crea-film']);
-        expect(film.gruppi.creazioni[0]).toMatchObject({ tipo: 'film', fonte: 'creazione', attivo: false, ordine: null });
+        const generale = await elencaEsplora(utente({ tipo: 'generale', customCatalogs: creazione }));
+        expect(generale.gruppi.creazioni.map(v => v.id)).toEqual(['crea-film']);
+        expect(generale.gruppi.creazioni[0]).toMatchObject({ tipo: 'film', fonte: 'creazione', attivo: false, ordine: null });
 
-        const bambini = await elencaEsplora(utente({ modo: 'bambini', customCatalogs: creazione }));
+        const bambini = await elencaEsplora(utente({ tipo: 'bambini', customCatalogs: creazione }));
         expect(bambini.gruppi).not.toHaveProperty('creazioni');
     });
 
     it('i suggerimenti sono le righe del resolver del manifest, già ordinate per slot', async () => {
-        const risposta = await elencaEsplora(utente({ modo: 'generale' }));
+        const risposta = await elencaEsplora(utente());
 
         expect(resolveProfileShelves).toHaveBeenCalled();
         expect(risposta.gruppi.suggerimenti.map(v => v.id)).toEqual(['yaca_mondi_movies', 'yaca_passi_series']);
@@ -85,24 +84,29 @@ describe('GET: gruppi per modalità', () => {
 
     it('un gruppo senza niente dentro è OMESSO, non restituito come []', async () => {
         resolveProfileShelves.mockResolvedValue([]);
-        const risposta = await elencaEsplora(utente({ modo: 'film' }));
+        const risposta = await elencaEsplora(utente());
 
         expect(risposta.gruppi).not.toHaveProperty('suggerimenti');
         expect(risposta.gruppi).not.toHaveProperty('creazioni');
         expect(Object.values(risposta.gruppi).every(g => Array.isArray(g) && g.length > 0)).toBe(true);
-        expect(risposta.modo).toBe('film');
+        expect(risposta.profiloId).toBe('p1');
+        expect(risposta.tipo).toBe('generale');
     });
 
-    it('la watchlist segue il modo: in Serie niente anime, in Anime solo anime', async () => {
-        const serie = await elencaEsplora(utente({ modo: 'serie' }));
-        expect(serie.gruppi.watchlist.map(v => v.id)).toEqual(['yaca_watchlist_series']);
+    it('la watchlist segue il tipo: in Anime solo quella anime, in Generale tutte e tre', async () => {
+        const generale = await elencaEsplora(utente({ tipo: 'generale' }));
+        expect(generale.gruppi.watchlist.map(v => v.id)).toEqual([
+            'yaca_watchlist_movies',
+            'yaca_watchlist_series',
+            'yaca_watchlist_anime'
+        ]);
 
-        const anime = await elencaEsplora(utente({ modo: 'anime' }));
+        const anime = await elencaEsplora(utente({ tipo: 'anime' }));
         expect(anime.gruppi.watchlist.map(v => v.id)).toEqual(['yaca_watchlist_anime']);
     });
 
     it('in Bambini restano le righe della persona e i cataloghi curati', async () => {
-        const risposta = await elencaEsplora(utente({ modo: 'bambini' }));
+        const risposta = await elencaEsplora(utente({ tipo: 'bambini' }));
 
         expect(risposta.gruppi.suggerimenti).toBeDefined();
         expect(risposta.gruppi.watchlist).toBeDefined();
@@ -124,15 +128,14 @@ describe('GET: gruppi per modalità', () => {
     it('la servibilità in Bambini passa dalla curatela, non da un lasciapassare', () => {
         const presetMap = new Map(require('../src/catalog/presets').getPresets().map(p => [p.id, p]));
         const leveBambini = derivaLeve('bambini');
-        expect(servibileNelModo({ id: 'crea-film', name: 'X', type: 'movie' }, 'creazione', leveBambini, presetMap)).toBe(false);
-        expect(servibileNelModo(presetMap.get('preset_pixar'), 'preset', leveBambini, presetMap)).toBe(true);
-        expect(servibileNelModo({ id: 'yaca_watchlist_movies', type: 'movie' }, 'watchlist', leveBambini, presetMap)).toBe(true);
+        expect(servibileNelProfilo({ id: 'crea-film', name: 'X', type: 'movie' }, 'creazione', leveBambini, presetMap)).toBe(false);
+        expect(servibileNelProfilo(presetMap.get('preset_pixar'), 'preset', leveBambini, presetMap)).toBe(true);
+        expect(servibileNelProfilo({ id: 'yaca_watchlist_movies', type: 'movie' }, 'watchlist', leveBambini, presetMap)).toBe(true);
     });
 
     it('gli attivi arrivano con attivo:true e il loro ordine', async () => {
         const risposta = await elencaEsplora(utente({
-            modo: 'film',
-            cataloghi: { film: voci('preset_pop_movies', 'preset_top_rated_movies') }
+            catalogs: voci('preset_pop_movies', 'preset_top_rated_movies')
         }));
 
         const attivi = risposta.gruppi.tutti.filter(v => v.attivo)
@@ -143,35 +146,27 @@ describe('GET: gruppi per modalità', () => {
         ]);
     });
 
-    it('un modo persistito sconosciuto è 400, non un default', async () => {
-        await expect(elencaEsplora(utente({ activeModo: 'play' })))
-            .rejects.toMatchObject({ status: 400, code: 'modo_non_valido' });
-        expect(() => modoAttivoStretto({ activeModo: 'plays' })).toThrow(expect.objectContaining({ status: 400 }));
+    it('un profileId che non è dell\'account è 404, non un default silenzioso', async () => {
+        await expect(elencaEsplora(utente(), 'profilo-di-un-altro'))
+            .rejects.toMatchObject({ status: 404, code: 'non_trovato' });
     });
 });
 
-describe("Il medium della modalità vale anche nell'elenco", () => {
-    // In Film il gestore risponde `serie:false`: elencare gli scaffali di serie
-    // produceva cataloghi promessi e mai servibili (anteprima sempre vuota).
-    it('in Film non compare uno scaffale di serie', async () => {
-        resolveProfileShelves.mockResolvedValue([
-            { catalog_id: 'yaca_1_movie', nome: 'Film', medium: 'movie', slot: 1, anime: false },
-            { catalog_id: 'yaca_2_series', nome: 'Serie', medium: 'series', slot: 2, anime: false }
-        ]);
-        const risultato = await elencaEsplora(utente({ modo: 'film' }));
-        const ids = Object.values(risultato.gruppi).flat().map(v => v.id);
-        expect(ids).toContain('yaca_1_movie');
-        expect(ids).not.toContain('yaca_2_series');
+describe('Il profilo bersaglio: si può guardare un altro profilo dello stesso account', () => {
+    const dueProfili = () => utente({
+        profili: [
+            { id: 'p1', name: 'Generale', tipo: 'generale' },
+            { id: 'p2', name: 'Bambini', tipo: 'bambini' }
+        ]
     });
 
-    it('in Generale compaiono entrambi, perché il medium non è fissato', async () => {
-        resolveProfileShelves.mockResolvedValue([
-            { catalog_id: 'yaca_1_movie', nome: 'Film', medium: 'movie', slot: 1, anime: false },
-            { catalog_id: 'yaca_2_series', nome: 'Serie', medium: 'series', slot: 2, anime: false }
-        ]);
-        const risultato = await elencaEsplora(utente({ modo: 'generale' }));
-        const ids = Object.values(risultato.gruppi).flat().map(v => v.id);
-        expect(ids).toEqual(expect.arrayContaining(['yaca_1_movie', 'yaca_2_series']));
+    it('elenca i cataloghi del profilo richiesto, non di quello attivo', async () => {
+        const risultato = await elencaEsplora(dueProfili(), 'p2');
+        expect(risultato.profiloId).toBe('p2');
+        expect(risultato.tipo).toBe('bambini');
+        expect(resolveProfileShelves).toHaveBeenCalledWith(
+            expect.objectContaining({ profileId: 'p2' })
+        );
     });
 });
 
@@ -182,15 +177,16 @@ describe('Il tipo con cui si chiede il catalogo', () => {
         resolveProfileShelves.mockResolvedValue([
             { catalog_id: 'yaca_30669_series', nome: 'Anime shonen', medium: 'series', slot: 1, anime: true }
         ]);
-        const risultato = await elencaEsplora(utente({ modo: 'anime' }));
+        const risultato = await elencaEsplora(utente({ tipo: 'anime' }));
         const voce = Object.values(risultato.gruppi).flat().find(v => v.id === 'yaca_30669_series');
         expect(voce.tipo).toBe('anime');
         expect(voce.stremioType).toBe('series');
     });
 
     it('la watchlist anime invece è dichiarata anime, come fa il manifest', async () => {
-        const risultato = await elencaEsplora(utente({ modo: 'anime' }));
+        const risultato = await elencaEsplora(utente({ tipo: 'anime' }));
         const watch = (risultato.gruppi.watchlist || []).filter(v => v.fonte === 'watchlist');
+        expect(watch.length).toBeGreaterThan(0);
         for (const voce of watch) {
             expect(voce.stremioType).toBe('anime');
         }
@@ -198,15 +194,13 @@ describe('Il tipo con cui si chiede il catalogo', () => {
 });
 
 describe('POST attiva: idempotenza e coda', () => {
-    it('attiva in coda e riscrive cataloghi[modo] con l\'ordine progressivo', async () => {
-        const user = utente({ modo: 'film', cataloghi: { film: voci('preset_pop_series', 'preset_top_rated_series') } });
-        // La modalità film non serve i preset serie: uso due preset film.
-        user.cataloghi.film = voci('preset_pop_movies');
+    it('attiva in coda e riscrive profile.catalogs con l\'ordine progressivo', async () => {
+        const user = utente({ catalogs: voci('preset_pop_movies') });
 
         const risultato = await attivaCatalogo({ userConfig: user, id: 'preset_top_rated_movies', attivo: true });
 
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([
+        expect(set['profiles.$.catalogs']).toEqual([
             { id: 'preset_pop_movies', ordine: 0 },
             { id: 'preset_top_rated_movies', ordine: 1 }
         ]);
@@ -215,29 +209,32 @@ describe('POST attiva: idempotenza e coda', () => {
     });
 
     it('con la lista assente il primo toggle materializza i default e poi applica', async () => {
-        const user = utente({ modo: 'film' });
+        const user = utente();
 
         await attivaCatalogo({ userConfig: user, id: 'yaca_watchlist_movies', attivo: false });
 
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([
-            { id: 'yaca_mondi_movies', ordine: 0 }
+        expect(set['profiles.$.catalogs']).toEqual([
+            { id: 'yaca_watchlist_series', ordine: 0 },
+            { id: 'yaca_watchlist_anime', ordine: 1 },
+            { id: 'yaca_mondi_movies', ordine: 2 },
+            { id: 'yaca_passi_series', ordine: 3 }
         ]);
     });
 
     it('con lista esplicita vuota il toggle scrive solo quell\'id (vuoto = niente)', async () => {
-        const user = utente({ modo: 'film', cataloghi: { film: [] } });
+        const user = utente({ catalogs: [] });
 
         await attivaCatalogo({ userConfig: user, id: 'preset_pop_movies', attivo: true });
 
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([
+        expect(set['profiles.$.catalogs']).toEqual([
             { id: 'preset_pop_movies', ordine: 0 }
         ]);
     });
 
     it('è idempotente: la seconda attivazione non scrive e non bumpa', async () => {
-        const user = utente({ modo: 'film', cataloghi: { film: voci('preset_pop_movies') } });
+        const user = utente({ catalogs: voci('preset_pop_movies') });
 
         const primo = await attivaCatalogo({ userConfig: user, id: 'preset_pop_movies', attivo: true });
         expect(primo.manifestChanged).toBe(false);
@@ -250,25 +247,22 @@ describe('POST attiva: idempotenza e coda', () => {
 
     it('disattivare rimuove e ricompatta l\'ordine', async () => {
         const user = utente({
-            modo: 'film',
-            cataloghi: { film: voci('preset_pop_movies', 'preset_top_rated_movies', 'preset_new_movies') }
+            catalogs: voci('preset_pop_movies', 'preset_top_rated_movies', 'preset_new_movies')
         });
 
         await attivaCatalogo({ userConfig: user, id: 'preset_top_rated_movies', attivo: false });
 
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([
+        expect(set['profiles.$.catalogs']).toEqual([
             { id: 'preset_pop_movies', ordine: 0 },
             { id: 'preset_new_movies', ordine: 1 }
         ]);
     });
 
     it('l\'impronta cambia sull\'attivazione (il manifest non resta fermo)', async () => {
-        const user = utente({ modo: 'film' });
+        const user = utente();
         const prima = buildManifestFingerprint({
             activeProfileId: user.activeProfileId,
-            activeModo: 'film',
-            cataloghi: {},
             profiles: user.profiles,
             customCatalogs: []
         });
@@ -278,9 +272,7 @@ describe('POST attiva: idempotenza e coda', () => {
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
         const dopo = buildManifestFingerprint({
             activeProfileId: user.activeProfileId,
-            activeModo: 'film',
-            cataloghi: set['config.cataloghi'],
-            profiles: user.profiles,
+            profiles: [{ ...user.profiles[0], catalogs: set['profiles.$.catalogs'] }],
             customCatalogs: []
         });
         expect(dopo).not.toBe(prima);
@@ -290,98 +282,90 @@ describe('POST attiva: idempotenza e coda', () => {
     });
 
     it('un id sconosciuto è 400 catalogo_non_valido', async () => {
-        await expect(attivaCatalogo({ userConfig: utente({ modo: 'film' }), id: 'non_esiste', attivo: true }))
+        await expect(attivaCatalogo({ userConfig: utente(), id: 'non_esiste', attivo: true }))
             .rejects.toMatchObject({ status: 400, code: 'catalogo_non_valido' });
         expect(AddonConfig.updateOne).not.toHaveBeenCalled();
     });
 
-    it('un catalogo non servibile nella modalità è 400, non un default', async () => {
-        await expect(attivaCatalogo({ userConfig: utente({ modo: 'bambini' }), id: 'preset_pop_movies', attivo: true }))
+    it('un catalogo non servibile nel profilo Bambini è 400, non un default', async () => {
+        await expect(attivaCatalogo({ userConfig: utente({ tipo: 'bambini' }), id: 'preset_pop_movies', attivo: true }))
             .rejects.toMatchObject({ status: 400, code: 'catalogo_non_servibile' });
         await expect(attivaCatalogo({
-            userConfig: utente({ modo: 'bambini', customCatalogs: [{ id: 'crea-film', name: 'X', type: 'movie' }] }),
+            userConfig: utente({ tipo: 'bambini', customCatalogs: [{ id: 'crea-film', name: 'X', type: 'movie' }] }),
             id: 'crea-film',
             attivo: true
         })).rejects.toMatchObject({ status: 400, code: 'catalogo_non_servibile' });
     });
 
     it('un `attivo` non booleano è 400 catalogo_non_valido', async () => {
-        await expect(attivaCatalogo({ userConfig: utente({ modo: 'film' }), id: 'preset_pop_movies', attivo: 'sì' }))
+        await expect(attivaCatalogo({ userConfig: utente(), id: 'preset_pop_movies', attivo: 'sì' }))
             .rejects.toMatchObject({ status: 400, code: 'catalogo_non_valido' });
-        await expect(attivaCatalogo({ userConfig: utente({ modo: 'film' }), id: 42, attivo: true }))
+        await expect(attivaCatalogo({ userConfig: utente(), id: 42, attivo: true }))
             .rejects.toMatchObject({ status: 400, code: 'catalogo_non_valido' });
     });
 });
 
-describe('Liste di una modalità non attiva', () => {
-    // I cataloghi appartengono alla modalità, non all'atto di attivarla: si guardano
-    // e si modificano anche mentre un'altra modalità è in uso.
-    it('elenca i cataloghi della modalità richiesta, non di quella attiva', async () => {
-        const risultato = await elencaEsplora(utente({ modo: 'film', activeModo: 'film' }), 'serie');
-        expect(risultato.modo).toBe('serie');
-        expect(resolveProfileShelves).toHaveBeenCalledWith(
-            expect.objectContaining({ userConfig: expect.objectContaining({ activeModo: 'serie' }) })
-        );
+describe('Liste di un profilo non attivo', () => {
+    // I cataloghi appartengono al profilo, non all'atto di attivarlo: si guardano e si
+    // modificano anche mentre un altro profilo è in uso.
+    const dueProfili = (extra = {}) => utente({
+        profili: [
+            { id: 'p1', name: 'Generale', tipo: 'generale', catalogs: [] },
+            { id: 'p2', name: 'Anime', tipo: 'anime', catalogs: [], ...extra }
+        ]
     });
 
-    it('una modalità inventata è 400 modo_non_valido', async () => {
-        await expect(elencaEsplora(utente(), 'documentari')).rejects.toMatchObject({ code: 'modo_non_valido' });
-    });
+    it('attivare in un profilo non attivo scrive le liste ma non risincronizza Stremio', async () => {
+        const user = dueProfili({});
 
-    it('attivare in una modalità non attiva scrive le liste ma non risincronizza Stremio', async () => {
-        const user = utente({ modo: 'anime', activeModo: 'anime' });
+        const risultato = await attivaCatalogo({ userConfig: user, id: 'preset_pop_anime', attivo: true, profileId: 'p2' });
 
-        const risultato = await attivaCatalogo({ userConfig: user, id: 'preset_pop_movies', attivo: true, modo: 'film' });
-
-        expect(risultato.modo).toBe('film');
+        expect(risultato.profiloId).toBe('p2');
         expect(risultato.manifestChanged).toBe(false);
         const [filtro, aggiornamento] = AddonConfig.updateOne.mock.calls[0];
-        expect(filtro).toEqual({ uuid: 'addon-esplora' });
-        expect(Object.keys(aggiornamento.$set)).toEqual(['config.cataloghi']);
-        expect(aggiornamento.$set['config.pendingStremioResync']).toBeUndefined();
-        expect(aggiornamento.$set['config.cataloghi'].film).toEqual([
-            { id: 'yaca_watchlist_movies', ordine: 0 },
-            { id: 'yaca_mondi_movies', ordine: 1 },
-            { id: 'preset_pop_movies', ordine: 2 }
+        expect(filtro).toEqual({ uuid: 'addon-esplora', 'profiles.id': 'p2' });
+        expect(Object.keys(aggiornamento.$set)).toEqual(['profiles.$.catalogs']);
+        expect(aggiornamento.$set['profiles.$.catalogs']).toEqual([
+            { id: 'preset_pop_anime', ordine: 0 }
         ]);
+        expect(aggiornamento.$set['config.pendingStremioResync']).toBeUndefined();
         expect(aggiornamento.$set['config.configVersion']).toBeUndefined();
     });
 
-    it('la modalità attiva continua invece a invalidare il manifest', async () => {
-        const user = utente({ modo: 'film', activeModo: 'film' });
+    it('il profilo attivo continua invece a invalidare il manifest', async () => {
+        const user = dueProfili({ catalogs: voci('preset_pop_anime') });
 
-        const risultato = await attivaCatalogo({ userConfig: user, id: 'preset_pop_movies', attivo: true, modo: 'film' });
+        const risultato = await attivaCatalogo({ userConfig: user, id: 'preset_pop_anime', attivo: true, profileId: 'p2' });
 
-        expect(risultato.manifestChanged).toBe(true);
+        expect(risultato.manifestChanged).toBe(false); // già attivo in p2, idempotente
+        // e il profilo attivo (p1) invece invalida:
+        const user2 = dueProfili({});
+        const esito2 = await attivaCatalogo({ userConfig: user2, id: 'preset_pop_movies', attivo: true, profileId: 'p1' });
+        expect(esito2.manifestChanged).toBe(true);
         expect(AddonConfig.updateOne.mock.calls[0][1].$set['config.pendingStremioResync']).toBe(true);
     });
 
-    it('il riordino vale per la modalità indicata, non per quella in uso', async () => {
-        const user = utente({
-            modo: 'anime',
-            activeModo: 'anime',
-            cataloghi: { anime: [], film: voci('preset_pop_movies', 'preset_top_rated_movies') }
-        });
+    it('il riordino vale per il profilo indicato, non per quello in uso', async () => {
+        const user = dueProfili({ catalogs: voci('preset_pop_anime', 'preset_top_rated_anime') });
 
         const risultato = await riordinaCataloghi({
             userConfig: user,
-            ids: ['preset_top_rated_movies', 'preset_pop_movies'],
-            modo: 'film'
+            ids: ['preset_top_rated_anime', 'preset_pop_anime'],
+            profileId: 'p2'
         });
 
-        expect(risultato.modo).toBe('film');
+        expect(risultato.profiloId).toBe('p2');
         expect(risultato.manifestChanged).toBe(false);
-        expect(AddonConfig.updateOne.mock.calls[0][1].$set['config.cataloghi'].film).toEqual([
-            { id: 'preset_top_rated_movies', ordine: 0 },
-            { id: 'preset_pop_movies', ordine: 1 }
+        expect(AddonConfig.updateOne.mock.calls[0][1].$set['profiles.$.catalogs']).toEqual([
+            { id: 'preset_top_rated_anime', ordine: 0 },
+            { id: 'preset_pop_anime', ordine: 1 }
         ]);
     });
 });
 
 describe('POST ordine: solo la permutazione esatta degli attivi', () => {
     const user = () => utente({
-        modo: 'film',
-        cataloghi: { film: voci('preset_pop_movies', 'preset_top_rated_movies') }
+        catalogs: voci('preset_pop_movies', 'preset_top_rated_movies')
     });
 
     it('riscrive l\'ordine e invalida il manifest', async () => {
@@ -391,7 +375,7 @@ describe('POST ordine: solo la permutazione esatta degli attivi', () => {
         });
 
         const set = AddonConfig.updateOne.mock.calls[0][1].$set;
-        expect(set['config.cataloghi'].film).toEqual([
+        expect(set['profiles.$.catalogs']).toEqual([
             { id: 'preset_top_rated_movies', ordine: 0 },
             { id: 'preset_pop_movies', ordine: 1 }
         ]);

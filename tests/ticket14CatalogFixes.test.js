@@ -21,14 +21,17 @@ describe('Ticket 14: Fix Cataloghi & Manifest', () => {
 
     describe('1. BUG-03-A & BUG-03-H: Manifest Catalogs Dedup & Anime Type', () => {
         test('un catalogo custom attivo compare una volta sola nel manifest', () => {
-            // Con i modi accesi la lista attiva è `config.cataloghi[modo]`: `profiles[].catalogs`
-            // non è più una sorgente, quindi la deduplica si misura lì.
+            // La lista attiva è `profile.catalogs`: è quella la verità del manifest.
             const userConfig = {
-                config: { activeModo: 'generale', cataloghi: { generale: [
-                    { id: 'custom_matchmaker_1', ordine: 0 },
-                    { id: 'custom_unique_2', ordine: 1 }
-                ] } },
-                profiles: [{ id: 'p1', modo: 'generale' }],
+                activeProfileId: 'p1',
+                profiles: [{
+                    id: 'p1',
+                    tipo: 'generale',
+                    catalogs: [
+                        { id: 'custom_matchmaker_1', ordine: 0 },
+                        { id: 'custom_unique_2', ordine: 1 }
+                    ]
+                }],
                 customCatalogs: [
                     { id: 'custom_matchmaker_1', name: 'UserConfig Version Matchmaker', type: 'movie' },
                     { id: 'custom_unique_2', name: 'Unique Custom', type: 'series' }
@@ -51,15 +54,18 @@ describe('Ticket 14: Fix Cataloghi & Manifest', () => {
         });
 
         test('BUG-03-H: non appiattisce il tipo anime a movie nei cataloghi attivi', () => {
-            const attive = { generale: [
-                { id: 'cat_anime_1', ordine: 0 },
-                { id: 'cat_anime_2', ordine: 1 },
-                { id: 'cat_series_1', ordine: 2 },
-                { id: 'cat_movie_1', ordine: 3 }
-            ] };
             const userConfig = {
-                config: { activeModo: 'generale', cataloghi: attive },
-                profiles: [{ id: 'p1', modo: 'generale' }],
+                activeProfileId: 'p1',
+                profiles: [{
+                    id: 'p1',
+                    tipo: 'generale',
+                    catalogs: [
+                        { id: 'cat_anime_1', ordine: 0 },
+                        { id: 'cat_anime_2', ordine: 1 },
+                        { id: 'cat_series_1', ordine: 2 },
+                        { id: 'cat_movie_1', ordine: 3 }
+                    ]
+                }],
                 customCatalogs: [
                     { id: 'cat_anime_1', name: 'Catalogo Anime Type', type: 'anime' },
                     { id: 'cat_anime_2', name: 'Catalogo Anime Kind', kind: 'anime' },

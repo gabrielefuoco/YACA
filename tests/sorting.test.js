@@ -101,7 +101,10 @@ describe('Stremio manifest and catalog sortBy extra', () => {
             profiles: [{
                 id: 'p1',
                 name: 'Default',
-                catalogs: [{ id: 'preset_action', name: 'Action', type: 'movie' }]
+                tipo: 'generale',
+                // `catalogs` è la whitelist degli attivi: la definizione di `preset_action`
+                // vive nei preset di codice.
+                catalogs: [{ id: 'preset_pop_movies', ordine: 0 }]
             }]
         });
 
@@ -121,7 +124,7 @@ describe('Stremio manifest and catalog sortBy extra', () => {
         spy.mockRestore();
 
         expect(manifestJson).toBeDefined();
-        const catalog = manifestJson.catalogs.find(c => c.id === 'preset_action');
+        const catalog = manifestJson.catalogs.find(c => c.id === 'preset_pop_movies');
         expect(catalog).toBeDefined();
         expect(catalog.extra).toEqual([
             {

@@ -94,8 +94,15 @@ describe('Ticket 12 / Ticket 38: il cap si applica DOPO i filtri (anime: exclude
     const userConfig = {
         userId: 'liveaction_user',
         activeProfileId: 'no_anime_profile',
+        // Il contesto arriva già risolto al confine (come lo produce `contestoDi`): qui si
+        // misura il cap sui filtri, non la derivazione delle leve dal tipo.
+        context: {
+            profileId: 'no_anime_profile',
+            kidsMode: false,
+            selettoriEffettivi: { anime: 'exclude' },
+            sliders: {}
+        },
         activeProfileSettings: {
-            typeSelectors: { anime: 'exclude' },
             kidsMode: false
         }
     };

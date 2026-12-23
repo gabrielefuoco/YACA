@@ -18,33 +18,27 @@ const { eseguiPiano, eseguiPiani } = require('../src/ricerca/compilatore');
 const { routeCatalogRequest } = require('../src/stremio/CatalogRouter');
 const compilatore = require('../src/ricerca/compilatore');
 
-function configModo({
-    modo = 'generale',
-    cataloghi = undefined,
-    selectedPresets = ['preset_pop_movies', 'yaca_mondi_movies'],
+function configProfilo({
+    tipo = 'generale',
+    catalogs = undefined,
     customCatalogs = []
 } = {}) {
-    const profiloId = `modo_${modo}`;
-    const cfg = {
-        activeProfileId: profiloId,
-        activeModo: modo,
+    const profilo = {
+        id: 'p1',
+        name: tipo,
+        tipo,
+        raw_ui_state: { selectedPresets: [] },
+        settings: {}
+    };
+    // Campo `catalogs` ASSENTE = seed di default; presente (anche vuoto) = lista esplicita.
+    if (catalogs !== undefined) profilo.catalogs = catalogs;
+    return {
+        activeProfileId: 'p1',
         configVersion: 'v-test',
         apiKeys: { tmdb: 'test-key' },
-        profiles: [{
-            id: profiloId,
-            name: modo,
-            modo,
-            raw_ui_state: { selectedPresets },
-            catalogs: [],
-            settings: {}
-        }],
+        profiles: [profilo],
         customCatalogs
     };
-    if (cataloghi !== undefined) {
-        cfg.cataloghi = cataloghi;
-        cfg.config = { activeProfileId: profiloId, activeModo: modo, cataloghi };
-    }
-    return cfg;
 }
 
 const SCAFFALI = [
@@ -52,12 +46,11 @@ const SCAFFALI = [
     { catalog_id: 'yaca_1399_series', nome: 'Serie B', medium: 'series', slot: 1 }
 ];
 
-describe('Manifest in modalità: whitelist cataloghi[modo]', () => {
-    beforeEach(() => { process.env.MODI_ABILITATI = '1'; });
-    afterEach(() => { delete process.env.MODI_ABILITATI; jest.restoreAllMocks(); });
+describe('Manifest del profilo: whitelist profile.catalogs', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
 
-    test('chiave assente = seed di default: watchlist, scaffali correnti, preset mappabili (niente id legacy)', () => {
-        const manifest = buildManifest(configModo(), 'http://x', 'u', { shelves: SCAFFALI });
+    test('campo assente = seed di default: watchlist e scaffali correnti', () => {
+        const manifest = buildManifest(configProfilo(), 'http://x', 'u', { shelves: SCAFFALI });
         const ids = manifest.catalogs.map(c => c.id);
 
         expect(ids).toEqual([
@@ -67,26 +60,23 @@ describe('Manifest in modalità: whitelist cataloghi[modo]', () => {
             'yaca_watchlist_series',
             'yaca_watchlist_anime',
             'yaca_1399_series',
-            'yaca_603_movie',
-            'preset_pop_movies'
+            'yaca_603_movie'
         ]);
         expect(ids).not.toContain('yaca_mondi_movies');
     });
 
     test('array vuoto = niente attivo: solo le due ricerche fisse', () => {
-        const manifest = buildManifest(configModo({ cataloghi: { generale: [] } }), 'http://x', 'u', { shelves: SCAFFALI });
+        const manifest = buildManifest(configProfilo({ catalogs: [] }), 'http://x', 'u', { shelves: SCAFFALI });
         expect(manifest.catalogs.map(c => c.id)).toEqual(['yaca_search_standard', 'yaca_search_standard']);
     });
 
     test('la whitelist esplicita decide contenuto e ordine; gli scaffali non elencati spariscono', () => {
-        const manifest = buildManifest(configModo({
-            cataloghi: {
-                generale: [
-                    { id: 'yaca_watchlist_series', ordine: 0 },
-                    { id: 'preset_pop_series', ordine: 1 },
-                    { id: 'yaca_1399_series', ordine: 2 }
-                ]
-            }
+        const manifest = buildManifest(configProfilo({
+            catalogs: [
+                { id: 'yaca_watchlist_series', ordine: 0 },
+                { id: 'preset_pop_series', ordine: 1 },
+                { id: 'yaca_1399_series', ordine: 2 }
+            ]
         }), 'http://x', 'u', { shelves: SCAFFALI });
 
         const ids = manifest.catalogs.map(c => c.id);
@@ -102,23 +92,23 @@ describe('Manifest in modalità: whitelist cataloghi[modo]', () => {
     });
 
     test('la watchlist è disattivabile: non compare se non è nella whitelist', () => {
-        const manifest = buildManifest(configModo({
-            cataloghi: { generale: [{ id: 'preset_pop_movies', ordine: 0 }] }
+        const manifest = buildManifest(configProfilo({
+            catalogs: [{ id: 'preset_pop_movies', ordine: 0 }]
         }), 'http://x', 'u', { shelves: [] });
         expect(manifest.catalogs.map(c => c.id)).not.toContain('yaca_watchlist_movies');
     });
 
-    test('chiave assente e array vuoto hanno impronte diverse (due manifest diversi)', () => {
-        const assente = buildManifestFingerprint(configModo(), { shelves: SCAFFALI });
-        const vuoto = buildManifestFingerprint(configModo({ cataloghi: { generale: [] } }), { shelves: SCAFFALI });
+    test('campo assente e array vuoto hanno impronte diverse (due manifest diversi)', () => {
+        const assente = buildManifestFingerprint(configProfilo(), { shelves: SCAFFALI });
+        const vuoto = buildManifestFingerprint(configProfilo({ catalogs: [] }), { shelves: SCAFFALI });
         expect(assente).not.toBe(vuoto);
     });
 
-    test('la modalità filtra medium e asse anime (film vs serie, bambini)', () => {
-        const film = buildManifest(configModo({ modo: 'film' }), 'http://x', 'u', { shelves: SCAFFALI });
-        expect(film.catalogs.map(c => c.id)).not.toContain('yaca_1399_series');
-        expect(film.catalogs.map(c => c.id)).not.toContain('yaca_watchlist_anime');
-        expect(film.catalogs.map(c => c.id)).toContain('yaca_603_movie');
+    test('il tipo Anime filtra l\'asse anime: la watchlist è solo quella anime', () => {
+        const anime = buildManifest(configProfilo({ tipo: 'anime' }), 'http://x', 'u', { shelves: SCAFFALI });
+        expect(anime.catalogs.map(c => c.id)).toContain('yaca_watchlist_anime');
+        expect(anime.catalogs.map(c => c.id)).not.toContain('yaca_watchlist_movies');
+        expect(anime.catalogs.map(c => c.id)).not.toContain('yaca_watchlist_series');
     });
 });
 

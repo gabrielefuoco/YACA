@@ -96,7 +96,7 @@ describe('Profile Module Door (Ticket 21)', () => {
             expect(raw.selettoriEffettivi).toBeUndefined();
         });
 
-        it('falls back to global profile if user has no profiles', async () => {
+        it('ricade sul profilo di ripiego se l\'account non ha profili', async () => {
             UserAccount.findOne.mockReturnValue({
                 lean: jest.fn().mockResolvedValue({ userId: 'u1', addonUuid: 'uuid-1' })
             });
@@ -108,13 +108,15 @@ describe('Profile Module Door (Ticket 21)', () => {
             });
 
             const raw = await profiloDi({ userId: 'u1', profileId: 'non-existent' });
-            expect(raw.id).toBe('global');
+            expect(typeof raw.id).toBe('string');
+            expect(raw.id).not.toBe('global');
             expect(raw.name).toBe('Generale');
+            expect(raw.tipo).toBe('generale');
         });
     });
 
     describe('contestoDi ({ userId, profileId?, richiesta? })', () => {
-        it('produces the full descending context with its properties (sliders inclusi)', async () => {
+        it('produce il contesto completo: tipo, leve e cursori del profilo', async () => {
             UserAccount.findOne.mockReturnValue({
                 lean: jest.fn().mockResolvedValue({ userId: 'u1', addonUuid: 'uuid-abc' })
             });
@@ -126,32 +128,29 @@ describe('Profile Module Door (Ticket 21)', () => {
                         {
                             id: 'cinema',
                             name: 'Cinema',
-                            settings: {
-                                kidsMode: false,
-                                typeSelectors: { anime: 'exclude' },
-                                slider: { ocean_openness: 0.8 }
-                            }
+                            tipo: 'anime',
+                            sliders: { tonalita: 0.8, notorieta: -0.5 },
+                            settings: { onlyIta: false }
                         }
                     ]
                 })
             });
 
             const ctx = await contestoDi({ userId: 'u1' });
-            expect(ctx).toEqual({
+            expect(ctx).toMatchObject({
                 userId: 'u1',
                 profileId: 'cinema',
                 addonUuid: 'uuid-abc',
-                selettoriEffettivi: {
-                    anime: 'exclude'
-                },
-                kidsMode: false,
-                // Il profilo salva ancora il nome storico `slider`: il contesto lo accetta in
-                // ingresso e lo espone come `sliders` (un nome solo in uscita).
-                sliders: { ocean_openness: 0.8 }
+                tipo: 'anime',
+                kidsMode: false
             });
+            expect(ctx.leve).toEqual({ medium: null, anime: 'only', kids: false, isolaSemi: false });
+            expect(ctx.selettoriEffettivi).toEqual({ film: true, serie: true, anime: 'only' });
+            // I cursori sono del profilo, esposti come opzioni del grafo (un nome solo in uscita).
+            expect(ctx.sliders).toEqual({ cozy: 0.8, canone: -0.5 });
         });
 
-        it('allows request to override kidsMode and selectors in context', async () => {
+        it('le leve vengono dal TIPO: la richiesta non può sovrascriverle', async () => {
             UserAccount.findOne.mockReturnValue({
                 lean: jest.fn().mockResolvedValue({ userId: 'u1', addonUuid: 'uuid-abc' })
             });
@@ -160,9 +159,10 @@ describe('Profile Module Door (Ticket 21)', () => {
                     uuid: 'uuid-abc',
                     profiles: [
                         {
-                            id: 'global',
-                            name: 'Generale',
-                            settings: { kidsMode: false }
+                            id: 'p-bambini',
+                            name: 'Bambini',
+                            tipo: 'bambini',
+                            sliders: { tonalita: 0, notorieta: 0 }
                         }
                     ]
                 })
@@ -170,20 +170,18 @@ describe('Profile Module Door (Ticket 21)', () => {
 
             const ctx = await contestoDi({
                 userId: 'u1',
-                profileId: 'global',
-                richiesta: { kidsMode: true, typeSelectors: { movie: true } }
+                profileId: 'p-bambini',
+                richiesta: { kidsMode: false, typeSelectors: { anime: 'only' } }
             });
 
+            expect(ctx.tipo).toBe('bambini');
             expect(ctx.kidsMode).toBe(true);
-            expect(ctx.selettoriEffettivi).toEqual({
-                anime: 'neutral', // because kidsMode forces neutral in absence of manual anime selector
-                movie: true
-            });
+            expect(ctx.selettoriEffettivi).toEqual({ film: true, serie: true, anime: 'neutral' });
         });
     });
 
     describe('Invariant «almeno uno» & commands', () => {
-        it('profiliDi guarantees at least global profile exists', async () => {
+        it('profiliDi garantisce almeno un profilo (di ripiego) quando l\'account non ne ha', async () => {
             UserAccount.findOne.mockReturnValue({
                 lean: jest.fn().mockResolvedValue({ userId: 'u1', addonUuid: 'uuid-1' })
             });
@@ -196,13 +194,14 @@ describe('Profile Module Door (Ticket 21)', () => {
 
             const list = await profiliDi('u1');
             expect(list.length).toBeGreaterThanOrEqual(1);
-            expect(list[0].id).toBe('global');
+            expect(list[0].id).not.toBe('global');
             expect(list[0].name).toBe('Generale');
         });
 
-        it('risolviProfiloAttivo collapses || "global" copies and returns a valid ID', () => {
-            expect(risolviProfiloAttivo()).toBe('global');
-            expect(risolviProfiloAttivo({})).toBe('global');
+        it('risolviProfiloAttivo: requested → activeProfileId → primo, con un ripiego stabile', () => {
+            expect(typeof risolviProfiloAttivo()).toBe('string');
+            expect(risolviProfiloAttivo()).toBe(risolviProfiloAttivo({}));
+            expect(risolviProfiloAttivo()).not.toBe('global');
             expect(risolviProfiloAttivo({ activeProfileId: 'custom-1' })).toBe('custom-1');
             expect(risolviProfiloAttivo({
                 addonConfig: { config: { activeProfileId: 'from-config' } }
