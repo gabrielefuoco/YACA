@@ -43,3 +43,35 @@ describe('graphClient.scaffali e i gruppi dichiarati dalla cura', () => {
         expect(payload.n).toBe(8);
     });
 });
+
+describe('graphClient.vicini e cache di /health', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        graphClient.resetHealthCache();
+    });
+
+    test('vicini() non sovrascrive le versioni di /health in cache', async () => {
+        const versioniHealth = { artefatto: '9badb7783a88731c+acc64dd603ad4831', ricetta: '1a77ac6c7b6ee0ca' };
+        axios.get.mockResolvedValueOnce({
+            status: 200,
+            data: { ok: true, versioni: versioniHealth }
+        });
+        await graphClient.getGraphHealthVersions({ baseUrl: 'http://motore.test' });
+        expect(graphClient.getGraphHealthVersionsCached()).toEqual(versioniHealth);
+
+        axios.post.mockResolvedValueOnce({
+            status: 200,
+            data: {
+                contratto: 2,
+                versioni: { artefatto: 'ce896c8a8d483a4c', ricetta: '5a5e734736ddb7db' },
+                vicini: [{ tmdbId: 603, medium: 'movie', punteggio: 0.9 }]
+            }
+        });
+        await graphClient.vicini(
+            { semi: [{ tmdbId: 550, medium: 'movie' }], medium: 'movie', cap: 10 },
+            { baseUrl: 'http://motore.test' }
+        );
+
+        expect(graphClient.getGraphHealthVersionsCached()).toEqual(versioniHealth);
+    });
+});

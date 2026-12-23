@@ -88,7 +88,8 @@ jest.mock('../src/clients/graphClient', () => ({
     spiegazione: jest.fn(),
     vicini: jest.fn(),
     scaffali: jest.fn(),
-    getGraphHealthVersionsCached: jest.fn(() => null)
+    getGraphHealthVersionsCached: jest.fn(() => null),
+    getGraphHealthVersions: jest.fn(async () => null)
 }));
 
 jest.mock('../src/indice', () => ({
@@ -184,9 +185,12 @@ beforeEach(() => {
         versioni: { artefatto: 'art-v1', ricetta: 'ric-v1' }
     });
 
+    graphClient.getGraphHealthVersionsCached.mockReturnValue({ artefatto: 'art-v1', ricetta: 'ric-v1' });
+    graphClient.getGraphHealthVersions.mockResolvedValue({ artefatto: 'art-v1', ricetta: 'ric-v1' });
+
     graphClient.vicini.mockResolvedValue({
         contratto: 2,
-        versioni: { artefatto: 'art-v1', ricetta: 'ric-v1' },
+        versioni: { artefatto: 'vicini-16hex', ricetta: 'ric-vicini' },
         vicini: [
             { tmdbId: 603, medium: 'movie', punteggio: 0.91 },
             { tmdbId: 680, medium: 'movie', punteggio: 0.84 }
@@ -295,6 +299,17 @@ describe('Ticket 23 — GET /api/agent/v1/neighbors', () => {
                 { tmdbId: 680, titolo: 'Pulp Fiction', medium: 'movie', punteggio: 0.84 }
             ]
         });
+    });
+
+    test('con cache /health vuota chiama getGraphHealthVersions e non espone le versioni vicini', async () => {
+        graphClient.getGraphHealthVersionsCached.mockReturnValueOnce(null);
+        graphClient.getGraphHealthVersions.mockResolvedValueOnce({ artefatto: 'health-art', ricetta: 'health-ric' });
+
+        const res = await getNeighbors('tmdbId=550&k=5&profileId=p_a');
+
+        expect(res.status).toBe(200);
+        expect(graphClient.getGraphHealthVersions).toHaveBeenCalledTimes(1);
+        expect(res.body.versioni).toEqual({ artefatto: 'health-art', ricetta: 'health-ric' });
     });
 
     test('normalizza medium=tv in series e usa default k=20', async () => {

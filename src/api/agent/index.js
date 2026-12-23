@@ -622,8 +622,17 @@ async function neighborsHandler(req, res) {
         };
     }));
 
+    // `esitoMotore.versioni` riporta le versioni dell'artefatto vicini, non quelle di `/health`:
+    // per coerenza con `/state` e le altre rotte si espongono sempre le versioni di `/health`.
+    let versioniHealth = typeof graphClient.getGraphHealthVersionsCached === 'function'
+        ? graphClient.getGraphHealthVersionsCached()
+        : null;
+    if (!versioniHealth && typeof graphClient.getGraphHealthVersions === 'function') {
+        versioniHealth = await graphClient.getGraphHealthVersions();
+    }
+
     return res.json({
-        versioni: versioniRisposta(esitoMotore?.versioni),
+        versioni: versioniRisposta(versioniHealth),
         titoli
     });
 }

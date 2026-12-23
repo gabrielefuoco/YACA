@@ -105,12 +105,9 @@ async function vicini({ semi = [], medium, cap = 60 } = {}, { baseUrl = GRAPH_SE
     });
 
     if (response.status === 200 && response.data) {
-        if (response.data.versioni) {
-            cachedHealth = {
-                data: response.data.versioni,
-                expiresAt: Date.now() + HEALTH_CACHE_TTL_MS
-            };
-        }
+        // Non si aggiorna `cachedHealth`: `POST /vicini` porta le versioni dell'artefatto
+        // vicini (16 hex), diverse da quelle di `GET /health` usate come chiave di cache
+        // da pool e compilazione.
         return response.data;
     }
 
