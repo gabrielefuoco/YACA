@@ -7,39 +7,33 @@ function makeConfig() {
             {
                 id: 'global',
                 name: 'Generale',
+                tipo: 'generale',
                 catalogs: [],
                 raw_ui_state: { selectedPresets: [], catalogOrder: [] },
-                settings: {
-                    typeSelectors: { film: false, serie: false, anime: null },
-                    kidsMode: false
-                }
+                settings: {}
             },
             {
                 id: 'profile-a',
                 name: 'Profilo A',
+                tipo: 'generale',
                 catalogs: [
-                    { id: 'movie-one', name: 'Film uno', type: 'movie', isAnime: false },
-                    { id: 'series-one', name: 'Serie uno', type: 'series', isAnime: false }
+                    { id: 'movie-one', ordine: 0 },
+                    { id: 'series-one', ordine: 1 }
                 ],
                 raw_ui_state: {
                     selectedPresets: ['yaca_mondi_movies'],
                     catalogOrder: ['movie-one', 'series-one']
                 },
-                settings: {
-                    typeSelectors: { film: true, serie: true, anime: null },
-                    kidsMode: false
-                },
+                settings: {},
                 dna: { genres: { drama: 10 } }
             },
             {
                 id: 'profile-b',
                 name: 'Profilo B',
-                catalogs: [{ id: 'anime-one', name: 'Anime uno', type: 'anime', isAnime: true }],
+                tipo: 'anime',
+                catalogs: [{ id: 'anime-one', ordine: 0 }],
                 raw_ui_state: { selectedPresets: [], catalogOrder: ['anime-one'] },
-                settings: {
-                    typeSelectors: { film: false, serie: false, anime: 'only' },
-                    kidsMode: true
-                }
+                settings: {}
             }
         ],
         customCatalogs: [
@@ -77,14 +71,12 @@ describe('buildManifestFingerprint', () => {
     });
 
     test.each([
-        ['catalog selection', config => config.profiles[1].catalogs.push({
-            id: 'movie-two', name: 'Film due', type: 'movie'
-        })],
+        ['catalog selection', config => config.profiles[1].catalogs.push({ id: 'movie-two', ordine: 2 })],
         ['catalog ordering', config => { config.profiles[1].catalogs.reverse(); }],
-        ['type selectors', config => {
-            config.profiles[1].settings.typeSelectors.anime = 'exclude';
+        ['tipo del profilo', config => {
+            config.profiles[1].tipo = 'anime';
         }],
-        ['kidsMode', config => { config.profiles[1].settings.kidsMode = true; }],
+        ['tipo bambini', config => { config.profiles[1].tipo = 'bambini'; }],
         ['active profile', config => { config.activeProfileId = 'profile-b'; }],
         ['custom catalogs', config => config.customCatalogs.push({
             id: 'custom-two', name: 'Custom due', type: 'series'

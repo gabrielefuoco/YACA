@@ -184,29 +184,11 @@ describe('shelvesResolver & pool cache invariant (Ticket V45)', () => {
         expect(getCachedProfileShelves(testProfileId, 'series')).toHaveLength(1);
     });
 
-    test('mode wiring: resolver reads anime policy and kids mode from active mode', async () => {
-        const originalModiEnv = process.env.MODI_ABILITATI;
-        process.env.MODI_ABILITATI = '1';
-
-        try {
-            // User config with activeModo: 'anime'
+    test('le leve del resolver vengono dal TIPO del profilo', async () => {
             const animeUserConfig = {
                 userId: 'anime_user',
-                activeModo: 'anime',
-                config: {
-                    activeModo: 'anime'
-                },
-                profiles: [
-                    {
-                        id: 'modo_anime',
-                        modo: 'anime',
-                        name: 'Anime',
-                        settings: {
-                            // old settings are neutral; must NOT be used
-                            typeSelectors: { anime: null }
-                        }
-                    }
-                ]
+                activeProfileId: 'p_anime',
+                profiles: [{ id: 'p_anime', name: 'Anime', tipo: 'anime' }]
             };
 
             library.semiDi = jest.fn().mockImplementation(async () => ({
@@ -222,102 +204,34 @@ describe('shelvesResolver & pool cache invariant (Ticket V45)', () => {
                 return { scaffali: [] };
             });
 
-            await resolveProfileShelves({ userConfig: animeUserConfig, profileId: 'modo_anime' });
-
-            // The options passed to graphClient must have filtri.anime === 'only' derived from mode 'anime'
+            await resolveProfileShelves({ userConfig: animeUserConfig, profileId: 'p_anime' });
             expect(capturedOptions).toBeDefined();
             expect(capturedOptions.filtri?.anime).toBe('only');
 
-            // User config with activeModo: 'bambini'
             const kidsUserConfig = {
                 userId: 'kids_user',
-                activeModo: 'bambini',
-                config: {
-                    activeModo: 'bambini'
-                },
-                profiles: [
-                    {
-                        id: 'modo_bambini',
-                        modo: 'bambini',
-                        name: 'Bambini',
-                        settings: {
-                            kidsMode: false // old settings must NOT override mode
-                        }
-                    }
-                ]
+                activeProfileId: 'p_bambini',
+                profiles: [{ id: 'p_bambini', name: 'Bambini', tipo: 'bambini' }]
             };
 
             capturedOptions = null;
-            await resolveProfileShelves({ userConfig: kidsUserConfig, profileId: 'modo_bambini' });
+            await resolveProfileShelves({ userConfig: kidsUserConfig, profileId: 'p_bambini' });
             expect(capturedOptions).toBeDefined();
             expect(capturedOptions.filtri?.kids).toBe(true);
             expect(capturedOptions.kids).toBe(true);
-        } finally {
-            process.env.MODI_ABILITATI = originalModiEnv;
-        }
     });
 });
 
-describe('La cache in RAM non mescola le modalità', () => {
-    // Le cinque modalità condividono lo stesso userId: la cache per (profilo, medium)
-    // restituiva in una modalità gli scaffali costruiti da un'altra, quindi cataloghi
-    // elencati e poi vuoti al serving.
-    it('la chiave della cache porta la modalità, ma solo a flag acceso', () => {
+describe('La cache in RAM è per profilo: la chiave è l\'id del profilo, niente suffisso', () => {
+    // Due profili dello stesso account non devono scambiarsi le righe: la chiave è
+    // l'id del profilo (ticket 05), non più `${base}::${modo}`.
+    it('la chiave cambia quando cambia il profilo e non porta la modalità', () => {
         const { chiaveCacheScaffali } = require('../src/cache/shelfKey');
 
-        process.env.MODI_ABILITATI = '1';
-        expect(chiaveCacheScaffali('REOZrGNRr3', { activeModo: 'film' })).toBe('REOZrGNRr3::film');
-        expect(chiaveCacheScaffali('REOZrGNRr3', { activeModo: 'serie' })).toBe('REOZrGNRr3::serie');
-
-        process.env.MODI_ABILITATI = '0';
-        expect(chiaveCacheScaffali('REOZrGNRr3', { activeModo: 'film' })).toBe('REOZrGNRr3');
-        process.env.MODI_ABILITATI = '1';
-    });
-});
-
-describe('Uno scaffale anime non si dichiara dove gli anime sono esclusi', () => {
-    // In Serie TV il manifest elencava «Anime shonen»: Stremio chiedeva il catalogo e
-    // riceveva zero titoli, perché la modalità filtra gli anime al serving.
-    it('in Serie TV gli scaffali anime spariscono dalla lista, in Anime restano', async () => {
-        const originalModiEnv = process.env.MODI_ABILITATI;
-        const originalScaffali = graphClient.scaffali;
-        const library = require('../src/library');
-
-        process.env.MODI_ABILITATI = '1';
-        try {
-            jest.spyOn(library, 'semiDi').mockResolvedValue({
-                seeds: new Map([[1399, 1.0]]),
-                tipi: new Map([[1399, 'watched']]),
-                ultimaVisione: new Map(),
-                plays: new Map()
-            });
-            graphClient.scaffali = jest.fn().mockResolvedValue({
-                scaffali: [
-                    { catalog_id: 'yaca_1399_series', medium: 'series', nome: 'Serie vera', slot: 1, anime: false },
-                    { catalog_id: 'yaca_30669_series', medium: 'series', nome: 'Anime shonen', slot: 2, anime: true }
-                ]
-            });
-
-            const config = (modo) => ({
-                userId: `u_${modo}`,
-                activeProfileId: `modo_${modo}`,
-                config: { activeModo: modo },
-                profiles: [{ id: `modo_${modo}`, modo }]
-            });
-
-            clearCachedProfileShelves();
-            const serie = await resolveProfileShelves({ userConfig: config('serie'), profileId: 'modo_serie' });
-            expect(serie.map(s => s.catalog_id)).toContain('yaca_1399_series');
-            expect(serie.map(s => s.catalog_id)).not.toContain('yaca_30669_series');
-
-            clearCachedProfileShelves();
-            const anime = await resolveProfileShelves({ userConfig: config('anime'), profileId: 'modo_anime' });
-            expect(anime.map(s => s.catalog_id)).toContain('yaca_30669_series');
-        } finally {
-            graphClient.scaffali = originalScaffali;
-            jest.restoreAllMocks();
-            process.env.MODI_ABILITATI = originalModiEnv;
-            clearCachedProfileShelves();
-        }
+        expect(chiaveCacheScaffali('profilo_a')).toBe('profilo_a');
+        expect(chiaveCacheScaffali('profilo_b')).toBe('profilo_b');
+        expect(chiaveCacheScaffali('profilo_a')).not.toBe(chiaveCacheScaffali('profilo_b'));
+        expect(chiaveCacheScaffali('profilo_a')).not.toContain('::');
+        expect(chiaveCacheScaffali(null)).toBeNull();
     });
 });

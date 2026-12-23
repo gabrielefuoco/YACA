@@ -9,7 +9,8 @@ const mongoose = require('mongoose');
  */
 const profileUiStateSchema = new mongoose.Schema({
     addonUuid: { type: String, required: true, index: true },
-    profileId: { type: String, required: true, default: 'global' },
+    // Nessun default: l'id del profilo è opaco (nanoid), `global` non esiste più.
+    profileId: { type: String, required: true },
     selectedPresets: { type: [String], default: [] },
     catalogOrder: { type: [String], default: [] },
     newPrompts: { type: [mongoose.Schema.Types.Mixed], default: [] },

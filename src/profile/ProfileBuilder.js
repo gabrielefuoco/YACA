@@ -198,9 +198,8 @@ class ProfileBuilder {
     static async syncUserHistory(owner, context, traktHistory) {
         if (!owner || !traktHistory?.length) return;
 
-        // Una copia sola. Prima si scriveva in OGNI contesto dell'account (profili vecchi,
-        // profili di test, cinque modalità): lo stesso titolo diventava quindici documenti,
-        // ognuno con il proprio contatore gonfiato a ogni sync.
+        // Trakt resta sul profilo che l'ha chiesto: non è un consumatore dell'API e non
+        // fa fan-out (ticket 01 §5).
         const { contestoCronologia } = require('../library/reader');
         const contestoUnico = contestoCronologia(context);
         const targetContexts = [contestoUnico];
@@ -367,6 +366,30 @@ class ProfileBuilder {
     /**
      * Entry point per la sincronizzazione Stremio (ottimizzato Bulk + DuckDB IMDb resolution + fan-out).
      */
+    /**
+     * I contesti (profili) su cui scrivere la storia di Stremio: tutti quelli
+     * dell'account. Se l'account non è leggibile, resta il profilo richiesto.
+     *
+     * @param {string} owner userId
+     * @param {string} [context] profilo richiesto
+     * @returns {Promise<string[]>}
+     */
+    static async _contestiStremio(owner, context = null) {
+        const ripiego = [context || 'global'];
+        try {
+            const account = await require('../configurazione').accountDi(owner);
+            if (!account?.addonUuid) return ripiego;
+            const documento = await AddonConfig.findOne({ uuid: account.addonUuid }).lean();
+            const ids = (documento?.profiles || [])
+                .map(p => p?.id)
+                .filter(id => id !== undefined && id !== null && String(id).trim())
+                .map(String);
+            return ids.length > 0 ? ids : ripiego;
+        } catch (_err) {
+            return ripiego;
+        }
+    }
+
     static async syncStremioData(owner, stremioData, context = 'global') {
         if (!owner || !stremioData) return;
 
@@ -385,12 +408,10 @@ class ProfileBuilder {
             ];
         }
 
-        // Una copia sola. Prima si scriveva in OGNI contesto dell'account (profili vecchi,
-        // profili di test, cinque modalità): lo stesso titolo diventava quindici documenti,
-        // ognuno con il proprio contatore gonfiato a ogni sync.
-        const { contestoCronologia } = require('../library/reader');
-        const contestoUnico = contestoCronologia(context);
-        const targetContexts = [contestoUnico];
+        // La sincronizzazione Stremio scrive a TUTTI i profili dell'account (ticket 01 §5):
+        // uno, tre, pochi. Ogni scrittura resta guardata da un documento per
+        // (titolo, profilo) e da contatori `$max`, quindi il fan-out non gonfia niente.
+        const targetContexts = await ProfileBuilder._contestiStremio(owner, context);
 
         for (const ctx of targetContexts) {
             await ProfileBuilder._updateSyncStatus(owner, ctx, {

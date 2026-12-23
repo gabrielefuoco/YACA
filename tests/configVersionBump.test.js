@@ -14,25 +14,28 @@ function makeManifestConfig(overrides = {}) {
         activeProfileId: 'profile-a',
         profiles: [
             {
-                id: 'global',
+                id: 'profile-zero',
                 name: 'Generale',
+                tipo: 'generale',
                 catalogs: [],
                 raw_ui_state: { selectedPresets: [], catalogOrder: [] },
-                settings: { typeSelectors: { film: false, serie: false, anime: null }, kidsMode: false }
+                settings: {}
             },
             {
                 id: 'profile-a',
                 name: 'Profilo A',
-                catalogs: [{ id: 'movie-one', name: 'Film uno', type: 'movie', isAnime: false }],
+                tipo: 'generale',
+                catalogs: [{ id: 'movie-one', ordine: 0 }],
                 raw_ui_state: { selectedPresets: [], catalogOrder: ['movie-one'] },
-                settings: { typeSelectors: { film: true, serie: true, anime: null }, kidsMode: false }
+                settings: {}
             },
             {
                 id: 'profile-b',
                 name: 'Profilo B',
-                catalogs: [{ id: 'anime-one', name: 'Anime uno', type: 'anime', isAnime: true }],
+                tipo: 'anime',
+                catalogs: [{ id: 'anime-one', ordine: 0 }],
                 raw_ui_state: { selectedPresets: [], catalogOrder: ['anime-one'] },
-                settings: { typeSelectors: { film: false, serie: false, anime: 'only' }, kidsMode: true }
+                settings: {}
             }
         ],
         customCatalogs: [],
@@ -110,10 +113,10 @@ describe('UserConfig manifest configVersion', () => {
 
     it('keeps configVersion when a resave changes only non-manifest data', async () => {
         const incomingProfiles = JSON.parse(JSON.stringify(existingConfig.profiles));
-        incomingProfiles[1].catalogs[0].filters = { genres: [18] };
+        incomingProfiles[1].raw_ui_state.newPrompts = ['un prompt che il manifest non legge'];
         incomingProfiles[1].dna = { genres: { drama: 999 } };
         incomingProfiles[1].settings.scoringWeights = { action: 999 };
-        incomingProfiles[1].settings.tmdbKey = 'profile-key';
+        incomingProfiles[1].sliders = { tonalita: 0.5, notorieta: -0.5 };
 
         const result = await UserConfig.saveUser({
             userId: 'user-test',
@@ -125,9 +128,9 @@ describe('UserConfig manifest configVersion', () => {
         expect(result.config.configVersion).toBe('version-one');
     });
 
-    it('creates a new configVersion when type selectors change', async () => {
+    it('creates a new configVersion when the profile type changes', async () => {
         const incomingProfiles = JSON.parse(JSON.stringify(existingConfig.profiles));
-        incomingProfiles[1].settings.typeSelectors.anime = 'exclude';
+        incomingProfiles[1].tipo = 'bambini';
 
         const result = await UserConfig.saveUser({
             userId: 'user-test',
@@ -165,7 +168,7 @@ describe('UserConfig manifest configVersion', () => {
             profiles: [],
             customCatalogs: [],
             config: {
-                activeProfileId: 'global',
+                activeProfileId: 'profile-nuovo',
                 configVersion: 'generated-version',
                 manifestFingerprint: 'a'.repeat(64)
             }

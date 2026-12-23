@@ -45,52 +45,36 @@ router.post('/', async (req, res) => {
  */
 router.post('/anteprima', async (req, res) => {
     try {
-        const { id, type: customType, filters: customFilters, prompt, testo, modo: modoRichiesto } = req.body || {};
+        const { id, type: customType, filters: customFilters, prompt, testo } = req.body || {};
         const user = await UserConfig.resolveUserConfig(req.utenteId);
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Utente non trovato.');
         }
 
-        // L'anteprima guarda un catalogo di UNA modalità. Usare il profilo attivo significa
-        // chiedere un catalogo di serie con le leve di Film (serie:false) e ricevere zero
-        // titoli, mentre Stremio lo serve benissimo. La modalità arriva dal client; senza,
-        // resta quella attiva.
-        let modoDiAnteprima = null;
-        if (modoRichiesto) {
-            const { normalizzaModo, isModoValido, modiAbilitati, MODI } = require('../profile/modo');
-            if (!modiAbilitati()) {
-                return erroreDominio(res, 404, 'non_disponibile', 'Le modalità non sono abilitate su questa istanza.');
-            }
-            const normalizzato = normalizzaModo(modoRichiesto);
-            if (!isModoValido(normalizzato)) {
-                return erroreDominio(res, 400, 'modo_non_valido', `Modalità sconosciuta. Valori ammessi: ${MODI.join(', ')}.`);
-            }
-            modoDiAnteprima = normalizzato;
-        }
-
         const { chiaveEffettiva } = require('../configurazione');
         let tmdbKey = chiaveEffettiva({ account: user, richiesta: req.body.tmdbKey, servizio: 'tmdb' });
 
-        // Con una modalità dichiarata, contesto e selettori si leggono DA QUELLA modalità.
-        const utentePerAnteprima = modoDiAnteprima
-            ? { ...user, activeModo: modoDiAnteprima, config: { ...(user.config || {}), activeModo: modoDiAnteprima } }
-            : user;
-
-        const { contestoDi } = require('../profile');
+        // L'anteprima guarda un catalogo del PROFILO scelto (dal client o quello attivo):
+        // il tipo del profilo decide le leve, quindi un catalogo di serie in un profilo
+        // Anime si vede con le leve giuste.
+        const { contestoDi, risolviProfiloAttivo } = require('../profile');
+        // Un `profileId` dal client si accetta solo se è di QUESTO account (ticket 04).
+        if (req.body.profileId && !(user.profiles || []).some(p => String(p.id) === String(req.body.profileId))) {
+            return erroreDominio(res, 404, 'non_trovato', `Profilo non trovato: ${req.body.profileId}.`);
+        }
         const profileContext = await contestoDi({
             userId: req.utenteId,
-            profileId: req.body.profileId
-                || (modoDiAnteprima ? `modo_${modoDiAnteprima}` : user.activeProfileId),
+            profileId: req.body.profileId || risolviProfiloAttivo({ userConfig: user }),
             addonUuid: user.addonUuid,
             richiesta: req.body,
-            user: utentePerAnteprima
+            user
         });
         const activeProfileId = profileContext.profileId;
         const kidsMode = profileContext.kidsMode;
         const effectiveSliders = req.body?.sliders || profileContext.sliders;
 
         const fullUserConfig = {
-            ...utentePerAnteprima,
+            ...user,
             activeProfileId,
             context: profileContext,
             activeProfileSettings: {

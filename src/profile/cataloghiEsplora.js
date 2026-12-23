@@ -1,82 +1,51 @@
 /**
  * src/profile/cataloghiEsplora.js
  *
- * Il lato server di Esplora (ticket 05) e dei Cataloghi attivi (ticket 06):
- * elenca i cataloghi servibili nella modalità attiva, li attiva/disattiva e ne
- * riscrive l'ordine in `config.cataloghi[modo]`.
+ * Il lato server di Esplora (ticket 05) e dei Cataloghi attivi (ticket 06).
  *
- * Perché vive nel profilo: `config.cataloghi[modo]` è la verità dei cataloghi
- * attivi per modalità (ticket 01), e il profilo è il modulo che possiede quella
- * verità. Il manifest e il pool leggono lo stesso campo con `cataloghiDelModo`.
+ * Perché vive nel profilo: `profile.catalogs` è la verità dei cataloghi attivi del
+ * profilo (ticket 01), e il profilo è il modulo che possiede quella verità. Il
+ * manifest e il pool leggono lo stesso campo con `cataloghiDelProfilo`.
+ *
+ * Le modalità non esistono più: i cataloghi sono del PROFILO, e le leve (medium,
+ * politica anime, kids) sono uscite di `derivaLeve(tipo)` (`src/profile/tipo.js`).
  *
  * Regole dei ticket che questo file possiede:
  * - «un catalogo compare solo dove è servibile» (ticket 05): un film non compare
- *   in Bambini; i gruppi vuoti spariscono dalla risposta, non tornano `[]`.
+ *   in un profilo Bambini; i gruppi vuoti spariscono dalla risposta, non tornano `[]`.
  * - le righe del grafo NON si ricalcolano qui: si chiedono allo stesso resolver
  *   che usa il manifest (`resolveProfileShelves` + `catalogDefinitionsFromShelves`).
- * - un id ignoto, un modo ignoto o un ordine con id estranei/duplicati sono
+ * - un id ignoto, un profilo ignoto o un ordine con id estranei/duplicati sono
  *   errori 400 dichiarati, mai un default silenzioso.
  * - ogni scrittura ricalcola l'impronta del manifest e alza `pendingStremioResync`
- *   quando cambia, esattamente come l'attivazione di una modalità (ticket 04).
+ *   quando cambia, ma solo se il profilo toccato è quello attivo: il manifest serve
+ *   il profilo attivo, e modificare gli altri non cambia nulla di ciò che Stremio vede.
  */
 
 const { nanoid } = require('nanoid');
 const AddonConfig = require('../models/AddonConfig');
 const {
-    MODI,
     derivaLeve,
-    isModoValido,
-    normalizzaModo,
-    leggiModoAttivo,
-    conformeAlModo
-} = require('./modo');
-const { AccountNonTrovatoError } = require('./attivazioneModi');
+    tipoDiProfilo,
+    conformeAlTipo
+} = require('./tipo');
+const { risolviProfiloAttivo } = require('./door');
 const { buildManifestFingerprint } = require('../stremio/fingerprint');
 const { WATCHLIST_CATALOGS } = require('../stremio/manifest');
 const { catalogDefinitionsFromShelves, isHeroCatalogId } = require('../catalog/registry');
 const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
 const { getCatalogKind } = require('../catalog/catalogKind');
 const { resolveProfileShelves } = require('../stremio/shelvesResolver');
-const { servibileWatchlist, statoCataloghiModo } = require('./cataloghiDefault');
+const { servibileWatchlist, statoCataloghiProfilo } = require('./cataloghiDefault');
 
 /** Ordine dei tipi dentro «Tutti» (ticket 05: intestazioni per tipo). */
 const ORDINE_TIPI = Object.freeze(['film', 'serie', 'anime', 'bambini']);
 
-const ERRORE_MODO = (modo) => {
-    const err = new Error(`Modalità sconosciuta: ${modo === undefined ? '(assente)' : String(modo)}. Valori ammessi: ${MODI.join(', ')}.`);
-    err.status = 400;
-    err.code = 'modo_non_valido';
-    return err;
-};
-
-function errore(codice, messaggio) {
+function errore(codice, messaggio, status = 400) {
     const err = new Error(messaggio);
-    err.status = 400;
+    err.status = status;
     err.code = codice;
     return err;
-}
-
-/**
- * Il modo attivo, SENZA fallback muto. Un `config.activeModo` presente ma fuori
- * dai cinque valori è un errore (400), non «generale». Un documento legacy senza
- * il campo continua a passare dal ponte `leggiModoAttivo`.
- *
- * @param {object|null} addonConfig
- * @returns {'generale'|'film'|'serie'|'anime'|'bambini'}
- */
-function modoAttivoStretto(addonConfig) {
-    const config = addonConfig?.config && typeof addonConfig.config === 'object'
-        ? addonConfig.config
-        : (addonConfig && typeof addonConfig === 'object' ? addonConfig : {});
-    const dichiarato = config.activeModo;
-
-    if (dichiarato !== undefined && dichiarato !== null && dichiarato !== '') {
-        const normalizzato = normalizzaModo(dichiarato);
-        if (!isModoValido(normalizzato)) throw ERRORE_MODO(dichiarato);
-        return normalizzato;
-    }
-
-    return leggiModoAttivo(addonConfig);
 }
 
 function mappaPreset() {
@@ -98,8 +67,7 @@ function baseIdDi(id) {
  * Marcatore «catalogo per bambini» disponibile oggi: la categoria del preset
  * (`👨‍👩‍👧‍👦 Bambini & Famiglia`) oppure un flag esplicito `kids`/`isKids`.
  * Le creazioni non hanno ancora un modo per dichiararlo: quindi non compaiono in
- * Bambini, come da ticket 05 («una creazione film appare in Generale e in Film,
- * non in Serie, Anime o Bambini»).
+ * Bambini (ticket 05).
  */
 function ePerBambini(definizione, presetMap) {
     if (!definizione) return false;
@@ -124,21 +92,17 @@ function tipoDi(definizione, presetMap) {
 }
 
 /**
- * Un catalogo è servibile in una modalità? Le leve del modo filtrano medium e
- * anime (`conformeAlModo`); in Bambini serve in più la curatela.
+ * Un catalogo è servibile in un profilo? Le leve del tipo filtrano anime e medium
+ * (`conformeAlTipo`); in Bambini serve in più la curatela.
  *
  * Grafo e watchlist sono già filtrati per contenuto al serving (il pool manda
  * `kids: true` al grafo, il catalogHandler applica `applyKidsMode`), quindi
  * restano servibili; un catalogo statico (preset/creazione) invece deve essere
- * dichiarato per l'infanzia, altrimenti è un lasciapassare che i ticket non
- * concedono (spec §2: «curatela nei cataloghi»).
+ * dichiarato per l'infanzia, altrimenti è un lasciapassare che i ticket non concedono.
  */
-function servibileNelModo(definizione, fonte, leve, presetMap) {
+function servibileNelProfilo(definizione, fonte, leve, presetMap) {
     if (!definizione) return false;
-    if (!conformeAlModo(definizione, leve)) return false;
-    // Il medium della modalità vale anche qui, non solo al serving. In Film il gestore
-    // risponde `serie:false`: elencare comunque gli scaffali di serie produceva cataloghi
-    // promessi e mai servibili — l'anteprima tornava vuota e sembrava un guasto.
+    if (!conformeAlTipo(definizione, leve)) return false;
     if (leve.medium) {
         const media = mediaDi(definizione);
         if ((media === 'movie' || media === 'series') && media !== leve.medium) return false;
@@ -148,54 +112,67 @@ function servibileNelModo(definizione, fonte, leve, presetMap) {
     return ePerBambini(definizione, presetMap);
 }
 
-/**
- * La watchlist segue il modo come dice il ticket 05 («film / serie / anime
- * secondo il modo»). La funzione vive in `cataloghiDefault.js` perché è la
- * stessa regola usata dal seed dei cataloghi assenti nel manifest.
- */
-
 const WATCHLIST_PER_ID = new Map(WATCHLIST_CATALOGS.map(c => [c.id, c]));
 
 /**
- * Contesto di una richiesta Esplora: modalità, scaffali del grafo (resolver del
- * manifest), preset e mappa degli attivi. Calcolato una volta per richiesta.
+ * Il profilo bersaglio di una richiesta Esplora. Un `profileId` che non è fra quelli
+ * dell'account è un 404 dichiarato: la proprietà si verifica, non si presume.
+ *
+ * @param {object} userConfig
+ * @param {string|null} profileIdRichiesto
+ * @returns {object}
+ */
+function profiloBersaglio(userConfig, profileIdRichiesto = null) {
+    const profili = Array.isArray(userConfig?.profiles) ? userConfig.profiles : [];
+    if (profileIdRichiesto !== null && profileIdRichiesto !== undefined && profileIdRichiesto !== '') {
+        const trovato = profili.find(p => p && String(p.id) === String(profileIdRichiesto));
+        if (!trovato) {
+            throw errore('non_trovato', `Profilo non trovato: ${profileIdRichiesto}.`, 404);
+        }
+        return trovato;
+    }
+    const attivo = risolviProfiloAttivo({ userConfig });
+    return profili.find(p => p && String(p.id) === String(attivo)) || profili[0] || null;
+}
+
+/**
+ * Contesto di una richiesta Esplora: profilo, leve del tipo, scaffali del grafo
+ * (resolver del manifest), preset e mappa degli attivi. Calcolato una volta per richiesta.
  *
  * @param {object} userConfig configurazione risolta (resolveUserConfig)
+ * @param {string|null} profileIdRichiesto
  */
-async function contestoEsplora(userConfig, modoRichiesto = null) {
-    if (!userConfig) throw new AccountNonTrovatoError();
+async function contestoEsplora(userConfig, profileIdRichiesto = null) {
+    if (!userConfig) throw errore('non_trovato', 'Account utente non trovato.', 404);
 
-    const modoAttivo = modoAttivoStretto(userConfig);
-    let modo = modoAttivo;
-    if (modoRichiesto !== null && modoRichiesto !== undefined) {
-        const normalizzato = normalizzaModo(modoRichiesto);
-        if (!isModoValido(normalizzato)) throw ERRORE_MODO(modoRichiesto);
-        modo = normalizzato;
-    }
-    const leve = derivaLeve(modo);
-    // Stesso resolver del manifest: nessuna seconda logica sugli scaffali. Per una
-    // modalità non attiva si sposta solo la lente del resolver, non lo stato dell'account.
-    const configPerModo = modo === modoAttivo ? userConfig : { ...userConfig, activeModo: modo };
+    const profilo = profiloBersaglio(userConfig, profileIdRichiesto);
+    if (!profilo) throw errore('non_trovato', 'Profilo non trovato.', 404);
+    const profiloId = String(profilo.id);
+    const tipo = tipoDiProfilo(profilo);
+    const leve = derivaLeve(tipo);
+
+    // Stesso resolver del manifest: nessuna seconda logica sugli scaffali. Per un profilo
+    // non attivo si sposta solo la lente del resolver (`profileId`), non lo stato dell'account.
+    const configPerProfilo = String(userConfig.activeProfileId || '') === profiloId
+        ? userConfig
+        : { ...userConfig, activeProfileId: profiloId };
     // Tetto di un secondo: se il grafo non risponde in tempo la lista si apre senza scaffali
     // dinamici (e senza dire «zero cataloghi»: i preset ci sono comunque). Il calcolo continua
     // dietro e popola la cache per l'apertura successiva.
     const shelves = await Promise.race([
-        resolveProfileShelves({ userConfig: configPerModo }).catch(() => []),
+        resolveProfileShelves({ userConfig: configPerProfilo, profileId: profiloId }).catch(() => []),
         new Promise((resolve) => setTimeout(() => resolve([]), 1000))
     ]);
     const definizioniGrafo = catalogDefinitionsFromShelves(shelves);
     const presetMap = mappaPreset();
-    const profili = Array.isArray(userConfig.profiles) ? userConfig.profiles : [];
-    const profilePerModo = profili.find(p => p && normalizzaModo(p.modo) === modo)
-        || profili.find(p => p && String(p.id) === String(userConfig.activeProfileId))
-        || profili[0]
-        || null;
-    const stato = statoCataloghiModo({ userConfig, modo, profile: profilePerModo, shelves, leve });
+    const stato = statoCataloghiProfilo({ profile: profilo, shelves, leve });
     const attive = new Map(stato.voci.map(v => [v.id, v.ordine]));
 
     return {
         userConfig,
-        modo,
+        profilo,
+        profiloId,
+        tipo,
         leve,
         shelves,
         definizioniGrafo,
@@ -207,16 +184,15 @@ async function contestoEsplora(userConfig, modoRichiesto = null) {
 }
 
 /**
- * Le voci attive effettive della modalità. Con `config.cataloghi[modo]`
- * dichiarato sono quelle (anche vuoto); con chiave assente sono il seed di
- * default, filtrato sugli elementi davvero servibili nella modalità (un preset
- * serie legacy non viene materializzato in Film).
+ * Le voci attive effettive del profilo. Con `profile.catalogs` dichiarato sono quelle
+ * (anche vuoto); con campo assente sono il seed di default, filtrato sugli elementi
+ * davvero servibili nel profilo.
  */
 function vociAttiveEffettive(contesto) {
     if (contesto.esplicito) return contesto.voci;
     return contesto.voci.filter(voce => {
         const trovato = trovaDefinizione(voce.id, contesto);
-        return Boolean(trovato) && servibileNelModo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap);
+        return Boolean(trovato) && servibileNelProfilo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap);
     });
 }
 
@@ -280,18 +256,19 @@ function confrontoTesto(a, b) {
 }
 
 /**
- * Tutto ciò che Esplora disegna per la modalità attiva, in una risposta.
+ * Tutto ciò che Esplora disegna per il profilo, in una risposta.
  * I gruppi vuoti sono OMESSI (ticket 05: la riga non compare, non una riga vuota).
  *
  * @param {object} userConfig
- * @returns {Promise<{modo: string, gruppi: object, configVersion: string|null}>}
+ * @param {string|null} profileId
+ * @returns {Promise<{profiloId: string, tipo: string, gruppi: object, configVersion: string|null}>}
  */
-async function elencaEsplora(userConfig, modo = null) {
-    const contesto = await contestoEsplora(userConfig, modo);
+async function elencaEsplora(userConfig, profileId = null) {
+    const contesto = await contestoEsplora(userConfig, profileId);
     const gruppi = {};
 
     const suggerimenti = contesto.definizioniGrafo
-        .filter(def => servibileNelModo(def, 'grafo', contesto.leve, contesto.presetMap))
+        .filter(def => servibileNelProfilo(def, 'grafo', contesto.leve, contesto.presetMap))
         .map(def => voceDi(def, 'grafo', contesto));
     if (suggerimenti.length > 0) gruppi.suggerimenti = suggerimenti;
 
@@ -302,28 +279,29 @@ async function elencaEsplora(userConfig, modo = null) {
 
     const creazioni = (Array.isArray(contesto.userConfig.customCatalogs) ? contesto.userConfig.customCatalogs : [])
         .filter(def => def && def.id && def.isActive !== false)
-        .filter(def => servibileNelModo(def, 'creazione', contesto.leve, contesto.presetMap))
+        .filter(def => servibileNelProfilo(def, 'creazione', contesto.leve, contesto.presetMap))
         .map(def => voceDi(def, 'creazione', contesto));
     if (creazioni.length > 0) gruppi.creazioni = creazioni;
 
     // «Tutti»: i preset servibili, raggruppabili per tipo. Ordine deterministico:
     // tipo (film, serie, anime, bambini) e poi nome.
     const tutti = [...contesto.presetMap.values()]
-        .filter(def => servibileNelModo(def, 'preset', contesto.leve, contesto.presetMap))
+        .filter(def => servibileNelProfilo(def, 'preset', contesto.leve, contesto.presetMap))
         .map(def => voceDi(def, 'preset', contesto))
         .sort((a, b) => (ORDINE_TIPI.indexOf(a.tipo) - ORDINE_TIPI.indexOf(b.tipo)) || confrontoTesto(a.nome, b.nome));
     if (tutti.length > 0) gruppi.tutti = tutti;
 
     // Nessuno scarto silenzioso: un id attivo che non compare in nessun gruppo
-    // (es. catalogo diventato incompatibile dopo un cambio di modalità) si dichiara.
+    // (es. catalogo diventato incompatibile dopo un cambio di tipo) si dichiara.
     const elencati = new Set(Object.values(gruppi).flat().map(v => v.id));
     const orfani = [...contesto.attive.keys()].filter(id => !elencati.has(id));
     if (orfani.length > 0) {
-        console.warn(`[Esplora] modalità ${contesto.modo}: ${orfani.length} cataloghi attivi non servibili/non elencati (${orfani.join(', ')})`);
+        console.warn(`[Esplora] profilo ${contesto.profiloId} (${contesto.tipo}): ${orfani.length} cataloghi attivi non servibili/non elencati (${orfani.join(', ')})`);
     }
 
     return {
-        modo: contesto.modo,
+        profiloId: contesto.profiloId,
+        tipo: contesto.tipo,
         gruppi,
         configVersion: contesto.userConfig?.configVersion || null
     };
@@ -354,34 +332,40 @@ function trovaDefinizione(id, contesto) {
 }
 
 /**
- * Ricalcola impronta e versione e persiste i cataloghi di UNA modalità.
- * Stessa catena dell'attivazione di una modalità (ticket 04): senza il nuovo
+ * Ricalcola impronta e versione e persiste i cataloghi di UN profilo.
+ * Stessa catena dell'attivazione di un profilo (ticket 04): senza il nuovo
  * `configVersion` + `pendingStremioResync` il riconciliatore non spinge nulla.
  */
-async function salvaCataloghi({ userConfig, modo, voci }) {
+async function salvaCataloghi({ userConfig, contesto, voci }) {
     const uuid = userConfig?.addonUuid || null;
-    if (!uuid) throw new AccountNonTrovatoError();
+    if (!uuid) throw errore('non_trovato', 'Account utente non trovato.', 404);
 
-    const cataloghiPrima = userConfig?.config?.cataloghi && typeof userConfig.config.cataloghi === 'object'
-        ? userConfig.config.cataloghi
-        : (userConfig?.cataloghi && typeof userConfig.cataloghi === 'object' ? userConfig.cataloghi : {});
-    const cataloghi = { ...cataloghiPrima };
-    cataloghi[modo] = voci.map((voce, idx) => ({ id: voce.id, ordine: idx }));
+    const catalogs = voci.map((voce, idx) => ({ id: voce.id, ordine: idx }));
+    const profiloAggiornato = { ...contesto.profilo, catalogs };
 
-    // Il manifest serve la modalità ATTIVA: modificare le liste di un'altra
-    // modalità non deve dichiarare una risincronizzazione che non cambierebbe nulla.
-    const toccaManifest = modo === modoAttivoStretto(userConfig);
+    // Il manifest serve il profilo ATTIVO: modificare le liste di un altro profilo
+    // non deve dichiarare una risincronizzazione che non cambierebbe nulla.
+    const toccaManifest = contesto.profiloId === String(risolviProfiloAttivo({ userConfig }));
     if (!toccaManifest) {
-        await AddonConfig.updateOne({ uuid }, { $set: { 'config.cataloghi': cataloghi } });
-        return { modo, configVersion: userConfig?.configVersion || null, manifestChanged: false, cataloghi: cataloghi[modo], attivi: voci.map(v => v.id) };
+        await AddonConfig.updateOne(
+            { uuid, 'profiles.id': contesto.profiloId },
+            { $set: { 'profiles.$.catalogs': catalogs } }
+        );
+        return {
+            profiloId: contesto.profiloId,
+            tipo: contesto.tipo,
+            configVersion: userConfig?.configVersion || null,
+            manifestChanged: false,
+            cataloghi: catalogs,
+            attivi: voci.map(v => v.id)
+        };
     }
 
-    const activeProfileId = userConfig?.activeProfileId || null;
+    const profiliDopo = (userConfig.profiles || []).map(p =>
+        (p && String(p.id) === contesto.profiloId ? profiloAggiornato : p));
     const nextFingerprint = buildManifestFingerprint({
-        activeProfileId,
-        activeModo: modo,
-        cataloghi,
-        profiles: userConfig?.profiles || [],
+        activeProfileId: contesto.profiloId,
+        profiles: profiliDopo,
         customCatalogs: userConfig?.customCatalogs || []
     });
     const previousFingerprint = typeof userConfig?.manifestFingerprint === 'string'
@@ -393,10 +377,10 @@ async function salvaCataloghi({ userConfig, modo, voci }) {
         : (userConfig?.configVersion || nanoid(8));
 
     await AddonConfig.updateOne(
-        { uuid },
+        { uuid, 'profiles.id': contesto.profiloId },
         {
             $set: {
-                'config.cataloghi': cataloghi,
+                'profiles.$.catalogs': catalogs,
                 'config.manifestFingerprint': nextFingerprint,
                 'config.configVersion': configVersion,
                 // «Invalidare» = il manifest va riscritto: senza questo il
@@ -406,16 +390,21 @@ async function salvaCataloghi({ userConfig, modo, voci }) {
         }
     );
 
-    return { modo, configVersion, manifestChanged, cataloghi: cataloghi[modo], attivi: voci.map(v => v.id) };
+    return {
+        profiloId: contesto.profiloId,
+        tipo: contesto.tipo,
+        configVersion,
+        manifestChanged,
+        cataloghi: catalogs,
+        attivi: voci.map(v => v.id)
+    };
 }
 
 /**
- * Attiva o disattiva un catalogo nella modalità attiva. Idempotente: un doppio
- * click non riscrive niente e non bumpa la versione.
- *
- * @param {{userConfig: object, id: unknown, attivo: unknown}} params
+ * Attiva o disattiva un catalogo nel profilo. Idempotente: un doppio click non
+ * riscrive niente e non bumpa la versione.
  */
-async function attivaCatalogo({ userConfig, id, attivo, modo = null } = {}) {
+async function attivaCatalogo({ userConfig, id, attivo, profileId = null } = {}) {
     if (typeof id !== 'string' || !id.trim()) {
         throw errore('catalogo_non_valido', 'Il campo `id` è obbligatorio e deve essere una stringa non vuota.');
     }
@@ -423,13 +412,13 @@ async function attivaCatalogo({ userConfig, id, attivo, modo = null } = {}) {
         throw errore('catalogo_non_valido', 'Il campo `attivo` è obbligatorio e deve essere booleano (true/false).');
     }
 
-    const contesto = await contestoEsplora(userConfig, modo);
+    const contesto = await contestoEsplora(userConfig, profileId);
     const trovato = trovaDefinizione(id.trim(), contesto);
     if (!trovato) {
         throw errore('catalogo_non_valido', `Catalogo sconosciuto: ${id}. Non esiste fra grafo, watchlist, preset e creazioni.`);
     }
-    if (!servibileNelModo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap)) {
-        throw errore('catalogo_non_servibile', `Il catalogo ${id} non è servibile nella modalità ${contesto.modo}.`);
+    if (!servibileNelProfilo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap)) {
+        throw errore('catalogo_non_servibile', `Il catalogo ${id} non è servibile nel profilo ${contesto.tipo}.`);
     }
 
     const attive = vociAttiveEffettive(contesto);
@@ -446,7 +435,8 @@ async function attivaCatalogo({ userConfig, id, attivo, modo = null } = {}) {
         && voci.every((voce, idx) => voce.id === attive[idx].id);
     if (invariato) {
         return {
-            modo: contesto.modo,
+            profiloId: contesto.profiloId,
+            tipo: contesto.tipo,
             id: id.trim(),
             attivo: presente,
             attivi: voci.map(v => v.id),
@@ -456,20 +446,18 @@ async function attivaCatalogo({ userConfig, id, attivo, modo = null } = {}) {
     }
 
     return {
-        ...(await salvaCataloghi({ userConfig, modo: contesto.modo, voci })),
+        ...(await salvaCataloghi({ userConfig, contesto, voci })),
         id: id.trim(),
         attivo
     };
 }
 
 /**
- * Riscrive l'ordine dei cataloghi attivi della modalità. Gli id estranei, i
+ * Riscrive l'ordine dei cataloghi attivi del profilo. Gli id estranei, i
  * duplicati e gli attivi mancanti sono rifiutati: un riordino non è un modo per
  * disattivare qualcosa di nascosto.
- *
- * @param {{userConfig: object, ids: unknown}} params
  */
-async function riordinaCataloghi({ userConfig, ids, modo = null } = {}) {
+async function riordinaCataloghi({ userConfig, ids, profileId = null } = {}) {
     if (!Array.isArray(ids)) {
         throw errore('ordine_non_valido', 'Il campo `ids` è obbligatorio e deve essere un array di identificatori.');
     }
@@ -480,13 +468,13 @@ async function riordinaCataloghi({ userConfig, ids, modo = null } = {}) {
         throw errore('ordine_duplicato', '`ids` contiene duplicati: un catalogo può comparire una sola volta.');
     }
 
-    const contesto = await contestoEsplora(userConfig, modo);
+    const contesto = await contestoEsplora(userConfig, profileId);
     const attive = vociAttiveEffettive(contesto);
     const idAttivi = attive.map(voce => voce.id);
 
     const estranei = ids.filter(id => !idAttivi.includes(id));
     if (estranei.length > 0) {
-        throw errore('catalogo_non_attivo', `Non sono attivi nella modalità ${contesto.modo}: ${estranei.join(', ')}.`);
+        throw errore('catalogo_non_attivo', `Non sono attivi nel profilo ${contesto.tipo}: ${estranei.join(', ')}.`);
     }
     const mancanti = idAttivi.filter(id => !ids.includes(id));
     if (mancanti.length > 0) {
@@ -496,7 +484,8 @@ async function riordinaCataloghi({ userConfig, ids, modo = null } = {}) {
     const invariato = ids.every((id, idx) => id === idAttivi[idx]);
     if (invariato) {
         return {
-            modo: contesto.modo,
+            profiloId: contesto.profiloId,
+            tipo: contesto.tipo,
             attivi: idAttivi,
             configVersion: userConfig?.configVersion || null,
             manifestChanged: false
@@ -505,18 +494,18 @@ async function riordinaCataloghi({ userConfig, ids, modo = null } = {}) {
 
     return salvaCataloghi({
         userConfig,
-        modo: contesto.modo,
+        contesto,
         voci: ids.map(id => ({ id }))
     });
 }
 
 module.exports = {
     ORDINE_TIPI,
-    modoAttivoStretto,
+    profiloBersaglio,
     tipoDi,
     mediaDi,
     ePerBambini,
-    servibileNelModo,
+    servibileNelProfilo,
     servibileWatchlist,
     elencaEsplora,
     attivaCatalogo,

@@ -1,19 +1,18 @@
 /**
  * Modulo Profilo (Ticket 21 & Ticket 26)
  *
- * Confine di dominio per il contesto, l'anagrafica profili, le preferenze
- * (selettori, kidsMode, anime policy, slider del motore), lo stato UI (ProfileUiState)
+ * Confine di dominio per il contesto, l'anagrafica profili, le leve del tipo
+ * (`generale | anime | bambini`), i cursori del profilo, lo stato UI (ProfileUiState)
  * e le deduzioni (TasteProfile, staleness).
  *
  * Regole fondamentali del modulo:
  * 1. "La libreria fornisce fatti, il profilo deduce" (Decisione 11/16).
- * 2. Invariante «almeno uno»: `global` è un profilo reale, non un'assenza;
- *    l'ultimo profilo non può essere eliminato; i consumatori non vedono mai l'assenza.
+ * 2. Invariante «almeno uno»: ogni account ha almeno un profilo, l'ultimo non si
+ *    elimina; i consumatori non vedono mai l'assenza.
  * 3. Il profilo è l'unico aggregato che tocca `AddonConfig.profiles[]`.
- * 4. La porta espone il profilo grezzo (`profiloDi`) e una funzione pura (`selettoriEffettivi`)
- *    per la risoluzione al bordo della richiesta.
+ * 4. La porta espone il profilo grezzo (`profiloDi`) e il contesto unico (`contestoDi`).
  * 5. Lo stato UI (`raw_ui_state`) è posseduto da questo modulo via `ProfileUiState` (Decisione 2).
- * 6. Il contesto unico che scende a tutti i consumatori è prodotto da `contestoDi`.
+ * 6. Le leve sono USCITE di `derivaLeve(tipo)` (`src/profile/tipo.js`).
  */
 
 const {
@@ -28,16 +27,26 @@ const {
 } = require('./context');
 
 const {
+    PROFILO_DI_RIPIEGO_ID,
+    profiloDiPartenza,
     defaultGlobalProfile,
     risolviProfiloAttivo,
     resolveActiveProfileId,
     leggiUiState,
     salvaUiState,
     selectedPresetsDi,
+    assicuraProfiloInConfig,
     profiliDi,
     profiloDi,
-    attivaProfilo
+    leggiSliders,
+    scriviSliders,
+    opzioniGrafo
 } = require('./door');
+
+// Anagrafica dei profili (ticket 04): creare, rinominare, cambiare tipo, eliminare, attivare.
+const anagrafica = require('./anagrafica');
+// Leve dei tre tipi di profilo (ticket 03).
+const tipo = require('./tipo');
 
 // Deduzioni esistenti (ProfileBuilder, ProfileScorer)
 const ProfileBuilder = require('./ProfileBuilder');
@@ -67,7 +76,6 @@ const { recordRecommendationImpressions, registraImpressioni } = require('./impr
 
 // Modalità del profilo (ticket 01).
 // Fondamenta additive: nessun consumatore vivo le legge ancora.
-const modo = require('./modo');
 
 module.exports = {
     // La porta del modulo (Ticket 21 & Ticket 26)
@@ -104,21 +112,33 @@ module.exports = {
     salvaUiState,
     selectedPresetsDi,
 
-    // Comandi anagrafica profili
+    // Comandi anagrafica profili (ticket 04)
+    elencaProfili: anagrafica.elencaProfili,
+    creaProfilo: anagrafica.creaProfilo,
+    rinominaProfilo: anagrafica.rinominaProfilo,
+    cambiaTipoProfilo: anagrafica.cambiaTipoProfilo,
+    eliminaProfilo: anagrafica.eliminaProfilo,
+    attivaProfilo: anagrafica.attivaProfilo,
 
     // Deduzioni
     ProfileBuilder,
     ProfileScorer,
 
-    // Modalità e leve (ticket 01)
-    MODI: modo.MODI,
-    NOMI_MODI: modo.NOMI_MODI,
-    isModoValido: modo.isModoValido,
-    derivaLeve: modo.derivaLeve,
-    materializzaModi: modo.materializzaModi,
-    applicaImmutabilitaModo: modo.applicaImmutabilitaModo,
-    leggiSliders: modo.leggiSliders,
-    scriviSliders: modo.scriviSliders,
-    slidersDelProfiloAttivo: modo.slidersDelProfiloAttivo
+    // Tipo del profilo e leve (ticket 03)
+    PROFILO_DI_RIPIEGO_ID,
+    profiloDiPartenza,
+    assicuraProfiloInConfig,
+    TIPI: tipo.TIPI,
+    TIPO_DEFAULT: tipo.TIPO_DEFAULT,
+    NOMI_TIPI: tipo.NOMI_TIPI,
+    isTipoValido: tipo.isTipoValido,
+    normalizzaTipo: tipo.normalizzaTipo,
+    derivaLeve: tipo.derivaLeve,
+    tipoDiProfilo: tipo.tipoDiProfilo,
+    leveDiProfilo: tipo.leveDiProfilo,
+    selettoriDaLeve: tipo.selettoriDaLeve,
+    leggiSliders,
+    scriviSliders,
+    opzioniGrafo
 };
 

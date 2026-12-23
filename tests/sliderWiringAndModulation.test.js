@@ -131,9 +131,8 @@ describe('Ticket 41: Cablaggio slider dal profilo al motore', () => {
                     {
                         id: 'profilo_knobs',
                         name: 'Cinematografico',
-                        settings: {
-                            sliders: customSliders
-                        }
+                        tipo: 'generale',
+                        sliders: customSliders
                     }
                 ]
             };
@@ -147,7 +146,8 @@ describe('Ticket 41: Cablaggio slider dal profilo al motore', () => {
 
             expect(scaffaliSpy).toHaveBeenCalled();
             const opzioniInviate = scaffaliSpy.mock.calls[0][1].opzioni;
-            expect(opzioniInviate).toEqual(customSliders);
+            // I due assi del profilo arrivano al motore con le chiavi che il grafo legge.
+            expect(opzioniInviate).toEqual({ cozy: -0.6, canone: 0.8 });
             expect(scaffaliSpy.mock.calls[0][1].medium).toBe('movie');
             scaffaliSpy.mockRestore();
         });
@@ -164,7 +164,7 @@ describe('Ticket 41: Cablaggio slider dal profilo al motore', () => {
                     {
                         id: 'profilo_default',
                         name: 'Default',
-                        settings: {}
+                        tipo: 'generale'
                     }
                 ]
             };

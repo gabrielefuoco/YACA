@@ -1,36 +1,17 @@
 const AddonConfig = require('../src/models/AddonConfig');
 
 describe('AddonConfig catalog schema', () => {
-    it('tollera configurazioni legacy (catalogo merged e preset modificato) senza errori di validazione', () => {
+    it('accetta i cataloghi attivi del profilo (id + ordine) e rifiuta gli id duplicati', () => {
         const doc = new AddonConfig({
             uuid: 'test-uuid',
             profiles: [{
                 id: 'p1',
                 name: 'Profilo Test',
-                catalogs: [{
-                    // Catalogo unito salvato quando il merge esisteva.
-                    id: 'merged_a_b_123',
-                    name: 'A + B',
-                    type: 'movie',
-                    source: 'merged',
-                    filters: {
-                        merge: {
-                            catalogs: ['list_a', 'list_b'],
-                            sourceTypes: ['movie', 'movie'],
-                            strategy: 'mixed'
-                        }
-                    },
-                    presentation_strategy: 'interleave',
-                    mergedFrom: ['list_a', 'list_b']
-                }, {
-                    // Preset "modificato" salvato dal vecchio flusso di edit dei preset.
-                    id: 'custom_abc123',
-                    name: 'Mia Lista',
-                    type: 'series',
-                    source: 'manual',
-                    filters: { queries: [{ strategy: 'discovery' }], presentation_strategy: 'interleave' },
-                    presentation_strategy: 'interleave'
-                }]
+                tipo: 'generale',
+                catalogs: [
+                    { id: 'preset_pop_movies', ordine: 0 },
+                    { id: 'yaca_watchlist_movies', ordine: 1 }
+                ]
             }]
         });
 
@@ -38,19 +19,40 @@ describe('AddonConfig catalog schema', () => {
 
         const catalogs = doc.toObject().profiles[0].catalogs;
         expect(catalogs).toHaveLength(2);
-        expect(catalogs[0].id).toBe('merged_a_b_123');
-        expect(catalogs[0].source).toBe('merged');
-        expect(catalogs[0].filters).toEqual({
-            merge: {
-                catalogs: ['list_a', 'list_b'],
-                sourceTypes: ['movie', 'movie'],
-                strategy: 'mixed'
-            }
+        expect(catalogs[0]).toMatchObject({ id: 'preset_pop_movies', ordine: 0 });
+        expect(catalogs[1]).toMatchObject({ id: 'yaca_watchlist_movies', ordine: 1 });
+
+        const doppio = new AddonConfig({
+            uuid: 'test-uuid-doppio',
+            profiles: [{
+                id: 'p1',
+                name: 'Profilo Test',
+                catalogs: [{ id: 'x' }, { id: 'x' }]
+            }]
         });
-        expect(catalogs[1].id).toBe('custom_abc123');
-        expect(catalogs[1].filters).toEqual({
-            queries: [{ strategy: 'discovery' }],
-            presentation_strategy: 'interleave'
+        expect(doppio.validateSync()).toBeDefined();
+    });
+
+    it('il tipo del profilo ammette solo i tre valori del ticket 01', () => {
+        const valido = new AddonConfig({
+            uuid: 'test-uuid-tipo',
+            profiles: [{ id: 'p1', name: 'P', tipo: 'bambini' }]
         });
+        expect(valido.validateSync()).toBeUndefined();
+
+        const invalido = new AddonConfig({
+            uuid: 'test-uuid-tipo-invalido',
+            profiles: [{ id: 'p1', name: 'P', tipo: 'film' }]
+        });
+        expect(invalido.validateSync()).toBeDefined();
+    });
+
+    it('senza `catalogs` il campo resta assente: assente = seed di default, vuoto = niente attivo', () => {
+        const doc = new AddonConfig({
+            uuid: 'test-uuid-assente',
+            profiles: [{ id: 'p1', name: 'P' }]
+        });
+        expect(doc.validateSync()).toBeUndefined();
+        expect(doc.toObject().profiles[0].catalogs).toBeUndefined();
     });
 });

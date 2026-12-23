@@ -83,7 +83,9 @@ describe('configure route global profile safeguards', () => {
         expect(UserConfig.saveUser).toHaveBeenCalled();
     });
 
-    it('injects immutable global profile when missing', async () => {
+    it('non inventa un profilo «global»: i profili inviati restano quelli', async () => {
+        // L'id speciale `global` non esiste più (ticket 01 §3): il salvataggio non
+        // materializza più una casella globale accanto ai profili dell'utente.
         const req = {
             protocol: 'http',
             get: jest.fn(() => 'localhost:7000'),
@@ -93,6 +95,7 @@ describe('configure route global profile safeguards', () => {
                 profiles: [{
                     id: 'p1',
                     name: 'Niche',
+                    tipo: 'generale',
                     catalogs: [],
                     existingCatalogs: [],
                     newPrompts: [],
@@ -105,8 +108,30 @@ describe('configure route global profile safeguards', () => {
         await configureRoute(req, res);
 
         const payload = UserConfig.saveUser.mock.calls[0][0];
-        const globalProfile = payload.profiles.find((p) => p.id === 'global');
-        expect(globalProfile).toBeDefined();
-        expect(globalProfile.name).toBe('Generale');
+        expect(payload.profiles.map((p) => p.id)).toEqual(['p1']);
+        expect(payload.profiles.some((p) => p.id === 'global')).toBe(false);
+    });
+
+    it('un salvataggio di soli preset si applica al profilo attivo, senza creare profili', async () => {
+        UserConfig.resolveUserConfig.mockResolvedValue({
+            userId: 'u1',
+            activeProfileId: 'p1',
+            profiles: [{ id: 'p1', name: 'Il mio', tipo: 'generale', raw_ui_state: { selectedPresets: [] } }]
+        });
+        const req = {
+            protocol: 'http',
+            get: jest.fn(() => 'localhost:7000'),
+            user: { userId: 'u1', email: 'user@example.com' },
+            body: { selectedPresets: ['preset_thriller'] }
+        };
+        const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+        await configureRoute(req, res);
+
+        const payload = UserConfig.saveUser.mock.calls[0][0];
+        expect(payload.profiles).toHaveLength(1);
+        expect(payload.profiles[0].id).toBe('p1');
+        expect(payload.profiles[0].catalogs.map(c => c.id)).toEqual(['yaca_preset_preset_thriller']);
+        UserConfig.resolveUserConfig.mockResolvedValue(null);
     });
 });

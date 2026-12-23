@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -27,3 +27,17 @@ booleani, e i booleani non si scrivono a mano.
 
 Test dedicati su `derivaLeve` e sul pool (leve lette dal tipo, mai da booleani scritti a mano);
 home `generale` bit-identica a prima a parità di semi.
+
+## Esito
+
+Fatto. `src/profile/tipo.js` è la sorgente unica:
+
+- `derivaLeve(tipo)` per `generale | anime | bambini` restituisce `{ medium: null, anime, kids, isolaSemi }` (copia: la tabella è congelata);
+- **decisione scritta**: `generale` include gli anime (`anime: 'neutral'`, come la vecchia modalità generale = tutto); `anime` porta `anime: 'only'` in uscita e **non** tocca i semi; `bambini` porta `kids: true` **e** `isolaSemi: true`;
+- `isolaSemi` è consumato da `library.semiDi` (`isolaSemi: true` ⇒ niente lettura della libreria condivisa dell'account: i semi vengono solo dalla storia del profilo) e viaggia nel contesto (`ctx.isolaSemi`) e nelle chiamate del pool/resolver/candidati;
+- `conformeAlTipo(catalog, leve)`, `selettoriDaLeve`, `tipoDiProfilo`, `isTipoValido` completano il modulo;
+- il pool (`src/pool/index.js`), il resolver scaffali (`src/stremio/shelvesResolver.js`), il contesto (`src/profile/context.js`), il catalogHandler e il manifest leggono le leve dal tipo, non da booleani scritti a mano.
+
+Test: `tests/tipo.test.js` (tabella dei tre tipi, tre tipi e non cinque, copia, selettori come proiezione, pool che legge il tipo, `generale` include gli anime, `anime` non perde i semi, `bambini` isola i semi) e `tests/semiIsolatiBambini.test.js` (`semiDi` con `isolaSemi` non legge la libreria dell'account).
+
+Verifica: `npx jest` verde; la home di un profilo `generale` resta bit-identica a parità di semi (stessa chiave scaffali di prima del cablaggio: `tests/modiWiring` la fissava, ora la fissa `tests/profiloPerProfilo`).

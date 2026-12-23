@@ -33,28 +33,22 @@ const catalogSchema = new mongoose.Schema({
 }, { _id: false });
 
 /**
- * I cinque modi del ticket 01. Il modello non importa `src/profile/modo.js`
- * per non invertire la dipendenza modello -> profilo: l'elenco qui è la
- * dichiarazione di persistenza, la derivazione delle leve vive nel profilo.
+ * I tre tipi del profilo (ticket 01 §2, ticket 03). Il modello non importa
+ * `src/profile/tipo.js` per non invertire la dipendenza modello -> profilo:
+ * l'elenco qui è la dichiarazione di persistenza, la derivazione delle leve
+ * (`derivaLeve`) vive nel profilo.
  */
-const MODI = ['generale', 'film', 'serie', 'anime', 'bambini'];
+const TIPI = ['generale', 'anime', 'bambini'];
 
 /**
- * Voce dei cataloghi attivi di una modalità (ticket 01/06): l'ID del catalogo e
- * la sua posizione nell'ordine. La definizione del catalogo non si duplica qui.
+ * Voce dei cataloghi attivi di un profilo (ticket 01): l'ID del catalogo e la sua
+ * posizione nell'ordine. La definizione del catalogo non si duplica qui: vive nei
+ * preset, negli scaffali del grafo o fra le creazioni dell'account.
  */
-const voceCatalogoModoSchema = new mongoose.Schema({
+const voceCatalogoSchema = new mongoose.Schema({
     id: { type: String, required: true },
     ordine: { type: Number, default: 0 }
 }, { _id: false });
-
-function cataloghiPerModoSchema() {
-    const forma = {};
-    for (const modo of MODI) {
-        forma[modo] = [voceCatalogoModoSchema];
-    }
-    return forma;
-}
 
 /**
  * DNA: stessi campi sia sul profilo legacy sia a livello account (ticket 02).
@@ -79,15 +73,20 @@ const addonConfigSchema = new mongoose.Schema({
         /** Emoji scelta dall'utente, separata dal nome: sopravvive al rename. */
         emoji: String,
         /**
-         * Modalità del profilo (ticket 01). Non è `required`: i documenti già
-         * salvati non hanno il campo e devono continuare a essere validi. Quando
-         * è presente deve essere uno dei cinque valori, e il percorso di update
-         * lo rende immutabile (src/models/UserConfig.js).
+         * Il tipo del profilo (ticket 01 §2): sorgente unica delle leve. È
+         * modificabile: cambiarlo butta l'istantanea viva, la cura resta.
          */
-        modo: { type: String, enum: MODI },
-        // Catalogs are objects created by profileProcessor: { id, name, type }
+        tipo: { type: String, enum: TIPI, default: 'generale' },
+        /**
+         * I cataloghi attivi del profilo, con il loro ordine (ticket 01).
+         * Chiave assente = seed di default, array vuoto = niente attivo: la
+         * distinzione è portante, quindi il campo NON ha un default.
+         */
         catalogs: {
-            type: [catalogSchema],
+            type: [voceCatalogoSchema],
+            // Niente default: un array vuoto automatico cancellerebbe la differenza fra
+            // «assente» (seed di default) e «vuoto» (nessun catalogo attivo).
+            default: undefined,
             validate: {
                 validator: function (v) {
                     if (!v || !Array.isArray(v)) return true;
@@ -98,24 +97,17 @@ const addonConfigSchema = new mongoose.Schema({
                 message: 'I cataloghi all\'interno di un profilo devono avere ID univoci.'
             }
         },
+        /** Cursori del profilo (ticket 01): due assi, uno per profilo. */
+        sliders: {
+            tonalita: Number,
+            notorieta: Number
+        },
         settings: {
-            language: String,
-            includeAdult: Boolean,
-            kidsMode: Boolean,
             onlyIta: { type: Boolean, default: false },
-            fastPresetRefresh: Boolean,
-            region: String,
-            tmdbKey: String,
-            erdbConfig: String,
             manualDNA: [mongoose.Schema.Types.Mixed],
             suggestedDNA: [mongoose.Schema.Types.Mixed],
             // Scritto da updateSyncTimestamp: senza la dichiarazione, strict lo scarta.
-            lastSync: Date,
-            typeSelectors: {
-                film: { type: Boolean, default: false },
-                serie: { type: Boolean, default: false },
-                anime: { type: String, enum: ['only', 'exclude', null], default: null }
-            }
+            lastSync: Date
         },
         raw_ui_state: mongoose.Schema.Types.Mixed, // Ok to leave Mixed for frontend UI state
 
@@ -126,26 +118,13 @@ const addonConfigSchema = new mongoose.Schema({
     customCatalogs: [catalogSchema],
     config: {
         activeProfileId: String,
-        /**
-         * Modalità attiva (ticket 01): con `MODI_ABILITATI` acceso è questa la
-         * verità, e `activeProfileId` resta la casella corrispondente. I documenti
-         * legacy non ce l'hanno: la lettura ricade sul `modo` del profilo attivo.
-         */
-        activeModo: { type: String, enum: MODI },
-        /**
-         * Cataloghi attivi per modalità (ticket 01/06): ogni modo ha il suo elenco
-         * e il suo ordine, così un catalogo incompatibile non può esistere.
-         */
-        cataloghi: cataloghiPerModoSchema(),
-        /**
-         * Cursori d'account (ticket 01/02): unici per account, non per profilo.
-         * Assenti nei documenti legacy; la lettura ricade sui valori del profilo
-         * attivo (src/profile/modo.js: leggiSliders).
-         */
-        sliders: {
-            tonalita: Number,
-            notorieta: Number
-        },
+        /** Lingua, regione e chiavi d'account (ticket 01 §3): dell'account, non del profilo. */
+        language: String,
+        region: String,
+        includeAdult: Boolean,
+        tmdbKey: String,
+        erdbConfig: String,
+        fastPresetRefresh: Boolean,
         configVersion: String,
         manifestFingerprint: String,
         pendingStremioResync: { type: Boolean, default: false },

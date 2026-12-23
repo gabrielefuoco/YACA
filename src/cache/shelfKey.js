@@ -19,6 +19,12 @@
  * `eta_giorni` entra nella chiave perche' cambia il ranking di freschezza: cambia una volta
  * al giorno per utente, e questo di fatto limita la validita' della cache a un giorno.
  *
+ * Una modalità non entra più nella chiave: le modalità non esistono (ticket 02). Il tipo
+ * del profilo (`generale | anime | bambini`) arriva qui GIÀ tradotto in leve dentro
+ * `opzioni.filtri`/`opzioni.kids`, quindi due profili di tipo diverso hanno già opzioni
+ * diverse. Quando esisterà l'istantanea (ticket 16) il suo id entrerà nella chiave SOLO
+ * quando esiste, come faceva `modo`: nessuna invalidazione globale per gli altri.
+ *
  * NOTA SUL FLAG `anime`:
  * Il flag booleano `anime` emesso nella risposta di POST /scaffali NON deve entrare nella chiave
  * di cache. `anime` non è un parametro di input né varia indipendentemente dagli altri input:
@@ -26,13 +32,12 @@
  * canone (congelati nell'artefatto del grafo). Includerlo nella chiave sarebbe ridondante ed errato.
  */
 /**
- * Scaffali base chiesti al grafo per modalità. Il tetto di prodotto era 8: con i modi che filtrano
- * per medium, 8 lasciava una sola manciata di righe servibili per modalità.
+ * Scaffali base chiesti al grafo. Il tetto di prodotto era 8: 8 lasciava una sola
+ * manciata di righe servibili; 16 è la misura del pool di oggi.
  */
 const SCAFFALI_PER_MODALITA = 16;
 
 const crypto = require('crypto');
-const { modiAbilitati, isModoValido, normalizzaModo, leggiModoAttivo } = require('../profile/modo');
 
 // 2: il grafo non riempie più un'età ignota con l'indice del seme. Alzare la versione è
 // l'unico modo di buttare le righe calcolate dal codice vecchio: gli artefatti del grafo
@@ -41,16 +46,6 @@ const { modiAbilitati, isModoValido, normalizzaModo, leggiModoAttivo } = require
 // 3: il motore ha cambiato come raggruppa e nomina (tema-prima giri 19-23: 32 concetti,
 // soprainsieme, priorità orfani): stessa impronta degli artefatti, righe diverse.
 const CHIAVE_VERSIONE = 3;
-
-/**
- * La modalità entra nella chiave solo con `MODI_ABILITATI` acceso e solo se è
- * una delle cinque: due modalità diverse non devono scambiarsi le righe
- * (ticket 11 / spec §9). Con il flag spento la chiave è identica a prima.
- */
-function modoPerChiave(modo) {
-    if (!modiAbilitati() || !isModoValido(modo)) return null;
-    return normalizzaModo(modo);
-}
 
 function normalizzaSemi(semi, mediumRichiesto) {
     return (Array.isArray(semi) ? semi : [])
@@ -81,8 +76,17 @@ function normalizzaOpzioni(opzioni) {
     return Object.keys(out).length ? out : null;
 }
 
-function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, modo } = {}) {
-    const modoChiave = modoPerChiave(modo);
+/**
+ * Normalizza l'id dell'istantanea viva (ticket 16): entra nella chiave solo quando
+ * esiste davvero, così i profili senza istantanea restano sulla chiave di sempre.
+ */
+function istantaneaPerChiave(istantanea) {
+    if (istantanea === null || istantanea === undefined || istantanea === '') return null;
+    return String(istantanea);
+}
+
+function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, istantanea } = {}) {
+    const istantaneaChiave = istantaneaPerChiave(istantanea);
     const payload = JSON.stringify({
         v: CHIAVE_VERSIONE,
         g: [versioni && versioni.artefatto, versioni && versioni.ricetta].filter(Boolean).join('|'),
@@ -91,8 +95,8 @@ function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, modo } = 
         // Il budget di scaffali entra nella chiave: con 8 e con 16 la risposta è diversa, e senza
         // questo campo la cache restituirebbe le righe della richiesta precedente.
         n: Number(n) || 8,
-        // Inserito DOPO `cap`: a flag spento la stringa canonica non cambia.
-        ...(modoChiave ? { modo: modoChiave } : {}),
+        // Inserita DOPO `n`: senza istantanea la stringa canonica non cambia.
+        ...(istantaneaChiave ? { ist: istantaneaChiave } : {}),
         opt: normalizzaOpzioni(opzioni),
         semi: normalizzaSemi(semi, medium),
     });
@@ -102,26 +106,17 @@ function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, modo } = 
 /**
  * La chiave della cache in RAM degli scaffali risolti.
  *
- * La cache è per (profilo, medium) e la modalità NON entrava nella chiave: le cinque
- * modalità condividono lo stesso `userId`, così una modalità rileggeva gli scaffali
- * costruiti da un'altra — cataloghi elencati e poi vuoti al serving. Quando le
- * modalità sono accese la modalità fa parte della chiave; a flag spento la chiave
- * resta esattamente quella di prima.
+ * La cache è per (profilo, medium): la chiave è l'id del profilo, e basta. Prima ci
+ * finiva anche la modalità (`${base}::${modo}`) perché le cinque modalità condividevano
+ * lo stesso `userId`; ora ogni profilo ha il suo id opaco, quindi due profili dello
+ * stesso account non si scambiano più le righe per costruzione (ticket 05).
  *
- * @param {string|null} base id del profilo o dello utente
- * @param {object|null} userConfig configurazione da cui leggere la modalità
+ * @param {string|null} base id del profilo
  * @returns {string|null}
  */
-function chiaveCacheScaffali(base, userConfig) {
+function chiaveCacheScaffali(base) {
     if (!base) return null;
-    if (!modiAbilitati()) return String(base);
-    let modo = null;
-    try {
-        modo = modoPerChiave(leggiModoAttivo(userConfig));
-    } catch (_err) {
-        modo = null;
-    }
-    return modo ? `${base}::${modo}` : String(base);
+    return String(base);
 }
 
 module.exports = {

@@ -4,59 +4,63 @@
  * La porta del modulo profilo (Ticket 21 & Ticket 26).
  *
  * Possiede:
- * - l'anagrafica (crea, rinomina, duplica, elimina, attiva)
- * - la lista dei profili (`profiliDi`) e il singolo profilo grezzo (`profiloDi`)
- * - l'invariante «almeno uno»: `global` è un profilo vero, l'ultimo non può essere eliminato,
- *   e la risoluzione del profilo attivo collassa le copie di `|| 'global'`.
- * - lo stato UI del profilo (`leggiUiState`, `salvaUiState`, `selectedPresetsDi`) (Ticket 26, Decisione 2)
+ * - l'anagrafica di lettura (`profiliDi`, `profiloDi`) e il profilo di partenza;
+ * - l'invariante «almeno uno»: ogni account ha almeno un profilo, e l'ultimo non si
+ *   elimina. L'id speciale `global` non esiste più: gli id sono `nanoid` opachi
+ *   (ticket 01 §3);
+ * - la risoluzione del profilo attivo (`risolviProfiloAttivo`);
+ * - i cursori del profilo (`leggiSliders`, `opzioniGrafo`): dal ticket 01 i due assi
+ *   (Tonalità, Notorietà) appartengono al profilo, non all'account;
+ * - lo stato UI del profilo (`leggiUiState`, `salvaUiState`, `selectedPresetsDi`) (Ticket 26, Decisione 2).
  */
 
 const { nanoid } = require('nanoid');
 const AddonConfig = require('../models/AddonConfig');
 const ProfileUiState = require('./models/ProfileUiState');
 const { accountDi } = require('../configurazione');
-const {
-    modiAbilitati,
-    leggiModoAttivo,
-    profiloDelModo
-} = require('./modo');
+const { TIPO_DEFAULT, NOMI_TIPI, tipoDiProfilo } = require('./tipo');
 
-function defaultGlobalProfile() {
+/**
+ * Id di ripiego per un processo senza documento: non è un profilo salvato, è la
+ * risposta minima a chi chiede «un profilo» quando non esiste ancora un account.
+ * Stabile nel processo (non cambia a ogni chiamata) e opaco come gli altri.
+ */
+const PROFILO_DI_RIPIEGO_ID = `p_${nanoid(10)}`;
+
+/**
+ * Il profilo con cui nasce ogni account nuovo (ticket 01 §3): nome «Generale»,
+ * tipo `generale`, ed è quello attivo. I cursori partono a zero (neutri).
+ *
+ * @param {{id?: string, name?: string, tipo?: string}} [override]
+ * @returns {object}
+ */
+function profiloDiPartenza(override = {}) {
+    const tipo = tipoDiProfilo({ tipo: override.tipo || TIPO_DEFAULT });
     return {
-        id: 'global',
-        name: 'Generale',
-        catalogs: [],
-        settings: {
-            kidsMode: false,
-            onlyIta: false,
-            typeSelectors: {}
-        },
-        raw_ui_state: {}
+        id: override.id || nanoid(12),
+        name: override.name || NOMI_TIPI[tipo] || NOMI_TIPI[TIPO_DEFAULT],
+        emoji: '',
+        tipo,
+        sliders: { tonalita: 0, notorieta: 0 },
+        settings: { onlyIta: false }
     };
 }
 
+/** Ripiego storico: profilo di partenza senza id fisso `global`. */
+function defaultGlobalProfile() {
+    return { ...profiloDiPartenza({ id: PROFILO_DI_RIPIEGO_ID }) };
+}
+
 /**
- * Risolve in modo centralizzato il profilo attivo eliminando le copie di `|| 'global'`.
- *
- * Con `MODI_ABILITATI` acceso il profilo attivo è la casella della modalità
- * attiva: la modalità vince su `requested`/`previous`, perché è l'unica fonte
- * di verità del ticket 01. Se la casella non esiste ancora (documento legacy,
- * migrazione non eseguita) si ricade sulla risoluzione storica, senza inventare
- * un profilo.
+ * Risolve il profilo attivo: `requested (se appartiene all'account) → activeProfileId
+ * → primo`. Stessa regola del ticket 01 §4, senza scorciatoie sulle modalità (non
+ * esistono più). Non inventa un profilo: se non ce n'è nessuno restituisce il ripiego.
  *
  * @param {object} [input]
  * @returns {string} ID del profilo attivo (sempre una stringa valida, mai undefined/null)
  */
 function risolviProfiloAttivo(input = {}) {
-    if (!input || typeof input !== 'object') return 'global';
-
-    if (modiAbilitati()) {
-        const documento = input.addonConfig || input.userConfig || input;
-        const profiloModo = profiloDelModo(documento, leggiModoAttivo(documento));
-        if (profiloModo && profiloModo.id !== undefined && profiloModo.id !== null && String(profiloModo.id).trim()) {
-            return String(profiloModo.id);
-        }
-    }
+    if (!input || typeof input !== 'object') return PROFILO_DI_RIPIEGO_ID;
 
     const requested = input.requested || input.requestedProfileId || input.activeProfileId || input.profileId;
     const previous = input.previous;
@@ -67,17 +71,19 @@ function risolviProfiloAttivo(input = {}) {
 
     const profileIds = new Set(profiles.map(p => p?.id || p?._id?.toString()).filter(Boolean));
 
-    if (requested && (profileIds.size === 0 || profileIds.has(requested))) {
-        return requested;
+    // Senza profili da confrontare (documento non ancora materializzato) l'id dichiarato
+    // si accetta: non c'è nulla che possa contraddirlo.
+    if (requested && (profileIds.size === 0 || profileIds.has(String(requested)))) {
+        return String(requested);
     }
-    if (activeFromConfig && (profileIds.size === 0 || profileIds.has(activeFromConfig))) {
-        return activeFromConfig;
+    if (activeFromConfig && (profileIds.size === 0 || profileIds.has(String(activeFromConfig)))) {
+        return String(activeFromConfig);
     }
     if (profiles.length > 0 && profiles[0]?.id) {
-        return profiles[0].id;
+        return String(profiles[0].id);
     }
-
-    return 'global';
+    if (requested) return String(requested);
+    return PROFILO_DI_RIPIEGO_ID;
 }
 
 /**
@@ -95,17 +101,75 @@ async function resolveAddonUuid(userId, explicitAddonUuid = null) {
     }
 }
 
+function numeroFinito(value, fallback = 0) {
+    if (value === null || value === undefined || value === '') return fallback;
+    const numero = Number(value);
+    return Number.isFinite(numero) ? numero : fallback;
+}
+
+/**
+ * I due cursori del profilo (Tonalità, Notorietà), nella forma d'account
+ * (`tonalita`/`notorieta`). Un profilo senza cursori parte da zero: neutro.
+ *
+ * @param {object|null} profilo
+ * @returns {{tonalita: number, notorieta: number}}
+ */
+function leggiSliders(profilo) {
+    const sorgente = profilo?.sliders
+        || profilo?.settings?.sliders
+        || profilo?.settings?.slider
+        || profilo?.slider
+        || {};
+    return {
+        tonalita: numeroFinito(sorgente.tonalita, numeroFinito(sorgente.cozy, 0)),
+        notorieta: numeroFinito(sorgente.notorieta, numeroFinito(sorgente.canone, 0))
+    };
+}
+
+/**
+ * Scrive i cursori sul profilo, in memoria. Il chiamante persiste il documento.
+ *
+ * @param {object} profilo
+ * @param {{tonalita?: number, notorieta?: number}} sliders
+ * @returns {object} lo stesso profilo
+ */
+function scriviSliders(profilo, sliders = {}) {
+    const target = profilo && typeof profilo === 'object' ? profilo : {};
+    const attuali = leggiSliders(target);
+    target.sliders = {
+        tonalita: numeroFinito(sliders?.tonalita, attuali.tonalita),
+        notorieta: numeroFinito(sliders?.notorieta, attuali.notorieta)
+    };
+    return target;
+}
+
+/**
+ * Le `opzioni` che la richiesta al grafo porta oggi, con i cursori del profilo.
+ * Le chiavi restano `cozy`/`canone`: sono quelle che il servizio legge
+ * (`opzioni.tono ?? opzioni.cozy`), quindi tonalità e notorietà arrivano al motore
+ * con gli stessi valori di prima.
+ *
+ * @param {object|null} profilo
+ * @returns {object}
+ */
+function opzioniGrafo(profilo) {
+    const { tonalita, notorieta } = leggiSliders(profilo);
+    // Un profilo senza cursori non manda niente al motore: i suoi default valgono già.
+    if (tonalita === 0 && notorieta === 0) return {};
+    return { cozy: tonalita, canone: notorieta };
+}
+
 /**
  * Legge lo stato della UI per un dato profilo (Ticket 26, Decisione 2).
  * Modello dedicato `ProfileUiState` con fallback di lettura su `raw_ui_state` in AddonConfig.
  *
  * @param {Object} params
  * @param {string} params.addonUuid
- * @param {string} [params.profileId='global']
+ * @param {string} params.profileId
  * @param {Object} [params.fallbackProfile=null]
  * @returns {Promise<{selectedPresets: string[], catalogOrder: string[], newPrompts: any[], heroPresetsInitialized: boolean}>}
  */
-async function leggiUiState({ addonUuid, profileId = 'global', fallbackProfile = null } = {}) {
+async function leggiUiState({ addonUuid, profileId, fallbackProfile = null } = {}) {
     const defaultState = {
         selectedPresets: [],
         catalogOrder: [],
@@ -119,7 +183,7 @@ async function leggiUiState({ addonUuid, profileId = 'global', fallbackProfile =
 
     try {
         // 1. Lettura dal modello proprietario del profilo
-        if (addonUuid && ProfileUiState && typeof ProfileUiState.findOne === 'function') {
+        if (addonUuid && profileId && ProfileUiState && typeof ProfileUiState.findOne === 'function') {
             const doc = await ProfileUiState.findOne({ addonUuid, profileId }).lean();
             if (doc) {
                 return {
@@ -143,10 +207,9 @@ async function leggiUiState({ addonUuid, profileId = 'global', fallbackProfile =
         }
 
         // 3. Fallback per scansione da AddonConfig
-        if (addonUuid && AddonConfig && typeof AddonConfig.findOne === 'function') {
+        if (addonUuid && profileId && AddonConfig && typeof AddonConfig.findOne === 'function') {
             const config = await AddonConfig.findOne({ uuid: addonUuid }).lean();
-            const prof = (config?.profiles || []).find(p => (p.id || p._id?.toString()) === profileId)
-                || (profileId === 'global' ? config?.profiles?.[0] : null);
+            const prof = (config?.profiles || []).find(p => (p.id || p._id?.toString()) === profileId);
             if (prof?.raw_ui_state) {
                 return {
                     selectedPresets: Array.isArray(prof.raw_ui_state.selectedPresets) ? prof.raw_ui_state.selectedPresets : [],
@@ -168,12 +231,13 @@ async function leggiUiState({ addonUuid, profileId = 'global', fallbackProfile =
  *
  * @param {Object} params
  * @param {string} params.addonUuid
- * @param {string} [params.profileId='global']
+ * @param {string} params.profileId
  * @param {Object} params.uiState
  * @returns {Promise<Object>}
  */
-async function salvaUiState({ addonUuid, profileId = 'global', uiState = {} } = {}) {
+async function salvaUiState({ addonUuid, profileId, uiState = {} } = {}) {
     if (!addonUuid) throw new Error('addonUuid obbligatorio per salvare uiState.');
+    if (!profileId) throw new Error('profileId obbligatorio per salvare uiState.');
 
     const cleanUiState = {
         selectedPresets: Array.isArray(uiState.selectedPresets) ? [...new Set(uiState.selectedPresets)] : [],
@@ -222,9 +286,24 @@ function selectedPresetsDi(profile) {
 }
 
 /**
+ * Normalizza in memoria i profili di un AddonConfig: se non ce n'è nessuno ne
+ * aggiunge uno di partenza. È l'invariante «almeno uno» applicata alla nascita
+ * di un account (ticket 01 §3). Non salva: la persistenza è del chiamante.
+ *
+ * @param {object} addonConfig
+ * @returns {object} lo stesso documento
+ */
+function assicuraProfiloInConfig(addonConfig) {
+    if (!addonConfig || typeof addonConfig !== 'object') return addonConfig;
+    if (!Array.isArray(addonConfig.profiles) || addonConfig.profiles.length === 0) {
+        addonConfig.profiles = [profiloDiPartenza()];
+    }
+    return addonConfig;
+}
+
+/**
  * Restituisce la lista di profili per un dato utente.
- * Invariante «almeno uno»: non ritorna mai un array vuoto. Se l'utente non ha profili,
- * garantisce la presenza di `global` ('Generale').
+ * Invariante «almeno uno»: non ritorna mai un array vuoto.
  *
  * @param {string} userId
  * @param {string} [addonUuid]
@@ -254,7 +333,8 @@ async function profiliDi(userId, addonUuid = null) {
 
 /**
  * Restituisce il profilo grezzo (raw) per un utente e un profileId.
- * Il profilo non contiene campi derivati o selettori effettivi pre-calcolati.
+ * Il profilo non contiene campi derivati o selettori effettivi pre-calcolati: le leve
+ * si derivano dal `tipo` (`src/profile/tipo.js`).
  *
  * @param {{userId?: string, profileId?: string, addonUuid?: string}} params
  * @returns {Promise<object>}
@@ -272,28 +352,19 @@ async function profiloDi({ userId, profileId, addonUuid } = {}) {
 
         const found = profiles.find(p => (p.id || p._id?.toString()) === targetId);
         if (found) {
-            const vista = {
+            return {
                 ...found,
                 id: found.id || found._id?.toString()
             };
-            // Con il flag acceso il profilo restituito È la modalità attiva: il
-            // campo `modo` calcolato qui evita che ogni consumatore rilegga il
-            // documento per derivare le leve. Senza flag non si tocca niente.
-            if (modiAbilitati()) {
-                vista.modo = leggiModoAttivo(addonConfig);
-            }
-            return vista;
         }
 
-        // Se non trovato per ID, prendi il primo o fallback a global
+        // Se non trovato per ID, prendi il primo
         if (profiles.length > 0) {
             const first = profiles[0];
-            const vista = {
+            return {
                 ...first,
                 id: first.id || first._id?.toString()
             };
-            if (modiAbilitati()) vista.modo = leggiModoAttivo(addonConfig);
-            return vista;
         }
 
         return defaultGlobalProfile();
@@ -303,12 +374,18 @@ async function profiloDi({ userId, profileId, addonUuid } = {}) {
 }
 
 module.exports = {
+    PROFILO_DI_RIPIEGO_ID,
+    profiloDiPartenza,
     defaultGlobalProfile,
     risolviProfiloAttivo,
     resolveActiveProfileId: risolviProfiloAttivo,
     leggiUiState,
     salvaUiState,
     selectedPresetsDi,
+    assicuraProfiloInConfig,
     profiliDi,
-    profiloDi
+    profiloDi,
+    leggiSliders,
+    scriviSliders,
+    opzioniGrafo
 };

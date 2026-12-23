@@ -40,21 +40,23 @@ function makeUserConfig(overrides = {}) {
         profiles: [
             {
                 id: 'profile-1',
-                catalogs: [
-                    {
-                        id: CATALOG_ID,
-                        name: 'Drama',
-                        type: 'series',
-                        where: ['adult = false'],
-                        orderBy: '"popularity" DESC NULLS LAST',
-                        queries: [{ strategy: 'discovery', with_genres: '18' }],
-                        isAnime: false
-                    }
-                ],
-                settings: { kidsMode: false, typeSelectors: { film: true, serie: true, anime: null } }
+                tipo: 'generale',
+                settings: {}
             }
         ],
-        customCatalogs: [],
+        // La definizione del catalogo vive fra le creazioni dell'account: `profile.catalogs`
+        // è la lista degli attivi (id + ordine), non una raccolta di definizioni.
+        customCatalogs: [
+            {
+                id: CATALOG_ID,
+                name: 'Drama',
+                type: 'series',
+                where: ['adult = false'],
+                orderBy: '"popularity" DESC NULLS LAST',
+                queries: [{ strategy: 'discovery', with_genres: '18' }],
+                isAnime: false
+            }
+        ],
         ...overrides
     };
 }
@@ -88,15 +90,15 @@ describe('Chiave di cache dei cataloghi', () => {
         const base = keyFor(makeUserConfig());
 
         const changedWhere = makeUserConfig();
-        changedWhere.profiles[0].catalogs[0].where = ['adult = false', 'vote_count > 100'];
+        changedWhere.customCatalogs[0].where = ['adult = false', 'vote_count > 100'];
         expect(keyFor(changedWhere)).not.toBe(base);
 
         const changedOrderBy = makeUserConfig();
-        changedOrderBy.profiles[0].catalogs[0].orderBy = '"vote_average" DESC NULLS LAST';
+        changedOrderBy.customCatalogs[0].orderBy = '"vote_average" DESC NULLS LAST';
         expect(keyFor(changedOrderBy)).not.toBe(base);
 
         const changedQueries = makeUserConfig();
-        changedQueries.profiles[0].catalogs[0].queries = [{ strategy: 'discovery', with_genres: '28' }];
+        changedQueries.customCatalogs[0].queries = [{ strategy: 'discovery', with_genres: '28' }];
         expect(keyFor(changedQueries)).not.toBe(base);
     });
 
@@ -104,7 +106,7 @@ describe('Chiave di cache dei cataloghi', () => {
         const base = keyFor(makeUserConfig());
 
         const withOtherCatalog = makeUserConfig();
-        withOtherCatalog.profiles[0].catalogs.push({
+        withOtherCatalog.customCatalogs.push({
             id: 'yaca_custom_comedy',
             name: 'Comedy',
             type: 'movie',
@@ -129,7 +131,7 @@ describe('Chiave di cache dei cataloghi', () => {
     it('l\'ordine delle chiavi nella definizione non cambia la chiave', () => {
         const base = makeUserConfig();
         const shuffled = makeUserConfig();
-        shuffled.profiles[0].catalogs[0] = {
+        shuffled.customCatalogs[0] = {
             isAnime: false,
             queries: [{ strategy: 'discovery', with_genres: '18' }],
             orderBy: '"popularity" DESC NULLS LAST',
@@ -142,16 +144,16 @@ describe('Chiave di cache dei cataloghi', () => {
         expect(keyFor(shuffled)).toBe(keyFor(base));
     });
 
-    it('i selettori del profilo restano in chiave: kidsMode e typeSelectors cambiano la chiave', () => {
+    it('i selettori del contesto restano in chiave: kids e anime cambiano la chiave', () => {
         const base = keyFor(makeUserConfig());
 
         const kids = makeUserConfig();
-        kids.profiles[0].settings.kidsMode = true;
+        kids.profiles[0].settings = { kidsMode: true };
         expect(keyFor(kids)).not.toBe(base);
 
-        const animeOff = makeUserConfig();
-        animeOff.profiles[0].settings.typeSelectors = { film: true, serie: true, anime: 'exclude' };
-        expect(keyFor(animeOff)).not.toBe(base);
+        const animeOnly = makeUserConfig();
+        animeOnly.profiles[0].settings = { typeSelectors: { film: true, serie: true, anime: 'only' } };
+        expect(keyFor(animeOnly)).not.toBe(base);
     });
 
     it('un catalogo senza definizione (standard) ha una chiave stabile', () => {

@@ -366,12 +366,13 @@ describe('TICKET 13: Filtro dei contenuti anime dentro i cataloghi', () => {
                     name: 'Matrix Profile',
                     settings: {
                         typeSelectors: { film: false, serie: false, anime: animeSelector }
-                    },
-                    catalogs: [
-                        // Catalogo misto ammissibile sia per No Anime che per Solo Anime nei test
-                        { id: 'custom_general_catalog', type: 'series', isAnime: animeSelector === 'only' }
-                    ]
+                    }
                 }
+            ],
+            // Il catalogo è una creazione dell'account: la sua DEFINIZIONE vive qui, non in
+            // `profile.catalogs` (che ora è la lista degli attivi).
+            customCatalogs: [
+                { id: 'custom_general_catalog', type: 'series', isAnime: animeSelector === 'only' }
             ]
         });
 
@@ -420,8 +421,8 @@ describe('TICKET 13: Filtro dei contenuti anime dentro i cataloghi', () => {
 });
 
 
-describe('watchlist e selettore anime (decisione del 29/11/2026)', () => {
-    it('la watchlist serie non compare su un profilo anime, la watchlist anime sì', () => {
+describe('watchlist e tipo del profilo (ticket 01/03)', () => {
+    it('su un profilo Anime la watchlist è quella anime, non quelle di film e serie', () => {
         const { buildManifest } = require('../src/stremio');
         const config = {
             userId: 'u-wl',
@@ -430,8 +431,8 @@ describe('watchlist e selettore anime (decisione del 29/11/2026)', () => {
             profiles: [{
                 id: 'anime',
                 name: 'Anime',
-                settings: { typeSelectors: { film: false, serie: false, anime: 'only' }, selectedPresets: [] },
-                catalogs: []
+                tipo: 'anime'
+                // niente `catalogs`: campo assente = seed di default
             }],
             customCatalogs: []
         };
@@ -442,22 +443,38 @@ describe('watchlist e selettore anime (decisione del 29/11/2026)', () => {
         expect(ids).not.toContain('yaca_watchlist_movies');
     });
 
-    it('su un profilo «No Anime» la watchlist anime sparisce e quella serie resta', () => {
+    it('su un profilo Generale ci sono tutte e tre le watchlist (gli anime sono inclusi)', () => {
         const { buildManifest } = require('../src/stremio');
         const config = {
             userId: 'u-wl2',
             addonUuid: 'u-wl2',
-            activeProfileId: 'noanime',
-            profiles: [{
-                id: 'noanime',
-                name: 'No Anime',
-                settings: { typeSelectors: { film: true, serie: true, anime: 'exclude' }, selectedPresets: [] },
-                catalogs: []
-            }],
+            activeProfileId: 'generale',
+            profiles: [{ id: 'generale', name: 'Generale', tipo: 'generale' }],
             customCatalogs: []
         };
         const ids = buildManifest(config, 'http://localhost:7000', 'u-wl2', { shelves: [] }).catalogs.map(c => c.id);
         expect(ids).toContain('yaca_watchlist_series');
+        expect(ids).toContain('yaca_watchlist_movies');
+        expect(ids).toContain('yaca_watchlist_anime');
+    });
+
+    it('una whitelist esplicita decide: la watchlist spenta non compare', () => {
+        const { buildManifest } = require('../src/stremio');
+        const config = {
+            userId: 'u-wl3',
+            addonUuid: 'u-wl3',
+            activeProfileId: 'p1',
+            profiles: [{
+                id: 'p1',
+                name: 'P',
+                tipo: 'generale',
+                catalogs: [{ id: 'yaca_watchlist_series', ordine: 0 }]
+            }],
+            customCatalogs: []
+        };
+        const ids = buildManifest(config, 'http://localhost:7000', 'u-wl3', { shelves: [] }).catalogs.map(c => c.id);
+        expect(ids).toContain('yaca_watchlist_series');
         expect(ids).not.toContain('yaca_watchlist_anime');
+        expect(ids).not.toContain('yaca_watchlist_movies');
     });
 });

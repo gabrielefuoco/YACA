@@ -308,15 +308,19 @@ describe('Interruttore per profilo: Solo contenuti in italiano (onlyIta)', () =>
         expect(compiledQueries[0].sql).not.toContain(F.onlyIta());
     });
 
-    test('manifest e fingerprint non cambiano rispetto alla baseline quando onlyIta è false', () => {
-        const expectedFingerprint = buildManifestFingerprint(baseline.config);
+    test('onlyIta non è un input del manifest: assente o false danno la stessa impronta e lo stesso manifest', () => {
         const withFieldOff = JSON.parse(JSON.stringify(baseline.config));
         withFieldOff.profiles.forEach((p) => {
-            p.settings.onlyIta = false;
+            p.settings = { ...(p.settings || {}), onlyIta: false };
         });
 
-        expect(buildManifestFingerprint(withFieldOff)).toBe(expectedFingerprint);
+        const withFieldAbsent = JSON.parse(JSON.stringify(baseline.config));
+        withFieldAbsent.profiles.forEach((p) => {
+            delete p.settings.onlyIta;
+        });
+
+        expect(buildManifestFingerprint(withFieldOff)).toBe(buildManifestFingerprint(withFieldAbsent));
         expect(buildManifest(withFieldOff, 'http://localhost:7000', 'characterisation-user', { shelves: [] }))
-            .toEqual(baseline.manifest);
+            .toEqual(buildManifest(withFieldAbsent, 'http://localhost:7000', 'characterisation-user', { shelves: [] }));
     });
 });

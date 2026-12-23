@@ -81,7 +81,8 @@ describe('Test di Proprietà dei Documenti (Ticket 26, Decisione 6)', () => {
             'src/profile/context.js',
             'src/profile/ProfileBuilder.js',
             'src/profile/ProfileScorer.js',
-            'src/profile/modo.js',
+            'src/profile/anagrafica.js',
+            'src/profile/tipo.js',
             // Seed dei cataloghi per modalità: legge i profili per ricavare la lista di default
             // quando `config.cataloghi[modo]` è assente (stessa lettura di manifest/Esplora).
             'src/profile/cataloghiDefault.js',

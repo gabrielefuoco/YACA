@@ -42,11 +42,11 @@ function resolveCatalogDefinition(id, userConfig, baseId) {
     const fromPresets = getPresets().find(p => p.id === baseId || p.id === id);
     if (fromPresets) return fromPresets;
 
+    // `profile.catalogs` è la lista dei cataloghi ATTIVI (id + ordine), non una raccolta di
+    // definizioni: le definizioni vivono nei preset, fra le creazioni dell'account o negli
+    // scaffali del grafo. Cercarle qui restituiva la voce della whitelist (senza nome né
+    // tipo) al posto del catalogo vero.
     const activeProfile = userConfig?.profiles?.find(p => p.id === userConfig.activeProfileId);
-    if (activeProfile && activeProfile.catalogs) {
-        const fromProfile = activeProfile.catalogs.find(c => c.id === id);
-        if (fromProfile) return fromProfile;
-    }
     if (userConfig?.customCatalogs) {
         const fromCustom = userConfig.customCatalogs.find(c => c.id === id);
         if (fromCustom) return fromCustom;

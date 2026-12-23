@@ -2,6 +2,18 @@
 
 Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e delle fix applicate all'addon YACA.
 
+## [Dicembre 2026]
+
+### I profili tornano persone (ticket 01–06 di `cura-e-api`)
+
+**Il modello.** Un account ha **più profili**, ognuno una persona intera (storia, cursori, cataloghi attivi) con un `tipo: 'generale' | 'anime' | 'bambini'`. `film` e `serie` non sono più caselle: il tipo `generale` serve entrambi i medium. Le leve (medium, politica anime, kids, isolamento dei semi) sono **uscite** di `derivaLeve(tipo)` (`src/profile/tipo.js`), non più booleani scritti a mano: `settings.typeSelectors` e `settings.kidsMode` spariscono. `generale` include gli anime; `anime` restringe l'uscita e non perde i semi; `bambini` isola anche i **semi** (la libreria dell'account non diventa mai un suo seme). Gli id dei profili sono `nanoid` opachi: l'id speciale `global` non esiste più, e un account nuovo nasce con un profilo «Generale» (`src/models/AddonConfig.js`, `src/models/UserConfig.js`, `src/profile/door.js`, `src/profile/context.js`).
+
+**Via le cinque modalità.** `MODI_ABILITATI` e il suo cablaggio sono rimossi (flag, `src/profile/modo.js`, `src/profile/attivazioneModi.js`, le rotte `/api/profilo/modi`). I cataloghi attivi sono del **profilo** (`profile.catalogs`: campo assente = seed di default, array vuoto = niente), non più `config.cataloghi[modo]`; i cursori pure (`profile.sliders`). La chiave della cache scaffali è l'id del profilo, senza `::modo`, e `buildShelfCacheKey` non ha più il campo `modo` (l'id dell'istantanea entrerà solo quando esisterà, ticket 16). La cronologia torna per profilo (`contestoCronologia`), la sincronizzazione Stremio fa **fan-out** su tutti i profili dell'account con la guardia di un documento per (titolo, profilo) e contatori `$max` (`src/cache/shelfKey.js`, `src/library/reader.js`, `src/profile/ProfileBuilder.js`, `src/profile/cataloghiDefault.js`, `src/profile/cataloghiEsplora.js`, `src/stremio/manifest.js`, `src/stremio/fingerprint.js`, `src/pool/index.js`).
+
+**Anagrafica profili.** Nuove rotte con sessione e proprietà verificata: `GET/POST /api/profilo/profili`, `PATCH/DELETE /api/profilo/profili/:id`, `POST /api/profilo/profili/:id/attiva`. L'ultimo profilo non si elimina (400), il tipo si può cambiare, un `profileId` di un altro account è 404 (`src/profile/anagrafica.js`, `src/api/profilo.js`).
+
+**Tabula rasa.** Nessuna migrazione: `scripts/tabula-rasa-profili.js` (dry-run di default, `--apply` per eseguire) butta le collezioni del modello superato — `addonconfigs`, `tasteprofiles`, `watchhistories`, `profileuistates`, `userlibraryorders`, `recommendationimpressions` — e lascia credenziali e libreria: al login l'account riparte dal profilo «Generale».
+
 ## [Novembre – Dicembre 2026]
 
 ### Cataloghi in modalità, watchlist disattivabili e ordinamenti coerenti

@@ -313,7 +313,7 @@ async function risolviAddonUuid({ userId, user }) {
  * (lastWatchedAt / signals[].at / createdAt / daysAgo). Solo i segnali di visione
  * (watched/liked/loved): un'aggiunta in libreria non e' una visione. Data mancante => assente.
  */
-async function semiDi({ userId, profileId, context, medium, mediaType, user = null }) {
+async function semiDi({ userId, profileId, context, medium, mediaType, user = null, isolaSemi = false }) {
     const ctx = context || profileId || 'global';
     const rawType = medium || mediaType || 'movie';
     const targetType = rawType === 'movie' ? 'movie' : 'tv';
@@ -384,9 +384,12 @@ async function semiDi({ userId, profileId, context, medium, mediaType, user = nu
         plays.set(id, Math.max(1, docPlays));
     }
 
-    // Regola esplicita: se il profilo non ha cronologia reale, resta freddo (niente lettura libreria)
+    // Regola esplicita: se il profilo non ha cronologia reale, resta freddo (niente lettura libreria).
+    // Anche un profilo che ISOLA I SEMI (`bambini`, ticket 03) resta fermo qui: la libreria
+    // dell'account è di tutti, e i suoi titoli non possono diventare i semi di un bambino.
+    // «Non è gusto, è sicurezza»: i semi del profilo Bambini vengono solo dalla SUA storia.
     let letturaLibreria = { visioni: [], watchlist: [], fuoriCanone: [], conteggi: { itemLetti: 0, nonMappati: 0, visioni: 0, watchlist: 0, fuoriCanone: 0 } };
-    if (profiloHaCronologiaReale(historyDocs)) {
+    if (!isolaSemi && profiloHaCronologiaReale(historyDocs)) {
         try {
             const addonUuid = await risolviAddonUuid({ userId, user });
             if (addonUuid) {

@@ -11,16 +11,8 @@
  */
 
 const { accountDi, accountPerAddonUuid } = require('../configurazione');
-const { profiloDi, risolviProfiloAttivo } = require('./door');
-const { selettoriEffettivi } = require('./selettoriEffettivi');
-const {
-    modiAbilitati,
-    leggiModoAttivo,
-    derivaLeve,
-    selettoriDaLeve,
-    opzioniGrafoDi,
-    isModoValido
-} = require('./modo');
+const { profiloDi, risolviProfiloAttivo, opzioniGrafo } = require('./door');
+const { tipoDiProfilo, derivaLeve, selettoriDaLeve } = require('./tipo');
 
 /**
  * Risolve il contesto completo del profilo.
@@ -72,63 +64,41 @@ async function contestoDi(input = {}) {
 
     const resolvedProfileId = (profileId && String(profileId).trim())
         || rawProfile?.id
-        || 'global';
+        || risolviProfiloAttivo({ userId: resolvedUserId, addonUuid: resolvedAddonUuid });
 
-    // Con `MODI_ABILITATI` acceso le leve NON si leggono più dalle impostazioni del
-    // profilo: sono uscite di `derivaLeve(modo)`. La richiesta non può sovrascriverle
-    // (un `kidsMode` di query sarebbe una seconda fonte di verità).
-    const modoAttivo = modiAbilitati()
-        ? (user
-            ? leggiModoAttivo(user)
-            : (isModoValido(rawProfile?.modo) ? rawProfile.modo : leggiModoAttivo(rawProfile)))
-        : null;
-    const leve = modoAttivo ? derivaLeve(modoAttivo) : null;
-
-    // Calcolo kidsMode (con il flag acceso vince la modalità)
-    const kidsMode = leve
-        ? leve.kids
-        : Boolean(
-            richiesta?.kidsMode !== undefined ? richiesta.kidsMode :
-            richiesta?.isKidsMode !== undefined ? richiesta.isKidsMode :
-            rawProfile?.settings?.kidsMode
-        );
+    // Le leve NON si leggono dalle impostazioni del profilo: sono uscite del `tipo`
+    // (`derivaLeve`). La richiesta non può sovrascriverle (un `kidsMode` di query sarebbe
+    // una seconda fonte di verità).
+    const tipo = tipoDiProfilo(rawProfile);
+    const leve = derivaLeve(tipo);
+    const kidsMode = Boolean(leve.kids);
 
     const onlyIta = Boolean(
         richiesta?.onlyIta !== undefined ? richiesta.onlyIta : rawProfile?.settings?.onlyIta
     );
 
-    // Calcolo slider del motore: la richiesta (anteprima) resta sovrana, poi i
-    // cursori d'account, poi le preferenze salvate nel profilo.
+    // Calcolo slider del motore: la richiesta (anteprima) resta sovrana, poi i cursori
+    // del profilo.
     const slider = (richiesta?.sliders || richiesta?.slider)
-        || (modoAttivo ? opzioniGrafoDi(user || rawProfile, rawProfile) : null)
-        || rawProfile?.settings?.sliders
-        || rawProfile?.settings?.slider
-        || rawProfile?.sliders
-        || {};
+        || opzioniGrafo(rawProfile);
 
-    // Calcolo dei selettori effettivi tramite funzione pura del modulo
-    const resolvedSelectors = leve
-        ? selettoriDaLeve(leve)
-        : selettoriEffettivi(rawProfile, {
-            ...(richiesta || {}),
-            kidsMode
-        });
+    // Calcolo dei selettori effettivi: proiezione delle leve del tipo
+    const resolvedSelectors = selettoriDaLeve(leve);
 
     return {
         userId: resolvedUserId,
         profileId: resolvedProfileId,
         addonUuid: resolvedAddonUuid,
+        tipo,
+        leve,
+        // Un tipo che isola i semi (bambini) non legge la libreria dell'account (ticket 03).
+        isolaSemi: Boolean(leve.isolaSemi),
         selettoriEffettivi: resolvedSelectors,
         kidsMode,
         ...(richiesta?.onlyIta !== undefined || onlyIta ? { onlyIta } : {}),
-        // UN nome solo in uscita (`sliders`): l'alias `slider` resta accettato IN INGRESSO (i profili
-        // salvati col nome vecchio devono continuare a funzionare), ma esporne due in uscita
-        // significa lasciare al chiamante la scelta di quale leggere — ed e' come si crea la
-        // catena `ctx.sliders || ctx.slider` che trovi nei consumatori.
-        sliders: slider,
-        // La modalità viaggia nel contesto solo con il flag acceso: il resto dei
-        // consumatori non la conosce (e con il flag spento l'oggetto è identico a prima).
-        ...(modoAttivo ? { modo: modoAttivo, leve } : {})
+        // UN nome solo in uscita (`sliders`): l'alias `slider` resta accettato IN INGRESSO, ma
+        // esporne due in uscita significa lasciare al chiamante la scelta di quale leggere.
+        sliders: slider
     };
 }
 
