@@ -52,6 +52,9 @@ const {
 
 const identity = require('./identity');
 const { contestoDi } = require('../profile/context');
+// I segnali scritti dall'agente (ticket 18): la libreria è la proprietaria dei fatti, e
+// `WatchHistory` si tocca solo da qui.
+const segnali = require('./signals');
 // Lo stato di visione di Stremio è un fatto della libreria: si legge qui, in un posto
 // solo (`state`, con fallback ai campi vecchi), e lo usano semi e riconciliazione.
 const stremioState = require('./stremioState');
@@ -161,6 +164,14 @@ module.exports = {
 
     // Scrittore Stremio fuori da qualsiasi lista (Ticket 16, Emendamento 2)
     ingestStremioData,
+
+    // Segnali dell'agente: scrittura etichettata `source: 'agent'` e rimozione mirata (ticket 18)
+    SORGENTE_AGENTE: segnali.SORGENTE_AGENTE,
+    TIPI_SEGNALE_AGENTE: segnali.TIPI_SEGNALE_AGENTE,
+    PRECEDENZA_SEGNALE: segnali.PRECEDENZA_SEGNALE,
+    ErroreSegnale: segnali.ErroreSegnale,
+    scriviSegnaleAgente: segnali.scriviSegnaleAgente,
+    rimuoviSegnaleAgente: segnali.rimuoviSegnaleAgente,
 
     // Estrazione fatti Trakt e sincronizzazione raccomandazioni (Ticket 41 - Fetta 1)
     safeTraktFetchDetailed: (...args) => traktFetchers.safeTraktFetchDetailed(...args),
