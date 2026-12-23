@@ -21,9 +21,10 @@ const { stremioClient } = require('../../stremio/client');
 const { trovaAccountPerEmailOAuthKey } = require('../../configurazione');
 const AddonConfig = require('../../models/AddonConfig');
 const AgentToken = require('../../models/AgentToken');
-const { risolviProfiloAttivo } = require('../../profile');
+const { risolviProfiloAttivo, profiliDi, contestoDi } = require('../../profile');
 const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/sessione');
 const cura = require('../../cura');
+const library = require('../../library');
 
 const router = express.Router();
 
@@ -251,7 +252,96 @@ router.get('/rows', richiedeSessione, eseguiRotta(req => cura.leggiRighe({
     profileId: profiloDaRichiesta(req)
 })));
 
+/**
+ * I fatti dell'agente (ticket 18): `POST /signals` e `DELETE /signals`.
+ *
+ * **Perché passano dalla libreria.** I segnali sono fatti, e i fatti sono della libreria:
+ * qui non si tocca nessun modello, si chiama `library.scriviSegnaleAgente` /
+ * `library.rimuoviSegnaleAgente`, che scrive con l'etichetta `source: 'agent'` e sa disfarla.
+ *
+ * **Perché il profilo si verifica qui.** `profileId` arriva dal client: appartiene
+ * all'account della sessione o è 404 `non_trovato`, mai un profilo di qualcun altro.
+ * Senza `profileId` si parla del profilo ATTIVO dell'account (non del primo della lista).
+ *
+ * **Perché nessun conflitto con la sincronizzazione.** Vince il segnale più forte, regola che
+ * vive già nella libreria e in `ProfileBuilder`: questi segnali convivono con quelli di
+ * Stremio e non vengono cancellati da una sync.
+ */
+function eseguiRottaSegnale(handler) {
+    return async (req, res) => {
+        try {
+            const esito = await handler(req, res);
+            // Il gestore può aver già risposto da sé (un errore di dominio): in quel caso non si
+            // riscrive sopra.
+            if (res.headersSent) return undefined;
+            return res.json(esito);
+        } catch (err) {
+            if (err && err.name === 'ErroreSegnale' && err.code) {
+                return erroreDominio(res, err.status || 400, err.code, err.message);
+            }
+            console.error(`[AgentSegnali] ${req.method} ${req.path} fallita:`, err?.message || err);
+            return erroreDominio(res, 500, 'non_disponibile', 'Servizio non disponibile.');
+        }
+    };
+}
+
+/**
+ * Il profilo su cui si scrive: quello chiesto (se è dell'account) o l'attivo.
+ * Restituisce `null` se il profilo chiesto non esiste fra quelli dell'account.
+ */
+async function profiloDiAccount(userId, richiesto) {
+    const profili = await profiliDi(userId);
+    const elenco = (Array.isArray(profili) ? profili : []).filter(p => p && p.id !== undefined && p.id !== null);
+    const chiesto = richiesto === undefined || richiesto === null ? '' : String(richiesto).trim();
+
+    if (chiesto) {
+        return elenco.find(p => String(p.id) === chiesto) || null;
+    }
+
+    let attivo = null;
+    try {
+        attivo = (await contestoDi({ userId }))?.profileId || null;
+    } catch (_err) {
+        attivo = null;
+    }
+    return elenco.find(p => String(p.id) === String(attivo)) || elenco[0] || null;
+}
+
+async function segnaliPostHandler(req, res) {
+    const corpo = req.body || {};
+    const profilo = await profiloDiAccount(req.utenteId, corpo.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+    return library.scriviSegnaleAgente({
+        userId: req.utenteId,
+        profileId: String(profilo.id),
+        tmdbId: corpo.tmdbId,
+        tipo: corpo.tipo,
+        at: corpo.at
+    });
+}
+
+async function segnaliDeleteHandler(req, res) {
+    const query = req.query || {};
+    const profilo = await profiloDiAccount(req.utenteId, query.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+    return library.rimuoviSegnaleAgente({
+        userId: req.utenteId,
+        profileId: String(profilo.id),
+        tmdbId: query.tmdbId,
+        tipo: query.tipo
+    });
+}
+
+router.post('/signals', richiedeSessione, eseguiRottaSegnale(segnaliPostHandler));
+router.delete('/signals', richiedeSessione, eseguiRottaSegnale(segnaliDeleteHandler));
+
 module.exports = router;
 module.exports.agenteAbilitato = agenteAbilitato;
 module.exports.authHandler = authHandler;
 module.exports.revokeHandler = revokeHandler;
+module.exports.segnaliPostHandler = segnaliPostHandler;
+module.exports.segnaliDeleteHandler = segnaliDeleteHandler;
