@@ -130,4 +130,8 @@ in `docs/INDEX.md`.
 
 **Poi, lo stesso giorno (grilling 2):** il ticket 19 è stato **deciso e riaperto come lavoro** —
 `POST /spiegazione` sul motore, **solo contributi per seme** (niente canali/sidecar), più il
-nuovo ticket 23 per le rotte dell'agente (`/explain`, `/neighbors`).
+nuovo ticket 23 per le rotte dell'agente (`/explain`, `/neighbors`). Entrambi fatti e in main
+lo stesso giorno: `POST /spiegazione` (`8d01740f`, 27 test, ~120 ms su una riga da 9 semi) e le
+rotte `POST /api/agent/v1/explain` / `GET /api/agent/v1/neighbors` (`8d16aa76`, tetto `k` 100).
+
+**Nessun ticket aperto**: la mappa è chiusa.
