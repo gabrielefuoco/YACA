@@ -97,8 +97,9 @@ modifica sola. La spec del modello sta in [`spec.md`](spec.md).
 
 ## Not yet specified
 
-- **Le spiegazioni** (`explain`/`neighbors`): si sovrappongono a `/vicini` e `assi`, si progettano
-  quando servono davvero. *(ticket 19)*
+- Niente: tutto ciò che era rimasto è stato deciso. Restano due ticket **da fare** (aperti, non
+  dubbi): `19` (il motore spiega: contributi per seme, senza canali) e `23` (le rotte
+  dell'agente `/explain` e `/neighbors`).
 
 ## Out of scope
 
@@ -127,5 +128,6 @@ Verifica: `npx jest` verde a meno delle 6 suite rosse d'ambiente (`activeProfile
 "STREMIO_SIGNAL_PRECEDENCE" src` vuoto (la scala è definita una volta sola); nessun link morto
 in `docs/INDEX.md`.
 
-**Resta solo il ticket 19** (le spiegazioni: `explain`/`neighbors`), **rimandato** come già
-deciso in *Not yet specified*: si progetta quando serve davvero.
+**Poi, lo stesso giorno (grilling 2):** il ticket 19 è stato **deciso e riaperto come lavoro** —
+`POST /spiegazione` sul motore, **solo contributi per seme** (niente canali/sidecar), più il
+nuovo ticket 23 per le rotte dell'agente (`/explain`, `/neighbors`).
