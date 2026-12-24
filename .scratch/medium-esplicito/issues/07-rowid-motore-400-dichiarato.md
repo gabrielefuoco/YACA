@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -32,3 +32,9 @@ manifest) resta **fuori da questa mappa** (`map.md`, *Not yet specified*).
 ## Come si verifica
 
 Test nuovo (o esistente dichiarato) + nota nel ticket 08.
+
+## Esito
+
+- Confermata la decisione: resta il `400 richiesta_non_valida` dichiarato quando un'operazione nomina un `rowId` del motore scomparso dall'istantanea viva; nessuna modifica a `services/graph/` né al manifest Stremio.
+- Test aggiunto in `tests/curaModulo.test.js`: `rowId del motore scomparso dall'istantanea viva ⇒ 400 dichiarato e istantanea intatta` (compila un'istantanea viva, invia `PUT /api/agent/v1/cure` con `riga.rinomina` su `yaca_999999_movie`, verifica `400 richiesta_non_valida` che nomina il `rowId`, nessuna cura scritta, e `Istantanea` viva + `GET /api/agent/v1/rows` invariati).
+- Nota da riportare in `docs/CURA_AND_AGENT_API.md` §6 (ticket 08): il `rowId` di una riga del motore può cambiare fra compilazioni quando cambia il seme rappresentativo; l'agente legge `GET /rows` prima di scrivere la cura e non conserva `rowId` del motore fra due compilazioni.
