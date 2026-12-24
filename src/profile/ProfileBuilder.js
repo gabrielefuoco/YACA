@@ -2,6 +2,7 @@ const TasteProfile = require('../models/TasteProfile');
 const {
     trovaCronologiaPerIds,
     scriviBatchCronologia,
+    chiaveCronologia,
     PRECEDENZA_SEGNALE
 } = require('../library');
 const { leggiStatoStremio, eVisioneCompletata } = require('../library/stremioState');
@@ -251,25 +252,27 @@ class ProfileBuilder {
 
             const tmdbIds = [...new Set(parsedEntries.map(e => e.tmdbId))];
 
-            // Episodi distinti per titolo: si CALCOLA, non si somma a ogni sincronizzazione.
+            // Episodi distinti per (type, tmdbId): si CALCOLA, non si somma a ogni sincronizzazione.
             // Con `$inc 1` per voce, ogni sync ri-aggiungeva tutta la storia: da lì i valori
             // come 401796 «visioni» di una serie.
             const episodiPerTitolo = new Map();
             for (const e of parsedEntries) {
-                if (!episodiPerTitolo.has(e.tmdbId)) episodiPerTitolo.set(e.tmdbId, new Set());
-                episodiPerTitolo.get(e.tmdbId).add(e.episodio);
+                const chiave = chiaveCronologia(e.type, e.tmdbId);
+                if (!episodiPerTitolo.has(chiave)) episodiPerTitolo.set(chiave, new Set());
+                episodiPerTitolo.get(chiave).add(e.episodio);
             }
             const conteggioEpisodi = new Map(
-                [...episodiPerTitolo.entries()].map(([id, set]) => [id, Math.max(1, set.size)])
+                [...episodiPerTitolo.entries()].map(([chiave, set]) => [chiave, Math.max(1, set.size)])
             );
 
             for (const ctx of targetContexts) {
                 const existingDocs = await trovaCronologiaPerIds({ owner, context: ctx, tmdbIds });
-                const existingMap = new Map(existingDocs.map(d => [d.tmdbId, d]));
+                const existingMap = new Map(existingDocs.map(d => [chiaveCronologia(d.type, d.tmdbId), d]));
 
                 const bulkOps = [];
                 for (const item of parsedEntries) {
-                    const existing = existingMap.get(item.tmdbId);
+                    const chiave = chiaveCronologia(item.type, item.tmdbId);
+                    const existing = existingMap.get(chiave);
                     const existingSignals = existing?.signals || [];
                     const hasStremioSignal = existingSignals.some(s => s.source === 'stremio' || s.source?.startsWith('stremio'));
 
@@ -310,12 +313,12 @@ class ProfileBuilder {
 
                     bulkOps.push({
                         updateOne: {
-                            filter: { owner, context: ctx, tmdbId: item.tmdbId },
+                            filter: { owner, context: ctx, tmdbId: item.tmdbId, type: item.type },
                             update: {
                                 $set: setTrakt,
                                 // `$max`: cresce quando la storia porta più episodi, non si
                                 // gonfia ripetendo la stessa sincronizzazione.
-                                $max: { episodesWatched: conteggioEpisodi.get(item.tmdbId) || 1 }
+                                $max: { episodesWatched: conteggioEpisodi.get(chiave) || 1 }
                             },
                             upsert: true
                         }
@@ -485,11 +488,12 @@ class ProfileBuilder {
             // 3. Fan-out su tutti i contesti del profilo
             for (const ctx of targetContexts) {
                 const existingDocs = await trovaCronologiaPerIds({ owner, context: ctx, tmdbIds });
-                const existingMap = new Map(existingDocs.map(d => [d.tmdbId, d]));
+                const existingMap = new Map(existingDocs.map(d => [chiaveCronologia(d.type, d.tmdbId), d]));
 
                 const bulkOpsMap = new Map();
                 for (const item of resolvedItems) {
-                    const existing = existingMap.get(item.tmdbId);
+                    const chiave = chiaveCronologia(item.type, item.tmdbId);
+                    const existing = existingMap.get(chiave);
                     const signals = mergeSignalWithPrecedence(existing?.signals, item);
 
                     // Le visioni si CONTANO dai segnali di visione, non si incrementano a ogni
@@ -545,7 +549,7 @@ class ProfileBuilder {
                         item.visioniDichiarate || 0
                     );
 
-                    existingMap.set(item.tmdbId, {
+                    existingMap.set(chiave, {
                         ...(existing || {}),
                         tmdbId: item.tmdbId,
                         type: item.type,
@@ -556,9 +560,9 @@ class ProfileBuilder {
                         ...(pendingLastWatchedAt ? { _pendingLastWatchedAt: pendingLastWatchedAt } : {})
                     });
 
-                    bulkOpsMap.set(item.tmdbId, {
+                    bulkOpsMap.set(chiave, {
                         updateOne: {
-                            filter: { owner, context: ctx, tmdbId: item.tmdbId },
+                            filter: { owner, context: ctx, tmdbId: item.tmdbId, type: item.type },
                             update: {
                                 $set: setOperazione,
                                 $max: { episodesWatched: maxEpisodesWatched }

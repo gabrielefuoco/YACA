@@ -23,8 +23,10 @@ const watchHistorySchema = new mongoose.Schema({
     signals: { type: [signalSchema], default: [] }
 }, { timestamps: true });
 
-// Compound index for efficient upserts (unique per user + profile + item)
-watchHistorySchema.index({ owner: 1, context: 1, tmdbId: 1 }, { unique: true });
+// Compound index for efficient upserts (unique per user + profile + item + medium).
+// TMDB condivide gli id numerici tra film e serie (es. movie:1420 e tv:1420):
+// includere `type` evita collisioni e sovrascritture nella cronologia dello stesso profilo.
+watchHistorySchema.index({ owner: 1, context: 1, tmdbId: 1, type: 1 }, { unique: true });
 
 // Index for bulk queries by profile, ordered by recency
 watchHistorySchema.index({ owner: 1, context: 1, lastWatchedAt: -1 });
