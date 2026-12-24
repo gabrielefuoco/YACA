@@ -78,10 +78,19 @@ function costruisciRighe(scaffali, risolto) {
         const origine = (gruppo && gruppo.origine)
             || risolto?.origini?.get(rowId)
             || (dichiarata && rowId.startsWith('r_') ? 'agente' : 'motore');
+        // Una riga del motore i cui semi sono stati modificati con `riga.semiMotore` torna
+        // dal motore come gruppo dichiarato (`yaca_<rowId>_<medium>`). Manteniamo `catalog_id`
+        // uguale a `rowId` così resta riconosciuto da `isHeroCatalogId` (manifest/catalogHandler)
+        // e non produce migrazioni spurie alla riconciliazione.
+        const catalogIdFinale = (dichiarata
+            && origine === 'motore'
+            && /^yaca_(?:\d+|[a-f0-9]{10})_(movie|series)$/.test(rowId))
+            ? rowId
+            : catalogId;
 
         grezze.push({
             rowId,
-            catalog_id: catalogId,
+            catalog_id: catalogIdFinale,
             nome,
             ordine: 0,
             origine,
@@ -290,12 +299,153 @@ function trovaRigheOrfane(operazioni, righe) {
     return [...orfane];
 }
 
+/**
+ * Chiave canonica di un titolo (`movie:<id>` / `tv:<id>`) per deduplica e conteggi.
+ */
+function chiaveTitolo(titolo, mediumFallback = 'movie') {
+    if (!titolo || typeof titolo !== 'object') return null;
+    if (typeof titolo.key === 'string' && titolo.key.includes(':')) return titolo.key;
+    const id = Number(titolo.tmdbId ?? titolo.id);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    return chiaveDaMedium(titolo.medium || mediumFallback, id);
+}
+
+/**
+ * Calcola le metriche di una singola riga sui titoli finali.
+ * `duplicatiConRighePrecedenti` conta quanti titoli della riga comparivano già in righe
+ * con `ordine` minore (prima della rimozione se `dedupRighe` è attivo).
+ */
+function calcolaMetricheRiga(titoli, {
+    chiaviVisteProfilo = null,
+    duplicatiConRighePrecedenti = 0,
+    mediumFallback = 'movie'
+} = {}) {
+    const lista = Array.isArray(titoli) ? titoli : [];
+    let giaVisti = 0;
+    let punteggioMin = null;
+    let punteggioMax = null;
+
+    for (const titolo of lista) {
+        if (chiaviVisteProfilo) {
+            const chiave = chiaveTitolo(titolo, mediumFallback);
+            if (chiave && chiaviVisteProfilo.has(chiave)) giaVisti += 1;
+        }
+        const p = Number(titolo?.punteggio);
+        if (titolo?.punteggio !== undefined && titolo?.punteggio !== null && Number.isFinite(p)) {
+            punteggioMin = punteggioMin === null ? p : Math.min(punteggioMin, p);
+            punteggioMax = punteggioMax === null ? p : Math.max(punteggioMax, p);
+        }
+    }
+
+    return {
+        titoli: lista.length,
+        giaVisti,
+        duplicatiConRighePrecedenti,
+        punteggioMin,
+        punteggioMax
+    };
+}
+
+/**
+ * Calcola le metriche per ogni riga (nell'`ordine` corrente) e, se `dedupRighe` è attivo,
+ * rimuove da ogni riga i titoli già apparsi in una riga più prioritaria senza lasciare buchi.
+ * Se una riga si svuota dopo la deduplica, viene omessa e `ordine` viene rinumerato 1..k.
+ *
+ * @param {Array<object>} righe
+ * @param {{dedupRighe?: boolean, chiaviVisteProfilo?: Set<string>|null}} [opzioni]
+ * @returns {{righe: Array<object>, duplicatiRimossi: number}}
+ */
+function applicaDedupEMetriche(righe, { dedupRighe = false, chiaviVisteProfilo = null } = {}) {
+    const lista = Array.isArray(righe) ? righe : [];
+    const vistiInPrecedenti = new Set();
+    const out = [];
+    let duplicatiRimossi = 0;
+
+    for (const riga of lista) {
+        if (!riga || typeof riga !== 'object') continue;
+        const titoliOriginali = Array.isArray(riga.titoli) ? riga.titoli : [];
+        let dupRiga = 0;
+        const titoliFiltrati = [];
+
+        for (const titolo of titoliOriginali) {
+            const chiave = chiaveTitolo(titolo, riga.medium);
+            if (chiave && vistiInPrecedenti.has(chiave)) {
+                dupRiga += 1;
+                if (dedupRighe) {
+                    duplicatiRimossi += 1;
+                    continue;
+                }
+            }
+            titoliFiltrati.push(titolo);
+        }
+
+        // Aggiunge i titoli presenti in questa riga all'insieme visto per le righe successive.
+        for (const titolo of titoliFiltrati) {
+            const chiave = chiaveTitolo(titolo, riga.medium);
+            if (chiave) vistiInPrecedenti.add(chiave);
+        }
+
+        if (dedupRighe && titoliFiltrati.length === 0) {
+            continue;
+        }
+
+        const metriche = calcolaMetricheRiga(titoliFiltrati, {
+            chiaviVisteProfilo,
+            duplicatiConRighePrecedenti: dupRiga,
+            mediumFallback: riga.medium
+        });
+
+        out.push({
+            ...riga,
+            titoli: titoliFiltrati,
+            metriche
+        });
+    }
+
+    out.forEach((r, i) => { r.ordine = i + 1; });
+    return { righe: out, duplicatiRimossi };
+}
+
+/**
+ * Normalizza le metriche di una riga per le letture: se l'istantanea è vecchia e non ha
+ * `metriche` salvate, le ricalcola sui titoli presenti (`giaVisti: 0` come ripiego dichiarato,
+ * perché la cronologia del profilo al momento della vecchia compilazione non è storicizzata).
+ */
+function metricheDiRigaConRipiego(riga, vistiInPrecedenti = null) {
+    if (riga?.metriche && typeof riga.metriche === 'object' && Number.isFinite(Number(riga.metriche.titoli))) {
+        return {
+            titoli: Number(riga.metriche.titoli),
+            giaVisti: Number(riga.metriche.giaVisti) || 0,
+            duplicatiConRighePrecedenti: Number(riga.metriche.duplicatiConRighePrecedenti) || 0,
+            punteggioMin: riga.metriche.punteggioMin ?? null,
+            punteggioMax: riga.metriche.punteggioMax ?? null
+        };
+    }
+    const titoli = Array.isArray(riga?.titoli) ? riga.titoli : [];
+    let dup = 0;
+    if (vistiInPrecedenti) {
+        for (const t of titoli) {
+            const c = chiaveTitolo(t, riga?.medium);
+            if (c && vistiInPrecedenti.has(c)) dup += 1;
+        }
+        for (const t of titoli) {
+            const c = chiaveTitolo(t, riga?.medium);
+            if (c) vistiInPrecedenti.add(c);
+        }
+    }
+    return calcolaMetricheRiga(titoli, {
+        duplicatiConRighePrecedenti: dup,
+        mediumFallback: riga?.medium
+    });
+}
+
 /** La forma pubblica di una riga, con `semiChiavi` sempre allineate a `semi`. */
 function rigaPubblica(riga) {
     const semi = Array.isArray(riga.semi) ? riga.semi : [];
     const semiChiavi = Array.isArray(riga.semiChiavi) && riga.semiChiavi.length === semi.length
         ? riga.semiChiavi
         : semi.map(id => chiaveDaMedium(riga.medium, id));
+    const metriche = metricheDiRigaConRipiego(riga);
     return {
         rowId: riga.rowId,
         catalog_id: riga.catalog_id,
@@ -306,13 +456,18 @@ function rigaPubblica(riga) {
         medium: riga.medium,
         semi,
         semiChiavi,
-        titoli: Array.isArray(riga.titoli) ? riga.titoli : []
+        titoli: Array.isArray(riga.titoli) ? riga.titoli : [],
+        metriche
     };
 }
 
 module.exports = {
     trovaRigaDichiarata,
     chiaviDaShelf,
+    chiaveTitolo,
+    calcolaMetricheRiga,
+    applicaDedupEMetriche,
+    metricheDiRigaConRipiego,
     costruisciRighe,
     riconciliaRighe,
     migraOperazioni,

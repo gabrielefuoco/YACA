@@ -98,7 +98,13 @@ function idSepara(op, chiaviCanoniche = null) {
  *   rimosse: Set, ordine: Array<string>, origini: Map, righeIds: Array<string>,
  *   numeroRighe: number, righe: Map}}
  */
-function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map(), chiaviNumeriche = null } = {}) {
+function risolviCura({
+    operazioni = [],
+    righeVive = [],
+    mappaSemi = new Map(),
+    chiaviNumeriche = null,
+    idempotenteSemiMotore = false
+} = {}) {
     const ops = Array.isArray(operazioni) ? operazioni : [];
     if (ops.some(o => o.op === 'cura.svuota')) {
         return {
@@ -246,6 +252,49 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map(), c
                 if (riga.semi.size === 0) {
                     throw richiestaNonValida(`La riga ${riga.rowId} resterebbe senza semi.`);
                 }
+                riga.dichiarata = true;
+                break;
+            }
+            case 'riga.semiMotore': {
+                const riga = prendiRiga(op.rowId, op);
+                if (eRigaAgente(riga)) {
+                    throw richiestaNonValida(
+                        `\`riga.semiMotore\` tocca solo righe del motore: ${riga.rowId} è dell'agente. Usa \`riga.semi\`.`
+                    );
+                }
+                const vistiAggiungi = new Set();
+                for (const semeGrezzo of op.aggiungi || []) {
+                    const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+                    if (vistiAggiungi.has(chiave)) {
+                        throw richiestaNonValida(`Il campo aggiungi contiene il seme duplicato ${chiave}.`);
+                    }
+                    vistiAggiungi.add(chiave);
+                    if (riga.semi.has(chiave)) {
+                        // In validazione (`PUT /cure`) è errore; in ricompilazione idempotente
+                        // l'istantanea viva può già contenere il seme aggiunto dal turno prima.
+                        if (idempotenteSemiMotore) continue;
+                        throw richiestaNonValida(`Il seme ${chiave} è già nella riga ${riga.rowId}.`);
+                    }
+                    riga.semi.set(chiave, tmdbIdDaChiave(chiave));
+                }
+                const vistiTogli = new Set();
+                for (const semeGrezzo of op.togli || []) {
+                    const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+                    if (vistiTogli.has(chiave)) {
+                        throw richiestaNonValida(`Il campo togli contiene il seme duplicato ${chiave}.`);
+                    }
+                    vistiTogli.add(chiave);
+                    if (!riga.semi.has(chiave)) {
+                        if (idempotenteSemiMotore) continue;
+                        throw richiestaNonValida(`Il seme ${chiave} non è nella riga ${riga.rowId}.`);
+                    }
+                    riga.semi.delete(chiave);
+                }
+                if (riga.semi.size === 0) {
+                    throw richiestaNonValida(`La riga ${riga.rowId} resterebbe senza semi.`);
+                }
+                // La riga resta del motore (`origine: 'motore'`), ma viene dichiarata come
+                // gruppo al motore affinché usi il nuovo insieme di semi.
                 riga.dichiarata = true;
                 break;
             }
