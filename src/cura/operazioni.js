@@ -75,13 +75,36 @@ function validaRowId(valore, campo = 'rowId') {
 }
 
 function validaSeme(valore) {
-    const numero = typeof valore === 'string' && /^\d+$/.test(valore.trim())
-        ? Number(valore.trim())
-        : valore;
-    if (typeof numero !== 'number' || !Number.isInteger(numero) || numero <= 0) {
-        throw richiestaNonValida('Un seme deve essere un tmdbId intero positivo.');
+    if (typeof valore === 'string') {
+        const pulito = valore.trim();
+        if (/^\d+$/.test(pulito)) {
+            const numero = Number(pulito);
+            if (!Number.isInteger(numero) || numero <= 0) {
+                throw richiestaNonValida('Un seme deve essere un tmdbId intero positivo oppure una chiave tipizzata `movie:<id>` o `tv:<id>`.');
+            }
+            return numero;
+        }
+        const match = /^(movie|tv):(\d+)$/.exec(pulito);
+        if (match) {
+            const id = Number(match[2]);
+            if (!Number.isInteger(id) || id <= 0) {
+                throw richiestaNonValida(
+                    'Formato seme non valido: una chiave tipizzata deve essere `movie:<id>` o `tv:<id>` con id intero positivo.'
+                );
+            }
+            return `${match[1]}:${id}`;
+        }
+        if (pulito.includes(':')) {
+            throw richiestaNonValida(
+                `Formato seme non valido (${pulito}): usa \`movie:<id>\` o \`tv:<id>\` (minuscolo, solo cifre dopo i due punti).`
+            );
+        }
+        throw richiestaNonValida('Un seme deve essere un tmdbId intero positivo oppure una chiave tipizzata `movie:<id>` o `tv:<id>`.');
     }
-    return numero;
+    if (typeof valore !== 'number' || !Number.isInteger(valore) || valore <= 0) {
+        throw richiestaNonValida('Un seme deve essere un tmdbId intero positivo oppure una chiave tipizzata `movie:<id>` o `tv:<id>`.');
+    }
+    return valore;
 }
 
 function validaListaSemi(valore, campo) {
@@ -272,21 +295,25 @@ function validaOperazioniStruttura(operazioni) {
 }
 
 /**
- * Tutti i tmdbId esplicitamente nominati dalle operazioni: sono i soli che vanno verificati
- * contro l'indice in fase di scrittura.
+ * Tutti i semi esplicitamente nominati dalle operazioni (numeri tmdbId oppure chiavi
+ * tipizzate `movie:<id>`/`tv:<id>`): sono i soli che vanno verificati contro l'indice.
  */
 function raccogliSemiDalleOperazioni(operazioni) {
-    const ids = new Set();
+    const riferimenti = new Set();
+    const aggiungi = (s) => {
+        if (typeof s === 'string') riferimenti.add(s);
+        else riferimenti.add(Number(s));
+    };
     for (const op of Array.isArray(operazioni) ? operazioni : []) {
         if (op.op === 'riga.aggiungi' || op.op === 'riga.separa') {
-            for (const s of op.semi || []) ids.add(Number(s));
+            for (const s of op.semi || []) aggiungi(s);
         } else if (op.op === 'riga.semi') {
-            for (const s of [...(op.aggiungi || []), ...(op.togli || [])]) ids.add(Number(s));
+            for (const s of [...(op.aggiungi || []), ...(op.togli || [])]) aggiungi(s);
         } else if (op.op === 'riga.sposta') {
-            ids.add(Number(op.seme));
+            aggiungi(op.seme);
         }
     }
-    return ids;
+    return riferimenti;
 }
 
 module.exports = {

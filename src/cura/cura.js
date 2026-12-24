@@ -12,7 +12,7 @@ const Cura = require('./models/Cura');
 const Istantanea = require('./models/Istantanea');
 const { risolviProfiloDiAccount } = require('./contesto');
 const { validaOperazioniStruttura, raccogliSemiDalleOperazioni } = require('./operazioni');
-const { risolviSemiDaIndice, mappaSemiDaRighe } = require('./semi');
+const { raccoltaSemi, risolviRiferimentiSemi, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
 const { risolviCura, validaRisultatoRisoluzione } = require('./risoluzione');
 const { conflittoVersione, richiestaNonValida } = require('./errori');
 const { isoData, versioniDi } = require('./versioni');
@@ -73,18 +73,31 @@ async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {
         leggiViva(userId, profilo.id)
     ]);
 
-    // I semi che le operazioni nominano devono esistere nell'indice; quelli già nelle righe
-    // dell'istantanea viva portano con sé la loro chiave di canone.
-    const mappaSemi = mappaSemiDaRighe(viva?.righe || []);
+    // I semi già noti del profilo (istantanea viva + cronologia) determinano il medium di
+    // un tmdbId numerico; quelli espliciti vanno comunque verificati contro l'indice.
+    const chiaviProfilo = mappaSemiDaRighe(viva?.righe || []);
+    const raccolta = await raccoltaSemi({ userId, profilo });
+    for (const voce of raccolta.values()) {
+        const chiave = voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId);
+        if (!chiaviProfilo.has(chiave)) {
+            chiaviProfilo.set(chiave, {
+                tmdbId: voce.tmdbId,
+                medium: voce.medium,
+                key: chiave
+            });
+        }
+    }
     const espliciti = raccogliSemiDalleOperazioni(operazioniNormalizzate);
-    const daIndice = await risolviSemiDaIndice(espliciti);
-    for (const [id, voce] of daIndice) mappaSemi.set(id, voce);
+    const { mappa: daIndice, chiaviNumeriche } = await risolviRiferimentiSemi(espliciti, chiaviProfilo);
+    const mappaSemi = new Map(chiaviProfilo);
+    for (const [chiave, voce] of daIndice) mappaSemi.set(chiave, voce);
 
     // La stessa risoluzione della compilazione: se qui non regge, la cura non si scrive.
     const risolto = risolviCura({
         operazioni: operazioniNormalizzate,
         righeVive: viva?.righe || [],
-        mappaSemi
+        mappaSemi,
+        chiaviNumeriche
     });
     validaRisultatoRisoluzione(risolto);
 

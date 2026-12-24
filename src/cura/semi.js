@@ -75,19 +75,31 @@ async function raccoltaSemi({ userId, profilo }) {
                     sorgente,
                     at,
                     medium,
+                    chiave: chiaveDaMedium(medium, tmdbId),
                     plays: Number.isFinite(nPlays) && nPlays >= 0 ? nPlays : 1
                 });
             } else {
-                // Stesso id nei due medium (raro): vince il segnale più forte, il peso maggiore,
-                // e la sorgente viaggia col tipo vincente.
-                const vinceIlNuovo = (library.PRECEDENZA_SEGNALE[tipo] ?? 0)
-                    > (library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0);
+                // Stesso id nei due medium (raro): vince il segnale più forte, poi peso,
+                // poi data; medium, chiave e sorgente viaggiano col segnale vincente.
+                const forzaNuovo = library.PRECEDENZA_SEGNALE[tipo] ?? 0;
+                const forzaEsistente = library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0;
+                let vinceIlNuovo = false;
+                if (forzaNuovo !== forzaEsistente) {
+                    vinceIlNuovo = forzaNuovo > forzaEsistente;
+                } else if (peso !== esistente.peso) {
+                    vinceIlNuovo = peso > esistente.peso;
+                } else if ((at || 0) !== (esistente.at || 0)) {
+                    vinceIlNuovo = (at || 0) > (esistente.at || 0);
+                }
+                const mediumVincente = vinceIlNuovo ? medium : esistente.medium;
                 uniti.set(chiave, {
                     ...esistente,
                     peso: Math.max(esistente.peso, peso),
                     tipo: vinceIlNuovo ? tipo : esistente.tipo,
                     sorgente: vinceIlNuovo ? sorgente : esistente.sorgente,
-                    at: Math.max(esistente.at || 0, at || 0) || null
+                    at: Math.max(esistente.at || 0, at || 0) || null,
+                    medium: mediumVincente,
+                    chiave: chiaveDaMedium(mediumVincente, tmdbId)
                 });
             }
         }
@@ -115,6 +127,16 @@ function conteggiSemi(mappaSemi) {
 function chiaveDaMedium(medium, tmdbId) {
     const prefisso = (medium === 'series' || medium === 'tv') ? 'tv' : 'movie';
     return `${prefisso}:${Number(tmdbId)}`;
+}
+
+const CHIAVE_TIPIZZATA_RE = /^(movie|tv):(\d+)$/;
+
+function eChiaveTipizzata(valore) {
+    return typeof valore === 'string' && CHIAVE_TIPIZZATA_RE.test(valore);
+}
+
+function etichettaMedium(medium) {
+    return (medium === 'series' || medium === 'tv') ? 'serie' : 'film';
 }
 
 function mediumDaChiave(chiave) {
@@ -149,19 +171,82 @@ function semiPerMotore(mappaSemi) {
     return elenco;
 }
 
+function indicaChiaviProfiloPerTmdb(chiaviProfilo) {
+    const perTmdb = new Map();
+    if (!chiaviProfilo) return perTmdb;
+    const voci = chiaviProfilo instanceof Map ? chiaviProfilo.keys() : chiaviProfilo;
+    for (const raw of voci) {
+        if (!eChiaveTipizzata(raw)) continue;
+        const tmdbId = tmdbIdDaChiave(raw);
+        if (!Number.isFinite(tmdbId) || tmdbId <= 0) continue;
+        let set = perTmdb.get(tmdbId);
+        if (!set) {
+            set = new Set();
+            perTmdb.set(tmdbId, set);
+        }
+        set.add(raw);
+    }
+    return perTmdb;
+}
+
 /**
- * Risolve i tmdbId esplicitamente nominati dalla cura contro l'indice esistente.
- * Un seme che non esiste né come film né come serie è `richiesta_non_valida`: la cura
- * non può inventare titoli (ticket 12 §3). I semi «di curiosità» sono ammessi qui: basta
- * che esistano nell'indice, non devono stare nella storia.
+ * Risolve i riferimenti ai semi (numeri tmdbId oppure chiavi tipizzate `movie:<id>`/`tv:<id>`)
+ * contro le chiavi note del profilo e l'indice esistente.
  *
- * @param {Iterable<string|number>} tmdbIds
- * @returns {Promise<Map<string, {tmdbId: number, medium: 'movie'|'series', key: string}>>}
+ * Precedenza per un seme numerico:
+ * 1. unico seme del profilo con quel tmdbId ⇒ quella chiave;
+ * 2. entrambi i medium nel profilo ⇒ 400 «Seme ambiguo»;
+ * 3. altrimenti indice `movie` poi `tv`;
+ * 4. altrimenti 400 «Seme sconosciuto».
+ *
+ * Per un seme tipizzato si verifica SOLO il medium dichiarato, senza ripiego sull'altro.
+ *
+ * @param {Iterable<string|number>} riferimenti
+ * @param {Map<string, object>|Iterable<string>|null} [chiaviProfilo]
+ * @returns {Promise<{mappa: Map<string, {tmdbId: number, medium: 'movie'|'series', key: string}>,
+ *   chiaviNumeriche: Map<number, string>}>}
  */
-async function risolviSemiDaIndice(tmdbIds) {
-    const richiesti = [...new Set([...tmdbIds].map(Number).filter(n => Number.isFinite(n) && n > 0))];
+async function risolviRiferimentiSemi(riferimenti, chiaviProfilo = null) {
+    const tipizzati = new Set();
+    const numerici = new Set();
+    for (const raw of riferimenti || []) {
+        if (eChiaveTipizzata(raw)) {
+            tipizzati.add(raw);
+        } else {
+            const n = Number(raw);
+            if (Number.isFinite(n) && n > 0) numerici.add(n);
+        }
+    }
+
     const mappa = new Map();
-    if (richiesti.length === 0) return mappa;
+    const chiaviNumeriche = new Map();
+    if (tipizzati.size === 0 && numerici.size === 0) {
+        return { mappa, chiaviNumeriche };
+    }
+
+    const perTmdb = indicaChiaviProfiloPerTmdb(chiaviProfilo);
+
+    // Per i numerici risolti direttamente dal profilo non serve interrogare l'indice.
+    const numericiDaIndice = [];
+    for (const tmdbId of numerici) {
+        const candidate = perTmdb.get(tmdbId);
+        if (candidate && candidate.size === 1) {
+            const chiave = [...candidate][0];
+            mappa.set(chiave, { tmdbId, medium: mediumDaChiave(chiave), key: chiave });
+            chiaviNumeriche.set(tmdbId, chiave);
+        } else if (candidate && candidate.size >= 2) {
+            const ordinate = [...candidate].sort();
+            throw richiestaNonValida(
+                `Seme ambiguo: ${tmdbId} è sia ${ordinate[0]} sia ${ordinate[1]}; usa la chiave tipizzata (${ordinate[1]}).`
+            );
+        } else {
+            numericiDaIndice.push(tmdbId);
+        }
+    }
+
+    if (tipizzati.size === 0 && numericiDaIndice.length === 0) {
+        return { mappa, chiaviNumeriche };
+    }
 
     let indice;
     try {
@@ -173,7 +258,24 @@ async function risolviSemiDaIndice(tmdbIds) {
         throw nonDisponibile("L'indice non è disponibile per validare i semi.");
     }
 
-    for (const tmdbId of richiesti) {
+    for (const chiave of tipizzati) {
+        const [prefisso, idStr] = chiave.split(':');
+        const tmdbId = Number(idStr);
+        let trovato;
+        try {
+            trovato = await indice.getById(tmdbId, prefisso);
+        } catch (_err) {
+            throw nonDisponibile("L'indice non è disponibile per validare i semi.");
+        }
+        if (!trovato) {
+            throw richiestaNonValida(
+                `Seme sconosciuto: ${chiave} non esiste nell'indice come ${etichettaMedium(prefisso)}.`
+            );
+        }
+        mappa.set(chiave, { tmdbId, medium: mediumDaChiave(chiave), key: chiave });
+    }
+
+    for (const tmdbId of numericiDaIndice) {
         let rigaFilm;
         let rigaSerie;
         try {
@@ -183,19 +285,31 @@ async function risolviSemiDaIndice(tmdbIds) {
             throw nonDisponibile("L'indice non è disponibile per validare i semi.");
         }
         if (rigaFilm) {
-            mappa.set(String(tmdbId), { tmdbId, medium: 'movie', key: `movie:${tmdbId}` });
+            const chiave = `movie:${tmdbId}`;
+            mappa.set(chiave, { tmdbId, medium: 'movie', key: chiave });
+            chiaviNumeriche.set(tmdbId, chiave);
         } else if (rigaSerie) {
-            mappa.set(String(tmdbId), { tmdbId, medium: 'series', key: `tv:${tmdbId}` });
+            const chiave = `tv:${tmdbId}`;
+            mappa.set(chiave, { tmdbId, medium: 'series', key: chiave });
+            chiaviNumeriche.set(tmdbId, chiave);
         } else {
             throw richiestaNonValida(`Seme sconosciuto: ${tmdbId} non esiste nell'indice.`);
         }
     }
+
+    return { mappa, chiaviNumeriche };
+}
+
+/** Wrapper che restituisce solo la mappa per chiave canonica. */
+async function risolviSemiDaIndice(riferimenti, chiaviProfilo = null) {
+    const { mappa } = await risolviRiferimentiSemi(riferimenti, chiaviProfilo);
     return mappa;
 }
 
 /**
- * Arricchisce la mappa dei semi con le chiavi già salvate nelle righe dell'istantanea viva:
- * le macro lavorano su quelle righe senza dover richiedere l'indice per ogni seme.
+ * Arricchisce la mappa dei semi con le chiavi già salvate nelle righe dell'istantanea viva,
+ * indicizzate per CHIAVE CANONICA (`movie:<id>` / `tv:<id>`) per evitare collisioni quando
+ * lo stesso tmdbId esiste sia come film sia come serie.
  */
 function mappaSemiDaRighe(righe) {
     const mappa = new Map();
@@ -206,7 +320,7 @@ function mappaSemiDaRighe(righe) {
             const tmdbId = Number(semi[i]);
             if (!Number.isFinite(tmdbId) || tmdbId <= 0) continue;
             const chiave = chiavi[i] || chiaveDaMedium(riga.medium, tmdbId);
-            mappa.set(String(tmdbId), {
+            mappa.set(chiave, {
                 tmdbId,
                 medium: mediumDaChiave(chiave),
                 key: chiave
@@ -220,9 +334,12 @@ module.exports = {
     raccoltaSemi,
     conteggiSemi,
     chiaveDaMedium,
+    eChiaveTipizzata,
+    etichettaMedium,
     mediumDaChiave,
     tmdbIdDaChiave,
     semiPerMotore,
+    risolviRiferimentiSemi,
     risolviSemiDaIndice,
     mappaSemiDaRighe
 };
