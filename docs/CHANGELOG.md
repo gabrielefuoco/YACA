@@ -4,6 +4,20 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### `medium` esplicito su semi, righe, cure, `/auth`, `/signals` e meta Tier 1 (24/12/2026)
+
+Chiusa la mappa `.scratch/medium-esplicito` (ticket 01–08): TMDB condivide gli id numerici fra film e serie (es. `1420` = *Breakfast on Pluto* film / *New Girl* serie), quindi l'API dell'agente ora trasporta il medium in modo esplicito senza cambiare il contratto di `POST /scaffali`.
+
+- **`GET /api/agent/v1/seeds`**: ogni voce di `semi` espone `medium` (`movie` | `series`) e `chiave` (`movie:<id>` | `tv:<id>`); nel ramo di fusione cross-medium di `raccoltaSemi`, `medium`, `chiave` e `sorgente` seguono il segnale vincente (`PRECEDENZA_SEGNALE`, poi `peso`, poi `at`) (`src/cura/semi.js`, `src/cura/letture.js`).
+- **`GET /api/agent/v1/rows` (e `/compile`, `/istantanee/:id/attiva`)**: esposto `semiChiavi` allineato per lunghezza e ordine a `semi`, con ripiego dichiarato `chiaveDaMedium` per le istantanee vecchie (`src/cura/istantanea.js`).
+- **`PUT /api/agent/v1/cure`**: ammessi semi tipizzati (`movie:<id>` | `tv:<id>`) accanto ai numeri in `riga.aggiungi.semi`, `riga.semi.aggiungi/togli`, `riga.separa.semi` e `riga.sposta.seme`. Precedenza per il numerico: unico seme del profilo ⇒ quello, entrambi ⇒ `400` «Seme ambiguo», altrimenti indice `movie` → `tv`, altrimenti `400`. Il seme tipizzato è autoritativo (nessun ripiego sull'altro medium). Duplicati controllati sulla chiave canonica (`400` dichiarato). `GET/PUT /cure` restituiscono le operazioni nella forma inviata; `idSepara` mantiene la formula storica per soli numeri e usa prefisso `v2|` su chiavi canoniche ordinate se almeno un seme è tipizzato (`src/cura/operazioni.js`, `src/cura/risoluzione.js`, `src/cura/semi.js`, `src/cura/cura.js`, `src/cura/compila.js`).
+- **`POST/DELETE /api/agent/v1/signals`**: accettano `tmdbId` come chiave tipizzata (`"tv:1420"`) o un campo `medium` esplicito (`movie` | `series` | `tv`), autoritativo sull'indice e sul `doc.type` aggiornato (la convivenza reale di due documenti `movie` e `tv` per lo stesso `tmdbId` richiede ancora la migrazione dell'indice di `WatchHistory`) (`src/library/signals.js`, `src/api/agent/index.js`).
+- **`POST /api/agent/v1/auth`**: `profiles[]` passa da `vistaProfilo` e restituisce `tipo` normalizzato e `attivo` booleano vero solo per il profilo attivo, senza seconde letture Mongo (`src/api/agent/index.js`, `src/profile/anagrafica.js`).
+- **Scheda meta Tier 1 e cache `meta_v3`**: `getDuckDbMetaDetails` valorizza `genres` (nomi), `runtime` (solo film, forma `"139m"`; omesso per le serie) e `trailers` (`[{ source, type: 'Trailer' }]` quando `trailer_key` è presente); il namespace della cache passa da `meta_v2` a `meta_v3` registrato in `src/cache/index.js` (`src/indice/duckDbProvider.js`, `src/stremio/meta.js`, `src/cache/index.js`).
+- **`rowId` del motore**: confermato il `400 richiesta_non_valida` dichiarato quando un'operazione nomina un `rowId` del motore scomparso dall'istantanea viva (nessuna modifica all'istantanea); il `rowId` del motore può cambiare fra compilazioni al variare del seme rappresentativo, quindi l'agente legge `GET /rows` prima di scrivere la cura (`tests/curaModulo.test.js`).
+
+Documentazione aggiornata in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md).
+
 ### Cura della home e API dell'agente esterno (ticket 07–22 di `cura-e-api`)
 
 **L'accesso.** `POST /api/agent/v1/auth` verifica la chiave Stremio contro Stremio, trova l'account (mai creato) e conia un **token proprietario** (in chiaro solo nella risposta; in `agenttokens` il `sha256`, con etichetta, ultimo uso a bassa frequenza, revoca). Il token viaggia come `Bearer` e `richiedeSessione` lo accetta accanto al cookie del frontend: un solo posto per l'identità. Tutto sotto `/api/agent/v1` vive dietro `AGENT_API=on` (spento ⇒ 404) (`src/api/agent/index.js`, `src/api/middleware/sessione.js`, `src/models/AgentToken.js`).
