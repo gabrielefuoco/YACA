@@ -1042,6 +1042,11 @@ def esegui_scaffali(
             "anime": bool(getattr(sh, "anime", False)),
             "solo_watchlist": bool(getattr(sh, "solo_watchlist", False)),
             "slot": int(sh.slot_position),
+            "seme_forte": (
+                int(sh.seme_forte)
+                if getattr(sh, "seme_forte", None) is not None
+                else None
+            ),
             "semi_rappresentativi": semi_rappresentativi_out,
             "semi_membri": semi_membri_out,
             "titoli": titoli_out,

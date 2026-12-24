@@ -441,6 +441,7 @@ def test_schema_risposta_esatto(sangam456_seeds):
         "anime",
         "solo_watchlist",
         "slot",
+        "seme_forte",
         "semi_rappresentativi",
         "semi_membri",
         "titoli",
@@ -463,6 +464,7 @@ def test_schema_risposta_esatto(sangam456_seeds):
         assert isinstance(sh["anime"], bool)
         assert isinstance(sh["solo_watchlist"], bool)
         assert isinstance(sh["slot"], int)
+        assert sh["seme_forte"] is None or isinstance(sh["seme_forte"], int)
         assert isinstance(sh["semi_rappresentativi"], list)
         assert isinstance(sh["semi_membri"], list)
         assert isinstance(sh["titoli"], list)

@@ -175,7 +175,9 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map(), c
     const prendiRiga = (rowId, op) => {
         const riga = righe.get(String(rowId));
         if (!riga) {
-            throw richiestaNonValida(`Riga sconosciuta per ${op.op}: ${rowId}.`);
+            throw richiestaNonValida(
+                `Riga sconosciuta per ${op.op}: ${rowId}. Rileggi GET /rows e riprova.`
+            );
         }
         return riga;
     };

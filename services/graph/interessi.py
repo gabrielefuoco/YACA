@@ -19,6 +19,7 @@ di un utente. Questo modulo implementa il clustering tramite Correlation Cluster
 from __future__ import annotations
 
 import collections
+import hashlib
 import json
 import math
 import os
@@ -410,6 +411,18 @@ ANIME_SHELF_THRESHOLD: float = 0.80
 # MODELLO DATI DELLO SCAFFALE
 # ==============================================================================
 
+def _catalog_id_stabile(semi_chiavi: Iterable[str], medium: str) -> str:
+    """Impronta stabile del cluster basata sull'insieme ordinato dei semi.
+
+    Non usa il seme rappresentativo: se un voto cambia i plays e promuove un altro
+    seme in cima, il `catalog_id` della riga resta identico finché il cluster esiste.
+    """
+    chiavi = sorted({str(k).strip() for k in semi_chiavi if str(k).strip()})
+    digest = hashlib.sha1(",".join(chiavi).encode("utf-8")).hexdigest()[:10]
+    med = "series" if medium in ("series", "tv") else "movie"
+    return f"yaca_{digest}_{med}"
+
+
 @dataclass
 class Shelf:
     """Rappresentazione di uno scaffale personale di interesse qualificato."""
@@ -436,6 +449,8 @@ class Shelf:
     dom_coll: int | None = field(default=None, repr=False)
     is_miniriga: bool = field(default=False, repr=False)
     solo_watchlist: bool = False
+    # Il seme rappresentativo resta metadato: non entra più nel `catalog_id` (ticket 01 handoff-v3).
+    seme_forte: int | None = None
     # IL TEMA DELLA RIGA (ticket 02-04 di `tema-prima`): le keyword rare condivise da almeno
     # meta' dei suoi semi, nell'ordine in cui il naming le sceglie (semi che la portano, idf).
     # Non e' un'etichetta: e' la PROVA. Il nome si forma da qui, e i titoli della camminata si
@@ -4734,7 +4749,7 @@ def clusters(
             top_key = engine.keys[top_row]
             top_tmdb_id = int(top_key.split(":")[1]) if ":" in top_key else top_row
 
-            catalog_id = f"yaca_{top_tmdb_id}_{m_type}"
+            catalog_id = _catalog_id_stabile((engine.keys[righe_arr[idx]] for idx in m_indices), m_type)
 
             # Dominant collection
             dom_coll = None
@@ -4808,6 +4823,7 @@ def clusters(
                 semi_membri=semi_membri,
                 anime=is_anime_side,
                 size=len(m_indices),
+                seme_forte=int(top_tmdb_id),
                 # Con età ignote (NaN) `min` restituirebbe NaN: si prende la più vecchia nota.
                 min_eta=min((float(eta_arr[idx]) for idx in m_indices if not math.isnan(float(eta_arr[idx]))), default=float("inf")),
                 matched_entry=matched_side,
@@ -4883,7 +4899,7 @@ def unisci_cluster_tassonomia_identici(
         top_r = righe_arr[top_s]
         top_k = chiavi[top_s]
         top_tid = int(top_k.split(":")[1]) if ":" in top_k else top_r
-        cat_id = f"yaca_{top_tid}_{m_med}"
+        cat_id = _catalog_id_stabile((chiavi[idx] for idx in capped_seeds), m_med)
 
         semi_rappresentativi = []
         for idx in capped_seeds[:3]:
@@ -4918,6 +4934,7 @@ def unisci_cluster_tassonomia_identici(
             semi_rappresentativi=semi_rappresentativi,
             semi_membri=semi_membri,
             size=len(capped_seeds),
+            seme_forte=int(top_tid),
             min_eta=min(eta_arr[idx] for idx in capped_seeds),
             matched_entry=sh_list[0].matched_entry,
             seeds_indices=capped_seeds,
@@ -6234,8 +6251,9 @@ def _scaffali_automatici(
                             **_voce, "plays": float(plays_arr[_m]),
                             **({"eta_giorni": _eta_v} if not math.isnan(_eta_v) else {}),
                         })
-                        if _cat_id is None and f"yaca_{_t_id}_{_med_i}" not in _cat_visti:
-                            _cat_id = f"yaca_{_t_id}_{_med_i}"
+                        # L'id del candidato ora viene calcolato sull'insieme ordinato dei semi (_cat_id_cand).
+                    _cat_id_cand = _catalog_id_stabile((chiavi[_m] for _m in _memb), _med_i)
+                    _cat_id = None if _cat_id_cand in _cat_visti else _cat_id_cand
                     if _cat_id is None:
                         if _bp.get("struct_col") is not None:
                             _debug_cluster("struct-scartato-catid", label=str(_bp.get("label")))
@@ -6244,11 +6262,13 @@ def _scaffali_automatici(
                     if _bp.get("struct_col") is not None:
                         _debug_cluster("struct-shelf", label=str(_bp.get("label")),
                                        cat=_cat_id, membri=len(_memb))
+                    _seme_forte_c = int(_rep_c[0]["tmdbId"]) if _rep_c else None
                     _sh_c = Shelf(
                         catalog_id=_cat_id,
                         nome="", nome_fonte="perche_hai_visto", confidenza=0.0, medium=_med_i,
                         semi_rappresentativi=_rep_c[:3], semi_membri=_mem_c,
                         size=len(_memb),
+                        seme_forte=_seme_forte_c,
                         min_eta=min((float(eta_arr[_m]) for _m in _memb
                                      if not math.isnan(float(eta_arr[_m]))), default=float("inf")),
                         matched_entry=None, seeds_indices=list(_memb),
@@ -7977,10 +7997,11 @@ def _scaffali_automatici(
                         **({"eta_giorni": _eta_v} if not math.isnan(_eta_v) else {}),
                     })
                 _sh = Shelf(
-                    catalog_id=f"yaca_{_mem[0]['tmdbId']}_{_m_g}",
+                    catalog_id=_catalog_id_stabile((chiavi[_i] for _i in _semi_g), _m_g),
                     nome="", nome_fonte="perche_hai_visto", confidenza=0.0, medium=_m_g,
                     semi_rappresentativi=_rep[:3], semi_membri=_mem,
                     size=len(_semi_g),
+                    seme_forte=int(_mem[0]["tmdbId"]) if _mem else None,
                     min_eta=min((float(eta_arr[i_]) for i_ in _semi_g
                                  if not math.isnan(float(eta_arr[i_]))), default=float("inf")),
                     matched_entry=None,
@@ -8136,7 +8157,7 @@ def _scaffali_automatici(
                     continue
             r_row = righe_arr[i]
             t_id = int(chiavi[i].split(":")[1]) if ":" in chiavi[i] else int(r_row)
-            cat_id = f"yaca_{t_id}_{m_type}"
+            cat_id = _catalog_id_stabile([chiavi[i]], m_type)
             if cat_id in seen_catalog_ids:
                 continue
             chiavi_mini_viste.add(chiavi[i])
@@ -8164,7 +8185,7 @@ def _scaffali_automatici(
                     "watched": "Perché hai visto",
                 }[tipo_f]
                 nome_mini = f"{prefisso_nome} {titolo_seme}"
-                cat_id = f"yaca_{t_id}_{m_type}"
+                cat_id = _catalog_id_stabile([chiavi[i]], m_type)
                 eta_val = float(eta_arr[i])
                 semi_rep = [{
                     "tmdbId": t_id,
@@ -8189,6 +8210,7 @@ def _scaffali_automatici(
                     semi_rappresentativi=semi_rep,
                     semi_membri=semi_mem,
                     size=1,
+                    seme_forte=int(t_id),
                     min_eta=eta_val if not math.isnan(eta_val) else float("inf"),
                     matched_entry=None,
                     seeds_indices=[i],
@@ -8634,6 +8656,7 @@ def _scaffali_automatici(
                     semi_rappresentativi=other_rep,
                     semi_membri=other_members,
                     size=len(other_indices),
+                    seme_forte=int(other_rep[0]["tmdbId"]) if other_rep else None,
                     min_eta=sh.min_eta,
                     matched_entry=sh.matched_entry,
                     seeds_indices=other_indices,
