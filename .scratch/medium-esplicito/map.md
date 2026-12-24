@@ -51,3 +51,20 @@ Copia locale nel repo così i worktree la vedono.
 - `services/graph/` (il motore è già tipizzato; nessuna modifica di contratto).
 - Frontend, LLM in YACA, dipendenze nuove.
 - La migrazione dell'indice di `WatchHistory` e il `catalog_id` stabile del motore.
+
+## Esito (24/12/2026)
+
+Tutti gli 8 ticket (`01`–`08`) sono `resolved` e integrati su `main`.
+
+- **Cosa è in `main`**:
+  - Ticket 01–03 (`7ff63fdd`, `737ada9b`, merge `fa0a4b61`): `GET /seeds` con `medium` e `chiave` coerenti (fusione cross-medium col segnale vincente), `GET /rows` / `POST /compile` / `POST /istantanee/:id/attiva` con `semiChiavi` allineate e ripiego `chiaveDaMedium`, `PUT /cure` con semi tipizzati (`movie:<id>`/`tv:<id>`), precedenza di risoluzione dichiarata, `400` su ambiguità/duplicato canonico/tipizzato assente, `idSepara` `v2|`, operazioni restituite nella forma inviata.
+  - Ticket 04 (`3de32cf4`): `getDuckDbMetaDetails` valorizza `genres` (nomi), `runtime` (solo film, `"139m"`) e `trailers`; namespace cache portato a `meta_v3` (registrato in `src/cache/index.js`).
+  - Ticket 05–06 (`22252f6b`): `POST /auth` restituisce `profiles[].tipo` normalizzato e `profiles[].attivo` booleano via `vistaProfilo`; `POST/DELETE /signals` accettano `tmdbId` tipizzato o `medium` esplicito autoritativo.
+  - Ticket 07 (`7dfe8f2b`, merge `83261542`): confermato il `400 richiesta_non_valida` dichiarato per `rowId` del motore scomparso dall'istantanea viva, con test dedicato in `tests/curaModulo.test.js`.
+  - Ticket 08 (questo commit): aggiornati `docs/CURA_AND_AGENT_API.md`, `docs/CHANGELOG.md`, questa mappa e il ticket 08.
+- **Come è stato verificato**:
+  - Test mirati sui ticket 01–07 (`tests/semiMedium.test.js`, `tests/curaModulo.test.js`, `tests/metaTier1Campi.test.js`, `tests/agentAuthTicket07.test.js`, `tests/agentSegnaliTicket18.test.js`, `tests/metaCacheNome.test.js`).
+  - Verifica automatica di tutti i link relativi e riferimenti `file:riga` in `docs/CURA_AND_AGENT_API.md` (`bad=0`) e presenza di tutti i campi nuovi (`medium`, `chiave`, `semiChiavi`, `attivo`, `genres`, `runtime`, `trailers`, `meta_v3`).
+- **Fuori dalla mappa (da decidere a parte)**:
+  - Identità stabile del `rowId` del motore (oggi `yaca_<seme rappresentativo>_<medium>` può cambiare tra compilazioni; richiede cambio `catalog_id` in Python e riconciliazione col manifest Stremio).
+  - Convivenza reale di `movie:<id>` e `tv:<id>` nella cronologia dello stesso profilo (richiede migrazione dell'indice unico `{ owner, context, tmdbId }` di `WatchHistory` aggiungendo `type`).
