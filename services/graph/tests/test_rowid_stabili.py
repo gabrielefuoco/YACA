@@ -102,3 +102,17 @@ def test_riga_dichiarata_mantiene_id_opaco():
     assert status == 200
     assert res["scaffali"][0]["catalog_id"] == "yaca_r_test_7_movie"
     assert res["scaffali"][0]["nome_fonte"] == "cura"
+
+
+def test_guardia_blueprint_mantiene_selezione_storica_con_id_hashati():
+    """La guardia anti-duplicato dei blueprint confronta `yaca_<seme_forte>_<medium>`,
+    non il `catalog_id` hashato: la selezione resta identica a prima del ticket 01
+    (niente «Cyberpunk · cupi» extra) mentre gli id pubblicati restano hash stabili.
+    """
+    semi = _semi_sintetici()
+    status, res = servizio.esegui_scaffali({"semi": semi, "n": 8})
+    assert status == 200
+    nomi = [sh["nome"] for sh in res["scaffali"]]
+    assert nomi == ["Neo-noir", "Animazione Pixar", "Sitcom"]
+    assert all(HASH_RE.match(sh["catalog_id"]) for sh in res["scaffali"])
+    assert all(sh["seme_forte"] is not None for sh in res["scaffali"])

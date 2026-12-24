@@ -6228,14 +6228,22 @@ def _scaffali_automatici(
 
                 # 6. i candidati diventano Shelf: stessi campi di una riga di cluster, piu' il
                 #    concetto e il qualificatore che la nomina e la guardia useranno.
-                _cat_visti = {str(sh.catalog_id) for sh in eligible_cands}
+                #    La guardia anti-duplicato usa la chiave storica basata sul seme
+                #    rappresentativo (`yaca_<seme_forte>_<medium>`), distinta dal `catalog_id`
+                #    hashato pubblicato (ticket 01 handoff-v3), così la selezione resta invariata.
+                _guardia_visti = {
+                    f"yaca_{int(sh.seme_forte)}_{sh.medium}"
+                    if sh.seme_forte is not None
+                    else str(sh.catalog_id)
+                    for sh in eligible_cands
+                }
                 _nuovi_c: list[Shelf] = []
                 for _bp in _bps:
                     _memb = list(_bp["members"])
                     _med_i = _bp["med"]
                     _rep_c: list[dict[str, Any]] = []
                     _mem_c: list[dict[str, Any]] = []
-                    _cat_id = None
+                    _guardia_id = None
                     for _m in _memb:
                         _r_s = int(righe_arr[_m])
                         _k_s = str(chiavi[_m])
@@ -6251,14 +6259,15 @@ def _scaffali_automatici(
                             **_voce, "plays": float(plays_arr[_m]),
                             **({"eta_giorni": _eta_v} if not math.isnan(_eta_v) else {}),
                         })
-                        # L'id del candidato ora viene calcolato sull'insieme ordinato dei semi (_cat_id_cand).
+                        if _guardia_id is None and f"yaca_{_t_id}_{_med_i}" not in _guardia_visti:
+                            _guardia_id = f"yaca_{_t_id}_{_med_i}"
                     _cat_id_cand = _catalog_id_stabile((chiavi[_m] for _m in _memb), _med_i)
-                    _cat_id = None if _cat_id_cand in _cat_visti else _cat_id_cand
-                    if _cat_id is None:
+                    if _guardia_id is None:
                         if _bp.get("struct_col") is not None:
                             _debug_cluster("struct-scartato-catid", label=str(_bp.get("label")))
                         continue
-                    _cat_visti.add(_cat_id)
+                    _guardia_visti.add(_guardia_id)
+                    _cat_id = _cat_id_cand
                     if _bp.get("struct_col") is not None:
                         _debug_cluster("struct-shelf", label=str(_bp.get("label")),
                                        cat=_cat_id, membri=len(_memb))
