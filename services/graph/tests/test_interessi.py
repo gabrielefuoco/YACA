@@ -817,10 +817,13 @@ def test_miniriga_isolato_loved_e_liked(monkeypatch):
     mini_loved = serviti[2]
     mini_liked = serviti[3]
 
+    from graph.interessi import _catalog_id_stabile
+
     assert mini_loved.nome == "Perché hai amato Film Amato Uno"
     assert mini_loved.nome_fonte == "perche_hai_visto"
     assert mini_loved.confidenza == 0.0
-    assert mini_loved.catalog_id == "yaca_108_movie"
+    assert mini_loved.catalog_id == _catalog_id_stabile(["movie:108"], "movie")
+    assert mini_loved.seme_forte == 108
     assert mini_loved.size == 1
     assert len(mini_loved.semi_membri) == 1
     assert mini_loved.semi_membri[0]["tmdbId"] == 108
@@ -831,7 +834,8 @@ def test_miniriga_isolato_loved_e_liked(monkeypatch):
     assert mini_liked.nome == "Perché ti è piaciuto Film Piaciuto Due"
     assert mini_liked.nome_fonte == "perche_hai_visto"
     assert mini_liked.confidenza == 0.0
-    assert mini_liked.catalog_id == "yaca_109_movie"
+    assert mini_liked.catalog_id == _catalog_id_stabile(["movie:109"], "movie")
+    assert mini_liked.seme_forte == 109
     assert len(mini_liked.titoli) <= int(P.MINIRIGHE_CAP)
     assert mini_liked.is_miniriga is True
 
