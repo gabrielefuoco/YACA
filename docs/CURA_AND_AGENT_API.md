@@ -356,15 +356,15 @@ oppure `AGENT_API` spento), `500 non_disponibile`.
 
 ### 4.4 `GET /api/agent/v1/seeds`
 
-I semi del profilo letti dalla porta della libreria (`src/library`), uno per `tmdbId`. Ogni
-seme riporta `tipo` e `peso` del segnale **più forte**, e `sorgente` è la provenienza di quello
-stesso segnale. I titoli sono risolti tramite l'indice esistente (`indice.getById`). Ordinati
-per forza del segnale (`PRECEDENZA_SEGNALE`), poi per `peso` decrescente, poi per `at`
-decrescente ([`src/cura/letture.js:137-182`](../src/cura/letture.js#L137-L182)).
-
-In caso di fusione cross-medium sullo stesso `tmdbId` ([`src/cura/semi.js:81-106`](../src/cura/semi.js#L81-L106)),
-vince il segnale più forte (in ordine: `PRECEDENZA_SEGNALE`, `peso`, `at`), e `medium`,
-`chiave` e `sorgente` seguono il segnale vincente.
+I semi del profilo letti dalla porta della libreria (`src/library`), **uno per chiave canonica**
+(`movie:<id>` / `tv:<id>`): un `tmdbId` che l'utente ha sia come film sia come serie dà **due**
+voci distinte — `movie:1420` e `tv:1420` — con i propri `medium`, `chiave` e `titolo`
+([`src/cura/semi.js:57-72`](../src/cura/semi.js#L57-L72), possibile perché l'indice di
+`WatchHistory` è per `(owner, context, tmdbId, type)`, §4.11). Ogni seme riporta `tipo` e `peso`
+del segnale **più forte**, e `sorgente` è la provenienza di quello stesso segnale. I titoli sono
+risolti tramite l'indice esistente (`indice.getById`). Ordinati per forza del segnale
+(`PRECEDENZA_SEGNALE`), poi per `peso` decrescente, poi per `at` decrescente
+([`src/cura/letture.js:137-182`](../src/cura/letture.js#L137-L182)).
 
 **Query**: `profileId?` (string).
 
@@ -973,7 +973,7 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
 |---|---|---|
 | `versioni` | object | `{ artefatto, ricetta, istantanea? }` (`istantanea` solo se c'è una viva) |
 | `profilo` | object | `{ id, nome, tipo, attivo }` del profilo interrogato (`tipo` ∈ `generale \| anime \| bambini`) |
-| `semi` | object | `{ totale, loved, liked, watched, libreria }`. Ogni seme conta **una volta**, per il suo segnale **più forte** (`conteggiSemi`, [`src/cura/semi.js:114-124`](../src/cura/semi.js#L114-L124)) |
+| `semi` | object | `{ totale, loved, liked, watched, libreria }`. Ogni seme **canonico** (`movie:<id>` / `tv:<id>`) conta **una volta**, per il suo segnale **più forte** — quindi `movie:1420` e `tv:1420` sono due (`conteggiSemi`, [`src/cura/semi.js:119-129`](../src/cura/semi.js#L119-L129)) |
 | `righe` | array | Righe dell'istantanea viva (vuoto se non esiste): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
 | `cura` | object | `{ versione, operazioni, aggiornataIl }`, dove `operazioni` è il **numero** di operazioni nella cura salvata |
 | `compilata` | object \| null | Ultimo tentativo di compilazione (`{ il, durataMs, esito, errore? }`). Se l'ultimo tentativo è fallito riporta `esito: 'errore'` e `errore: { code, message }`, mentre `righe` continua a mostrare l'istantanea viva precedente. `null` se mai compilato |
