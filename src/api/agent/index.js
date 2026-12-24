@@ -21,7 +21,7 @@ const { stremioClient } = require('../../stremio/client');
 const { trovaAccountPerEmailOAuthKey } = require('../../configurazione');
 const AddonConfig = require('../../models/AddonConfig');
 const AgentToken = require('../../models/AgentToken');
-const { risolviProfiloAttivo, profiliDi, contestoDi } = require('../../profile');
+const { risolviProfiloAttivo, profiliDi, contestoDi, vistaProfilo } = require('../../profile');
 const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/sessione');
 const cura = require('../../cura');
 const library = require('../../library');
@@ -130,11 +130,16 @@ async function authHandler(req, res) {
         const addonConfig = account.addonUuid
             ? await AddonConfig.findOne({ uuid: account.addonUuid }).lean()
             : null;
-        const profiles = (addonConfig?.profiles || []).map(p => ({
+        const grezzi = (addonConfig?.profiles || []).map(p => ({
             ...p,
             id: p.id || p._id?.toString()
         }));
-        const activeProfileId = risolviProfiloAttivo({ addonConfig, profiles });
+        const activeProfileId = risolviProfiloAttivo({ addonConfig, profiles: grezzi });
+        // Riusa la forma di `elencaProfili` senza rileggere Mongo: `tipo` normalizzato e `attivo`.
+        const profiles = grezzi.map(p => ({
+            ...vistaProfilo(p),
+            attivo: String(p.id) === String(activeProfileId)
+        }));
 
         const token = crypto.randomBytes(32).toString('base64url');
         await AgentToken.create({
@@ -318,6 +323,7 @@ async function segnaliPostHandler(req, res) {
         userId: req.utenteId,
         profileId: String(profilo.id),
         tmdbId: corpo.tmdbId,
+        medium: corpo.medium,
         tipo: corpo.tipo,
         at: corpo.at
     });
@@ -333,6 +339,7 @@ async function segnaliDeleteHandler(req, res) {
         userId: req.utenteId,
         profileId: String(profilo.id),
         tmdbId: query.tmdbId,
+        medium: query.medium,
         tipo: query.tipo
     });
 }

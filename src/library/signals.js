@@ -115,17 +115,108 @@ function validaAt(at) {
 }
 
 /**
+ * Normalizza un campo `medium` esplicito nel tipo di `WatchHistory` (`movie` | `tv`).
+ * Assente ⇒ `null`; valore sconosciuto ⇒ 400 `richiesta_non_valida`.
+ *
+ * @param {string|null|undefined} medium
+ * @returns {'movie'|'tv'|null}
+ */
+function validaMediumEsplicito(medium) {
+    if (medium === undefined || medium === null || medium === '') return null;
+    if (typeof medium !== 'string') {
+        throw new ErroreSegnale('richiesta_non_valida', 'medium non valido: ammessi movie, series.');
+    }
+    const pulito = medium.trim().toLowerCase();
+    if (pulito === 'movie') return 'movie';
+    if (pulito === 'series' || pulito === 'tv') return 'tv';
+    throw new ErroreSegnale('richiesta_non_valida', 'medium non valido: ammessi movie, series.');
+}
+
+/**
+ * Estrae `{ id, type }` da `tmdbId` (intero/cifre oppure chiave canonica `movie:<id>`/`tv:<id>`)
+ * e dall'eventuale campo `medium` esplicito.
+ *
+ * Se il chiamante dichiara il medium (via chiave tipizzata o `medium`), quel medium è
+ * autoritativo: niente ripiego sull'altro medium. Se entrambi sono presenti e discordano,
+ * è 400 `richiesta_non_valida`.
+ *
+ * @param {number|string} tmdbId
+ * @param {string|null|undefined} medium
+ * @returns {{id: number, typeEsplicito: 'movie'|'tv'|null}}
+ */
+function parseSemeSegnale(tmdbId, medium) {
+    const mediumDaCampo = validaMediumEsplicito(medium);
+    let id = null;
+    let mediumDaChiave = null;
+
+    if (typeof tmdbId === 'string') {
+        const s = tmdbId.trim();
+        if (/^(movie|tv):[1-9]\d*$/.test(s)) {
+            const [prefisso, numStr] = s.split(':');
+            mediumDaChiave = prefisso === 'tv' ? 'tv' : 'movie';
+            id = Number(numStr);
+        } else if (/^[1-9]\d*$/.test(s)) {
+            id = Number(s);
+        } else if (s.includes(':')) {
+            throw new ErroreSegnale(
+                'richiesta_non_valida',
+                `tmdbId non valido (${s}): formato atteso movie:<id> o tv:<id> in minuscolo.`
+            );
+        } else {
+            id = validaTmdbId(tmdbId);
+        }
+    } else {
+        id = validaTmdbId(tmdbId);
+    }
+
+    if (!Number.isInteger(id) || id <= 0) {
+        throw new ErroreSegnale('richiesta_non_valida', 'tmdbId non valido: serve un intero positivo.');
+    }
+
+    if (mediumDaChiave && mediumDaCampo && mediumDaChiave !== mediumDaCampo) {
+        throw new ErroreSegnale(
+            'richiesta_non_valida',
+            `Conflitto tra tmdbId (${tmdbId}) e medium (${medium}).`
+        );
+    }
+
+    return { id, typeEsplicito: mediumDaChiave || mediumDaCampo };
+}
+
+/**
  * Il medium (`movie` | `tv`) di un tmdbId, chiesto all'indice esistente.
  *
  * Perché serve: `semiDi` separa i semi per medium (`doc.type`), e senza il medium giusto un
- * segnale su una serie finirebbe fra i film. Se l'indice non risponde (o non conosce il
- * titolo) si ripiega su `movie`: il fatto resta scritto, il medium si corregge al primo
- * sync che lo dichiara.
+ * segnale su una serie finirebbe fra i film. Se `typeEsplicito` è dichiarato (chiave tipizzata
+ * o campo `medium`), la verifica sull'indice è autoritativa per quel solo medium — nessun
+ * ripiego silenzioso sull'altro. Altrimenti si mantiene la ricerca `movie` → `tv` come oggi.
  *
  * @param {number} tmdbId
+ * @param {'movie'|'tv'|null} [typeEsplicito=null]
  * @returns {Promise<'movie'|'tv'>}
  */
-async function mediumDaIndice(tmdbId) {
+async function mediumDaIndice(tmdbId, typeEsplicito = null) {
+    if (typeEsplicito) {
+        const etichetta = typeEsplicito === 'tv' ? 'serie' : 'film';
+        const chiave = `${typeEsplicito}:${tmdbId}`;
+        let indice = null;
+        try {
+            indice = require('../indice');
+        } catch (_err) {
+            indice = null;
+        }
+        if (indice && typeof indice.getById === 'function') {
+            const trovato = await indice.getById(tmdbId, typeEsplicito);
+            if (!trovato) {
+                throw new ErroreSegnale(
+                    'richiesta_non_valida',
+                    `Seme sconosciuto: ${chiave} non esiste nell'indice come ${etichetta}.`
+                );
+            }
+        }
+        return typeEsplicito;
+    }
+
     try {
         const indice = require('../indice');
         if (!indice || typeof indice.getById !== 'function') return 'movie';
@@ -169,12 +260,12 @@ function unisciSegnaleAgente(signals, { tipo, at }) {
 /**
  * Scrive (o promuove) un segnale dell'agente nella cronologia del profilo.
  *
- * @param {{userId: string, profileId?: string, tmdbId: number|string, tipo: string, at?: string|Date}} params
+ * @param {{userId: string, profileId?: string, tmdbId: number|string, medium?: string, tipo: string, at?: string|Date}} params
  * @returns {Promise<{profileId: string, tmdbId: number, tipo: string, source: 'agent', at: string|null}>}
  */
-async function scriviSegnaleAgente({ userId, profileId, tmdbId, tipo, at } = {}) {
+async function scriviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo, at } = {}) {
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui scrivere il segnale.");
-    const id = validaTmdbId(tmdbId);
+    const { id, typeEsplicito } = parseSemeSegnale(tmdbId, medium);
     const tipoPulito = validaTipo(tipo);
     const quando = validaAt(at);
 
@@ -182,6 +273,10 @@ async function scriviSegnaleAgente({ userId, profileId, tmdbId, tipo, at } = {})
     if (!HistoryModel || typeof HistoryModel.findOne !== 'function') {
         throw new ErroreSegnale('non_disponibile', 'Cronologia non disponibile.');
     }
+
+    // Se il medium è dichiarato esplicitamente, la verifica sull'indice è autoritativa e precede
+    // la scrittura: niente documenti creati o alterati per un seme inesistente in quel medium.
+    const tipoRisolto = typeEsplicito ? await mediumDaIndice(id, typeEsplicito) : null;
 
     const context = contestoCronologia(profileId);
     const filtro = { owner: userId, context, tmdbId: id };
@@ -191,11 +286,14 @@ async function scriviSegnaleAgente({ userId, profileId, tmdbId, tipo, at } = {})
     const set = { signals };
     if (!esistente) {
         // Un documento nuovo nasce con il minimo che lo schema impone: il tipo lo dichiara
-        // l'indice, la data di inserimento non è una data di visione (`semiDi` la riconosce
-        // perché coincide con `createdAt` e la scarta).
-        set.type = await mediumDaIndice(id);
+        // l'indice (o la chiave tipizzata), la data di inserimento non è una data di visione
+        // (`semiDi` la riconosce perché coincide con `createdAt` e la scarta).
+        set.type = tipoRisolto || await mediumDaIndice(id);
         set.source = SORGENTE_AGENTE;
         set.lastWatchedAt = quando || new Date();
+    } else if (tipoRisolto && esistente.type !== tipoRisolto) {
+        // La chiave tipizzata è autoritativa anche sull'aggiornamento del documento unico per tmdbId.
+        set.type = tipoRisolto;
     }
     await HistoryModel.updateOne(filtro, { $set: set }, { upsert: true });
 
@@ -212,12 +310,12 @@ async function scriviSegnaleAgente({ userId, profileId, tmdbId, tipo, at } = {})
  * (`semiDi`), e il titolo risorgerebbe come `watched`. Un documento che c'era già (Stremio)
  * invece resta com'era.
  *
- * @param {{userId: string, profileId?: string, tmdbId: number|string, tipo: string}} params
+ * @param {{userId: string, profileId?: string, tmdbId: number|string, medium?: string, tipo: string}} params
  * @returns {Promise<{profileId: string, tmdbId: number, tipo: string, rimosso: boolean}>}
  */
-async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, tipo } = {}) {
+async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo } = {}) {
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui rimuovere il segnale.");
-    const id = validaTmdbId(tmdbId);
+    const { id, typeEsplicito } = parseSemeSegnale(tmdbId, medium);
     const tipoPulito = validaTipo(tipo);
 
     const HistoryModel = getHistoryModel();
@@ -231,6 +329,9 @@ async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, tipo } = {}) {
 
     const esistente = await HistoryModel.findOne(filtro).lean();
     if (!esistente) return esito;
+    // Se il chiamante dichiara esplicitamente un medium diverso dal documento trovato, non si
+    // cancella per errore il segnale dell'altro medium.
+    if (typeEsplicito && esistente.type && esistente.type !== typeEsplicito) return esito;
 
     const signals = Array.isArray(esistente.signals) ? esistente.signals : [];
     const restanti = signals.filter(

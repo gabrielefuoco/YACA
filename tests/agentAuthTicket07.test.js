@@ -28,9 +28,17 @@ jest.mock('../src/models/AgentToken', () => ({
     findOne: jest.fn(),
     updateOne: jest.fn()
 }));
-jest.mock('../src/profile', () => ({
-    risolviProfiloAttivo: jest.fn(({ addonConfig }) => addonConfig?.config?.activeProfileId || 'global')
-}));
+jest.mock('../src/profile', () => {
+    const { tipoDiProfilo } = require('../src/profile/tipo');
+    return {
+        risolviProfiloAttivo: jest.fn(({ addonConfig }) => addonConfig?.config?.activeProfileId || 'global'),
+        vistaProfilo: jest.fn((profilo) => ({
+            ...profilo,
+            id: String(profilo.id),
+            tipo: tipoDiProfilo(profilo)
+        }))
+    };
+});
 
 const { stremioClient } = require('../src/stremio/client');
 const UserAccount = require('../src/models/UserAccount');
@@ -125,7 +133,9 @@ describe('POST /api/agent/v1/auth', () => {
         expect(typeof res.body.token).toBe('string');
         expect(res.body.token.length).toBeGreaterThanOrEqual(40);
         expect(res.body.userId).toBe('utente-a');
-        expect(res.body.profiles).toEqual([{ id: 'global', name: 'Generale' }]);
+        expect(res.body.profiles).toEqual([
+            { id: 'global', name: 'Generale', tipo: 'generale', attivo: true }
+        ]);
         expect(res.body.activeProfileId).toBe('global');
 
         // La chiave è stata verificata contro Stremio, non solo presa per buona.
@@ -200,6 +210,32 @@ describe('POST /api/agent/v1/auth', () => {
         expect(res.status).toBe(503);
         expect(res.body.error.code).toBe('motore_giu');
         expect(AgentToken.create).not.toHaveBeenCalled();
+    });
+
+    test('due profili, attivo il secondo ⇒ profiles[].attivo true solo sul secondo e tipo normalizzato', async () => {
+        AddonConfig.findOne.mockReturnValueOnce({
+            lean: jest.fn().mockResolvedValue({
+                uuid: 'uuid-a',
+                profiles: [
+                    { id: 'p1', name: 'Casa' },
+                    { id: 'p2', name: 'Anime', tipo: 'anime' }
+                ],
+                config: { activeProfileId: 'p2' }
+            })
+        });
+
+        const res = await richiesta('POST', '/api/agent/v1/auth', {
+            stremioAuthKey: 'chiave-stremio-vera'
+        });
+
+        expect(res.status).toBe(200);
+        expect(res.body.activeProfileId).toBe('p2');
+        expect(res.body.profiles).toEqual([
+            { id: 'p1', name: 'Casa', tipo: 'generale', attivo: false },
+            { id: 'p2', name: 'Anime', tipo: 'anime', attivo: true }
+        ]);
+        // Nessuna seconda lettura di Mongo: l'anagrafica esce dallo stesso `AddonConfig`.
+        expect(AddonConfig.findOne).toHaveBeenCalledTimes(1);
     });
 
     test('AGENT_API spento ⇒ 404, come se la rotta non esistesse', async () => {
