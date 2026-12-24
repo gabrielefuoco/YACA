@@ -328,6 +328,7 @@ module.exports = {
     NOMI_TIPI,
     ProfiloNonValidoError,
     ProfiloNonTrovatoError,
+    vistaProfilo,
     elencaProfili,
     creaProfilo,
     rinominaProfilo,

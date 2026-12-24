@@ -481,6 +481,18 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
         const d = item.release_date || item.first_air_date || item.last_air_date || '';
         const dateStr = d instanceof Date ? d.toISOString() : String(d || '');
 
+        const genres = parsedGenres
+            .map(g => (g && typeof g === 'object' ? (g.name || g.id) : g))
+            .filter(Boolean);
+        // DuckDB restituisce le colonne numeriche come BigInt: normalizziamo prima del confronto.
+        const runtimeMin = sanitizeBigInt(item.runtime);
+        // Per le serie `runtime` è omesso (nel parquet è la durata singolo episodio/film);
+        // per i film usiamo la stessa forma `${min}m` del ramo TMDB API (`metaRuntime`).
+        const runtime = isMovie && runtimeMin > 0 ? `${runtimeMin}m` : undefined;
+        const trailers = item.trailer_key
+            ? [{ source: item.trailer_key, type: 'Trailer' }]
+            : undefined;
+
         const metaObj = {
             id: `tmdb:${item.id}`,
             _tmdbId: sanitizeBigInt(item.id),
@@ -495,6 +507,9 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
             imdbRating: item.vote_average ? Number(item.vote_average).toFixed(1) : undefined,
             popularity: sanitizeBigInt(item.popularity) || 0,
             genre_ids: parsedGenres.map(g => (g && typeof g === 'object' ? g.id : g)),
+            genres,
+            ...(runtime ? { runtime } : {}),
+            ...(trailers ? { trailers } : {}),
             behaviorHints: isMovie ? { defaultVideoId: item.imdb_id || `tmdb:${item.id}` } : { hasScheduledVideos: true },
             rawTMDB
         };

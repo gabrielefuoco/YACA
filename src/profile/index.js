@@ -113,6 +113,7 @@ module.exports = {
     selectedPresetsDi,
 
     // Comandi anagrafica profili (ticket 04)
+    vistaProfilo: anagrafica.vistaProfilo,
     elencaProfili: anagrafica.elencaProfili,
     creaProfilo: anagrafica.creaProfilo,
     rinominaProfilo: anagrafica.rinominaProfilo,

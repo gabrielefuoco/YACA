@@ -188,6 +188,9 @@ jest.mock('../src/indice', () => ({
         const n = Number(id);
         if (n === 1396 && type === 'tv') return { id: n, name: 'Serie 1396' };
         if (n === 550 && type === 'movie') return { id: n, title: 'Film 550' };
+        // Caso reale (TMDB id condiviso): 1420 esiste sia come film sia come serie.
+        if (n === 1420 && type === 'movie') return { id: n, title: 'Breakfast on Pluto' };
+        if (n === 1420 && type === 'tv') return { id: n, name: 'New Girl' };
         return null;
     }),
     resolveImdbIds: jest.fn(async () => ({}))
@@ -571,5 +574,102 @@ describe('Ticket 22 — la sorgente del seme nelle letture, e una scala di prece
         const conIlVecchioNome = sorgenti.filter(f => fs.readFileSync(f, 'utf8').includes('STREMIO_SIGNAL_PRECEDENCE'));
         expect(conIlVecchioNome).toEqual([]);
         expect(library.PRECEDENZA_SEGNALE).toEqual({ loved: 4, liked: 3, watched: 2, library: 1, negative: 0 });
+    });
+});
+
+describe('Ticket 06 — /signals accetta seme tipizzato (tv:1420 / medium esplicito)', () => {
+    test('tv:1420 crea il documento con type tv anche se esiste il film 1420 nell\'indice', async () => {
+        const risposta = await postSegnale({
+            profileId: 'p_a',
+            tmdbId: 'tv:1420',
+            tipo: 'loved',
+            at: '2026-12-20T18:30:00.000Z'
+        });
+
+        expect(risposta.status).toBe(200);
+        expect(risposta.body).toMatchObject({ profileId: 'p_a', tmdbId: 1420, tipo: 'loved', source: 'agent' });
+
+        expect(WatchHistory.__store).toHaveLength(1);
+        expect(WatchHistory.__store[0].type).toBe('tv');
+
+        const series = await semi('p_a', 'series');
+        const movies = await semi('p_a', 'movie');
+        expect(series.tipi.get('1420')).toBe('loved');
+        expect(movies.seeds.has('1420')).toBe(false);
+    });
+
+    test('medium esplicito series aggiorna anche un documento esistente con type movie', async () => {
+        WatchHistory.__store.push({
+            owner: 'utente-a',
+            context: 'p_a',
+            tmdbId: 1420,
+            type: 'movie',
+            source: 'agent',
+            signals: [{ type: 'watched', source: 'agent', at: new Date('2026-12-01T10:00:00.000Z') }],
+            lastWatchedAt: new Date('2026-12-01T10:00:00.000Z'),
+            createdAt: new Date('2026-12-01T10:00:00.000Z')
+        });
+
+        const risposta = await postSegnale({
+            profileId: 'p_a',
+            tmdbId: 1420,
+            medium: 'series',
+            tipo: 'loved'
+        });
+
+        expect(risposta.status).toBe(200);
+        expect(WatchHistory.__store[0].type).toBe('tv');
+        expect((await semi('p_a', 'series')).tipi.get('1420')).toBe('loved');
+    });
+
+    test('chiave tipizzata inesistente in quel medium ⇒ 400 senza ripiego sull\'altro medium', async () => {
+        // 550 esiste solo come film, non come serie.
+        const risposta = await postSegnale({
+            profileId: 'p_a',
+            tmdbId: 'tv:550',
+            tipo: 'liked'
+        });
+
+        expect(risposta.status).toBe(400);
+        expect(risposta.body.error.code).toBe('richiesta_non_valida');
+        expect(risposta.body.error.message).toContain('tv:550');
+        expect(risposta.body.error.message).toContain('serie');
+        expect(WatchHistory.__store).toHaveLength(0);
+    });
+
+    test('conflitto fra chiave tipizzata e medium esplicito, o formato errato ⇒ 400', async () => {
+        const conflitto = await postSegnale({
+            profileId: 'p_a',
+            tmdbId: 'tv:1420',
+            medium: 'movie',
+            tipo: 'liked'
+        });
+        expect(conflitto.status).toBe(400);
+        expect(conflitto.body.error.code).toBe('richiesta_non_valida');
+
+        const malformato = await postSegnale({
+            profileId: 'p_a',
+            tmdbId: 'series:1420',
+            tipo: 'liked'
+        });
+        expect(malformato.status).toBe(400);
+        expect(malformato.body.error.code).toBe('richiesta_non_valida');
+        expect(WatchHistory.__store).toHaveLength(0);
+    });
+
+    test('DELETE /signals con chiave tipizzata è coerente col medium del documento', async () => {
+        await postSegnale({ profileId: 'p_a', tmdbId: 'tv:1420', tipo: 'loved' });
+
+        // Medium opposto: non cancella il segnale della serie.
+        const wrong = await deleteSegnale('tmdbId=movie:1420&tipo=loved&profileId=p_a');
+        expect(wrong.status).toBe(200);
+        expect(wrong.body.rimosso).toBe(false);
+        expect(WatchHistory.__store).toHaveLength(1);
+
+        // Medium giusto: rimuove il segnale e il documento creato dall'agente.
+        const ok = await deleteSegnale('tmdbId=tv:1420&tipo=loved&profileId=p_a');
+        expect(ok.status).toBe(200);
+        expect(ok.body.rimosso).toBe(true);
+        expect(WatchHistory.__store).toHaveLength(0);
     });
 });

@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -25,3 +25,10 @@ mentre `GET /api/profilo/profili` sì. Specifica in
 ## Come si verifica
 
 Test: `profiles[].attivo` booleano, `profiles[].tipo` fra `generale|anime|bambini`, uno solo `true`.
+
+## Esito
+
+- `src/profile/anagrafica.js` e `src/profile/index.js`: esportata `vistaProfilo`.
+- `src/api/agent/index.js` (`authHandler`): i `profiles` della risposta passano da `vistaProfilo(p)` (che normalizza `id` stringa e `tipo`) più `attivo: String(p.id) === String(activeProfileId)`, senza seconde letture su Mongo (`addonConfig` già letto).
+- `tests/agentAuthTicket07.test.js`: aggiornato il mock di `../src/profile` con `vistaProfilo` e aggiunto caso con due profili dove il secondo è attivo (verifica anche `AddonConfig.findOne` chiamato una sola volta).
+- Nessun file in `docs/` toccato (rimandato al ticket 08).

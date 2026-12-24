@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -31,3 +31,14 @@ una serie con `tmdbId` condiviso (`1420`) finisce sul documento del film. Stessa
 ## Come si verifica
 
 `npx jest` verde + il test nuovo.
+
+## Esito
+
+- `src/library/signals.js`: introdotti `validaMediumEsplicito` e `parseSemeSegnale` per accettare sia chiavi tipizzate (`movie:<id>` / `tv:<id>`, minuscolo) sia `medium` esplicito (`movie` | `series` | `tv`); conflitto tra chiave e `medium` o formato errato ⇒ `400 richiesta_non_valida`.
+- `mediumDaIndice(tmdbId, typeEsplicito)`: con medium esplicito la verifica sull'indice è autoritativa per quel solo medium (se assente ⇒ `400 richiesta_non_valida` che nomina chiave e medium, senza ripiego sull'altro); senza medium esplicito resta la ricerca `movie` → `tv` come prima.
+- `scriviSegnaleAgente`: imposta `set.type = tipoRisolto` anche in aggiornamento se il chiamante ha dichiarato un medium esplicito e il documento esistente aveva un `type` diverso.
+- `rimuoviSegnaleAgente`: accetta chiave tipizzata / `medium` esplicito e non cancella un documento di un medium diverso da quello dichiarato.
+- `src/api/agent/index.js`: `segnaliPostHandler` e `segnaliDeleteHandler` inoltrano `medium`.
+- `WatchHistory.js` non modificato (indice unico `{owner, context, tmdbId}` fuori perimetro).
+- Test aggiunti in `tests/agentSegnaliTicket18.test.js` (`1420` presente sia come film sia come serie nell'indice): `tv:1420`, `medium: 'series'` su documento `movie` esistente, chiave inesistente in quel medium (`400`), conflitto / formato errato (`400`), `DELETE` coerente col medium.
+- Nessun file in `docs/` toccato (rimandato al ticket 08).

@@ -830,6 +830,28 @@ describe('Le macro della cura si risolvono in gruppi dichiarati (ticket 12)', ()
         expect(comp.status).toBe(200);
         expect(graphClient.scaffali.mock.calls[0][0]).not.toHaveProperty('gruppi');
     });
+
+    test('rowId del motore scomparso dall\'istantanea viva ⇒ 400 dichiarato e istantanea intatta', async () => {
+        const comp = await compilaPer();
+        expect(comp.status).toBe(200);
+        const vivaPrima = Istantanea.__store.find(s => s.viva);
+        const rowsPrima = await richiesta('GET', '/api/agent/v1/rows');
+
+        const res = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.rinomina', rowId: 'yaca_999999_movie', nome: 'Nuovo nome' }]
+        });
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('richiesta_non_valida');
+        expect(res.body.error.message).toContain('yaca_999999_movie');
+
+        // Nessuna cura scritta e l'istantanea viva precedente resta identica.
+        expect(Cura.__store).toHaveLength(0);
+        const vivaDopo = Istantanea.__store.find(s => s.viva);
+        expect(vivaDopo.id).toBe(vivaPrima.id);
+        const rowsDopo = await richiesta('GET', '/api/agent/v1/rows');
+        expect(rowsDopo.body.righe).toEqual(rowsPrima.body.righe);
+    });
 });
 
 describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticket 02, 03)', () => {

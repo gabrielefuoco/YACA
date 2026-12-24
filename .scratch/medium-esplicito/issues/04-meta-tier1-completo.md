@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -32,3 +32,13 @@ copia su `metaObj`. Specifica in [`handoff-medium.md`](../handoff-medium.md) §5
 ## Come si verifica
 
 `npx jest` verde + i test nuovi; `/meta/movie/tmdb:movie:329865.json` (con l'app) espone i tre campi.
+
+## Esito
+
+- `src/indice/duckDbProvider.js` (`getDuckDbMetaDetails`): valorizzati su `metaObj` `genres` (nomi filtrati da `parsedGenres`), `runtime` (per i soli film, `` `${runtimeMin}m` `` con `sanitizeBigInt(item.runtime) > 0`; omesso per le serie perché la colonna nel parquet è la durata del singolo episodio/film e non la durata complessiva) e `trailers` (`[{ source: item.trailer_key, type: 'Trailer' }]` quando `item.trailer_key` è presente).
+- `src/stremio/meta.js`: bump namespace cache `meta_v2` → `meta_v3`.
+- `src/cache/index.js`: registrato `meta_v3` come nome di prima classe accanto a `meta_v2` (stessa istanza `finalMetaCache` e chiave leggibile `meta_v3_<id>_<mediaType>`), evitando la ricaduta nel ramo `default` con hash md5.
+- Aggiornati alla nuova chiave `meta_v3_*`: `tests/metaHandlerCacheImmutability.test.js`, `tests/metaHandlerEpisodeIds.test.js`, `tests/metaHandlerSeriesVideoOrder.test.js`, e aggiunto caso `meta_v3` in `tests/metaCacheNome.test.js`.
+- Ramo TMDB API e comportamento con `AGENT_API` spento invariati.
+- Test aggiunto: `tests/metaTier1Campi.test.js` (film con `genres` JSON / `runtime` / `trailer_key`, film con `runtime` `BigInt` senza trailer, serie con `runtime` omesso, e `metaHandler` con cache fredda che interroga `meta_v3`).
+- Nessun file in `docs/` toccato (rimandato al ticket 08).
