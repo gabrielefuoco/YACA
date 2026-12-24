@@ -448,8 +448,8 @@ async function metaHandler(args, userConfig) {
 
             if (tmdbId) {
                 const metaDesc = {
-                    // Namespace dedicato nella cache schede (non riusa le voci della generazione precedente).
-                    nome: 'meta_v2',
+                    // Namespace dedicato nella cache schede (bump v3: meta Tier 1 con genres, runtime, trailers).
+                    nome: 'meta_v3',
                     dipendenze: {
                         varia: { id: tmdbId, type }
                     },

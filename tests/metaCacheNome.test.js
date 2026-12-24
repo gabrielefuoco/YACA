@@ -38,6 +38,17 @@ describe('cache: il nome meta_v2', () => {
         expect(serie.ttl).toBe(6 * 60 * 60 * 1000);
     });
 
+    test('meta_v3 ha chiave leggibile e usa l\'istanza dedicata alle schede', () => {
+        const d = deriva({
+            nome: 'meta_v3',
+            dipendenze: { varia: { id: 'tmdb:329865', type: 'movie' } }
+        });
+
+        expect(d.chiave).toBe('meta_v3_329865_movie');
+        expect(d.instance.namespace).toBe('final_meta_cache');
+        expect(d.ttl).toBe(14 * 24 * 60 * 60 * 1000);
+    });
+
     test('meta e final_meta mantengono la chiave originale invariata', () => {
         const m = deriva({ nome: 'meta', dipendenze: { varia: { id: '46296', type: 'series' } } });
         const fm = deriva({ nome: 'final_meta', dipendenze: { varia: { tmdbId: '603', type: 'movie' } } });

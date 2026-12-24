@@ -29,6 +29,7 @@ function getCacheInstanceForNome(nome) {
             return cacheInstances.catalogRequestCache;
         case 'meta':
         case 'meta_v2':
+        case 'meta_v3':
         case 'final_meta':
             return finalMetaCache;
         default:
@@ -239,13 +240,14 @@ function deriva(descrizione) {
             break;
         }
 
-        case 'meta_v2': {
+        case 'meta_v2':
+        case 'meta_v3': {
             // Chiave leggibile e istanza dedicata (evita il ramo default con hash md5).
             const { mediaType, defaultTtl: metaTtl, rawId } = metaDefaults(varia);
             defaultTtl = metaTtl;
             // L'id normalizzato evita voci duplicate per lo stesso titolo (`46296` vs `tmdb:46296`).
             const id = String(rawId).replace(/^tmdb:/i, '');
-            chiave = `meta_v2_${id}_${mediaType}`;
+            chiave = `${nome}_${id}_${mediaType}`;
             break;
         }
 
