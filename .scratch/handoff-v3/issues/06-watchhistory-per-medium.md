@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -31,3 +31,11 @@ rischio è concreto. Specifica: [`../handoff-v3.md`](../handoff-v3.md) §6.
 
 `npx jest` verde + test nuovi; prova viva: scrivi `movie:1420` e `tv:1420` in un profilo e leggi
 `/seeds`.
+
+## Esito
+
+- Indice unico di `WatchHistory` aggiornato a `{ owner: 1, context: 1, tmdbId: 1, type: 1 }` in `src/library/models/WatchHistory.js`.
+- Aggiunto lo script di migrazione `scripts/migra-watchhistory-indice-medium.js` (dry-run di default, `--apply` per eseguire): verifica `type` valido (`movie`/`tv`) e assenza di duplicati sulla nuova chiave (fail-closed), crea prima il nuovo indice unico e solo dopo rimuove il vecchio.
+- Introdotto `chiaveCronologia(type, tmdbId)` in `src/library/reader.js` (esportato da `src/library/index.js`) e aggiornati `backfillCronologia`, `src/library/signals.js` (`scriviSegnaleAgente`/`rimuoviSegnaleAgente`), `src/profile/ProfileBuilder.js` (`syncStremioData` e `syncUserHistory`) per leggere/scrivere per coppia `(tmdbId, type)`. `seeds.js`/`semiDi` separano già per `toSeedMediaType(doc.type)`.
+- Aggiornati `tests/agentSegnaliTicket18.test.js` e `tests/stremioSyncDecoupled.test.js`; aggiunto `tests/watchHistoryPerMedium.test.js` (schema, sync Stremio/Trakt, backfill, migrazione dry-run/apply/fail-closed).
+- Nota operativa: eseguire `node scripts/migra-watchhistory-indice-medium.js` (poi `--apply`) su produzione dopo il deploy.
