@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -34,3 +34,13 @@ un agente). Specifica: [`../handoff-v3.md`](../handoff-v3.md) §5 e §8 secondo 
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva: duplica un profilo e leggi `/seeds` del nuovo.
+
+## Esito
+
+- **Rotta scelta**: `POST /api/profilo/profili/:profileId/duplica` (stessa superficie di anagrafica profili protetta da `richiedeSessione`, utilizzabile sia con cookie sia con Bearer dell'agente; `src/api/agent/index.js` lasciato intatto per il ticket 02).
+- **Body**: `{ nome, ereditaSemiDa?: profileId, tipo?, emoji? }`. Il profilo nuovo nasce non attivo con `tipo: 'generale'` salvo richiesta esplicita.
+- **Cosa viene copiato** (solo se `ereditaSemiDa` è indicato): i documenti `WatchHistory` del profilo sorgente (tutti i segnali salvati nel documento: `loved`, `liked`, `watched`, `negative`, `library`), letti e scritti esclusivamente tramite la porta della libreria (`cronologiaDi` / `scriviBatchCronologia` in `src/library`). La watchlist `UserLibraryItem` è a livello di account (non per profilo) e non viene duplicata: `semiDi` la legge automaticamente per i profili non-`bambini` appena c'è almeno una riga in `WatchHistory`, mentre per `bambini` resta isolata (`isolaSemi: true`). Il profilo sorgente non viene modificato; `Cura`, `Istantanea` e `TasteProfile` non vengono copiati.
+- **Errori**: `400 richiesta_non_valida` per nome mancante/duplicato nell'account (confronto case-insensitive dopo `trim`) o `tipo` invalido; `404 non_trovato` se `:profileId` o `ereditaSemiDa` non esistono o appartengono a un altro account.
+- **Verifica §8b (`PATCH /api/profilo/profili/:profileId { tipo }` sull'attivo)**: funziona anche sul profilo attivo (mantiene `activeProfileId`, bumpa `manifestChanged: true` e `configVersion`, elimina `Istantanea` per `{ owner, profilo }` e lascia `Cura`). Aggiunta guardia `tipoPrima !== tipoScelto` in `cambiaTipoProfilo` così un PATCH idempotente con lo stesso tipo non cancella le istantanee.
+- **File modificati**: `src/profile/anagrafica.js`, `src/profile/index.js`, `src/api/profilo.js`, `tests/anagraficaProfili.test.js`, `.scratch/handoff-v3/issues/05-duplica-profilo.md`.
+- **Verifica**: `npx jest` → `tests/anagraficaProfili.test.js` verde (23/23); sulla suite completa 237/243 passed (1 skipped), 6 failed dovute ad ambiente worktree senza dump DuckDB/TMDB e senza `frontend/node_modules` (`duckDbAndMatchmaker`, `candidateProvider`, `activeProfileHydration`, `animeOverridesCertify`, `donghuaCatalog`, `presetBurtonOrdering`).

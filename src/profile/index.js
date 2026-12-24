@@ -116,6 +116,7 @@ module.exports = {
     vistaProfilo: anagrafica.vistaProfilo,
     elencaProfili: anagrafica.elencaProfili,
     creaProfilo: anagrafica.creaProfilo,
+    duplicaProfilo: anagrafica.duplicaProfilo,
     rinominaProfilo: anagrafica.rinominaProfilo,
     cambiaTipoProfilo: anagrafica.cambiaTipoProfilo,
     eliminaProfilo: anagrafica.eliminaProfilo,
