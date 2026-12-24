@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -50,3 +50,11 @@ dei due semi sparisce in silenzio. Specifica completa in
 
 `npx jest` verde + i test nuovi; una cura con `["tv:1420","movie:603"]` salvata, compilata
 (`graphClient.scaffali` riceve `gruppi[0].semi` con **entrambe** le chiavi) e riletta da `/rows`.
+
+## Esito
+
+- `src/cura/operazioni.js`: `validaSeme` accetta sia interi positivi (o stringhe di cifre) sia chiavi tipizzate `movie:<id>`/`tv:<id>` (minuscolo, cifre; malformate ⇒ 400); `raccogliSemiDalleOperazioni` preserva le stringhe tipizzate senza convertirle a `NaN`.
+- `src/cura/semi.js`: `eChiaveTipizzata`, `etichettaMedium`, `risolviRiferimentiSemi` (precedenza numerico: profilo unico ⇒ quella chiave, entrambi ⇒ 400 «Seme ambiguo», altrimenti indice `movie`→`tv`, altrimenti 400; tipizzato autoritativo senza ripiego ⇒ 400 «Seme sconosciuto: … come serie/film.»); `mappaSemiDaRighe` indicizzata per chiave canonica.
+- `src/cura/risoluzione.js`: `riga.semi` ri-indicizzata su chiave canonica (`Map<chiave, tmdbId>`) per tutte le operazioni (`riga.aggiungi`, `riga.semi`, `riga.sposta`, `riga.unisci`, `riga.separa`) e per il controllo duplicati tra righe e intra-operazione; `idSepara` preserva la formula legacy per soli numeri e usa prefisso `v2|` su chiavi canoniche ordinate se almeno un seme è tipizzato.
+- `src/cura/cura.js` e `src/cura/compila.js`: costruiscono `chiaviProfilo` da `mappaSemiDaRighe` + `raccoltaSemi` e chiamano `risolviRiferimentiSemi`, passando `mappaSemi` e `chiaviNumeriche` a `risolviCura`. `GET/PUT /cure` restituiscono le operazioni nella forma inviata. Nessuna modifica a `services/graph/` né a `docs/`.
+- Test: `tests/curaModulo.test.js` copre convivenza `movie:1420`+`tv:1420`, precedenza numerico, ambiguità, tipizzato inesistente senza ripiego, chiave malformata, duplicato canonico, `riga.sposta`/`riga.separa`/`riga.semi` mirati per medium, `idSepara` legacy vs `v2|`.
