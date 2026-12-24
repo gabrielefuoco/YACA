@@ -173,6 +173,30 @@ router.delete('/profili/:profileId', async (req, res) => {
 });
 
 /**
+ * POST /api/profilo/profili/:profileId/duplica
+ * Body: { nome, ereditaSemiDa?: profileId, tipo?, emoji? } — crea un profilo nuovo
+ * (non lo attiva; tipo `generale` salvo richiesta) e, se `ereditaSemiDa` è indicato,
+ * copia i semi `WatchHistory` dal profilo sorgente senza toccarlo né copiare cura/istantanee.
+ */
+router.post('/profili/:profileId/duplica', async (req, res) => {
+    try {
+        const { duplicaProfilo } = require('../profile/anagrafica');
+        const risultato = await duplicaProfilo({
+            userId: req.utenteId,
+            profileId: req.params.profileId,
+            nome: req.body?.nome,
+            emoji: req.body?.emoji,
+            tipo: req.body?.tipo,
+            ereditaSemiDa: req.body?.ereditaSemiDa
+        });
+        await propagaAStremio(req, risultato);
+        return res.json(risultato);
+    } catch (err) {
+        return rispostaErroreDominio(res, err, 'Impossibile duplicare il profilo');
+    }
+});
+
+/**
  * POST /api/profilo/profili/:profileId/attiva
  * Attiva un profilo: è lui a decidere cosa Stremio serve (un solo addon per account).
  */

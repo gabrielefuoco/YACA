@@ -234,6 +234,8 @@ async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
 
     const { uuid, documento, profili } = await documentoDi(userId);
     const esistente = profiloDellAccount(profili, profileId);
+    const tipoPrima = tipoDiProfilo(esistente);
+    const tipoCambiato = tipoPrima !== tipoScelto;
     const aggiornato = { ...esistente, tipo: tipoScelto };
     const profiliDopo = profili.map(p => (String(p.id) === String(esistente.id) ? aggiornato : p));
 
@@ -247,16 +249,106 @@ async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
     // istantanea viva di un tipo diverso servirebbe righe sbagliate. Si buttano tutte le
     // istantanee del profilo; la cura resta (è un'istruzione, non una riga). Senza Mongo
     // connesso (test, avvio degradato) non si tenta la scrittura: non c'è niente da pulire.
-    try {
-        const mongoose = require('mongoose');
-        if (mongoose.connection && mongoose.connection.readyState === 1) {
-            const Istantanea = require('../cura/models/Istantanea');
-            await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+    if (tipoCambiato) {
+        try {
+            const mongoose = require('mongoose');
+            if (mongoose.connection && mongoose.connection.readyState === 1) {
+                const Istantanea = require('../cura/models/Istantanea');
+                await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+            }
+        } catch (err) {
+            console.warn('[Anagrafica] Pulizia istantanee dopo cambio tipo fallita:', err.message);
         }
-    } catch (err) {
-        console.warn('[Anagrafica] Pulizia istantanee dopo cambio tipo fallita:', err.message);
     }
     return { ...esito, profilo: vistaProfilo(aggiornato) };
+}
+
+/**
+ * Duplica un profilo esistente in un profilo nuovo (non attivo).
+ *
+ * Cosa viene copiato:
+ * - Solo i **semi nella cronologia `WatchHistory`** del profilo indicato in `ereditaSemiDa`
+ *   (tutti i segnali salvati nel documento: `loved`, `liked`, `watched`, `negative`, `library`),
+ *   letti e scritti esclusivamente tramite la porta della libreria (`cronologiaDi` /
+ *   `scriviBatchCronologia`). Il profilo sorgente non viene modificato.
+ * - La watchlist `UserLibraryItem` NON viene duplicata: è condivisa a livello di account
+ *   (chiave `addonUuid`) e `semiDi` la legge automaticamente per i profili non-`bambini`
+ *   appena il profilo ha almeno una riga in `WatchHistory`. Per i profili `bambini` resta
+ *   isolata per sicurezza (`isolaSemi: true`).
+ * - Cura (`Cura`), istantanee (`Istantanea`) e profilo di gusto (`TasteProfile`) NON vengono copiati.
+ */
+async function duplicaProfilo({ userId, profileId, nome, emoji, tipo, ereditaSemiDa } = {}) {
+    const nomePulito = validaNome(nome);
+    const emojiPulita = validaEmoji(emoji);
+    const tipoScelto = tipo === undefined || tipo === null || tipo === '' ? TIPO_DEFAULT : validaTipo(tipo);
+
+    const { uuid, documento, profili } = await documentoDi(userId);
+    const sorgente = profiloDellAccount(profili, profileId);
+
+    // Regola nome duplicato: confronto case-insensitive (dopo trim) all'interno dello stesso account.
+    if (profili.some(p => typeof p.name === 'string' && p.name.trim().toLowerCase() === nomePulito.toLowerCase())) {
+        throw new ProfiloNonValidoError(`Esiste già un profilo con il nome "${nomePulito}".`);
+    }
+
+    let idSorgenteSemi = null;
+    if (ereditaSemiDa !== undefined && ereditaSemiDa !== null && String(ereditaSemiDa).trim() !== '') {
+        const sorgenteSemi = profiloDellAccount(profili, String(ereditaSemiDa).trim());
+        idSorgenteSemi = String(sorgenteSemi.id);
+    }
+
+    const nuovo = {
+        ...profiloDiPartenza({ name: nomePulito, tipo: tipoScelto }),
+        ...(emojiPulita ? { emoji: emojiPulita } : {})
+    };
+    if (profili.some(p => String(p.id) === nuovo.id)) nuovo.id = nanoid(12);
+
+    const esito = await salvaProfili({
+        uuid,
+        documento,
+        profili: [...profili, nuovo],
+        activeProfileId: risolviProfiloAttivo({ addonConfig: documento })
+    });
+
+    let semiCopiati = 0;
+    if (idSorgenteSemi) {
+        const { cronologiaDi, scriviBatchCronologia } = require('../library');
+        const sorgenteDocs = await cronologiaDi({ userId, profileId: idSorgenteSemi });
+        if (Array.isArray(sorgenteDocs) && sorgenteDocs.length > 0) {
+            const bulkOps = sorgenteDocs.map(doc => {
+                const copy = {
+                    ...doc,
+                    owner: userId,
+                    context: String(nuovo.id),
+                    signals: Array.isArray(doc.signals) ? doc.signals.map(s => ({ ...s })) : []
+                };
+                delete copy._id;
+                delete copy.createdAt;
+                delete copy.updatedAt;
+                return {
+                    updateOne: {
+                        filter: {
+                            owner: userId,
+                            context: String(nuovo.id),
+                            tmdbId: copy.tmdbId,
+                            type: copy.type
+                        },
+                        update: { $set: copy },
+                        upsert: true
+                    }
+                };
+            });
+            await scriviBatchCronologia(bulkOps);
+            semiCopiati = bulkOps.length;
+        }
+    }
+
+    return {
+        ...esito,
+        profilo: vistaProfilo(nuovo),
+        duplicatoDa: String(sorgente.id),
+        ereditaSemiDa: idSorgenteSemi,
+        semiCopiati
+    };
 }
 
 /**
@@ -331,6 +423,7 @@ module.exports = {
     vistaProfilo,
     elencaProfili,
     creaProfilo,
+    duplicaProfilo,
     rinominaProfilo,
     cambiaTipoProfilo,
     eliminaProfilo,

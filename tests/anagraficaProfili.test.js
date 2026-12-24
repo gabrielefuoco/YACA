@@ -43,8 +43,21 @@ jest.mock('../src/library', () => ({
     previewWatchedLibrary: jest.fn(),
     removeWatchedLibrary: jest.fn(),
     salvaOrdineLibreria: jest.fn(),
+    cronologiaDi: jest.fn().mockResolvedValue([]),
+    scriviBatchCronologia: jest.fn().mockResolvedValue({ ok: 1 }),
     LibraryConverterService: { convertAll: jest.fn() },
     LibrarySyncService: { normalizeSyncItemId: jest.fn(id => id) }
+}));
+
+jest.mock('../src/cura/models/Istantanea', () => ({
+    deleteMany: jest.fn().mockResolvedValue({ deletedCount: 0 }),
+    insertMany: jest.fn()
+}));
+
+jest.mock('../src/cura/models/Cura', () => ({
+    deleteMany: jest.fn().mockResolvedValue({ deletedCount: 0 }),
+    findOne: jest.fn(),
+    updateOne: jest.fn()
 }));
 
 jest.mock('../src/library/models/WatchHistory', () => ({
@@ -58,6 +71,11 @@ jest.mock('../src/stremio', () => ({
 
 const UserAccount = require('../src/models/UserAccount');
 const AddonConfig = require('../src/models/AddonConfig');
+const TasteProfile = require('../src/models/TasteProfile');
+const Istantanea = require('../src/cura/models/Istantanea');
+const Cura = require('../src/cura/models/Cura');
+const library = require('../src/library');
+const mongoose = require('mongoose');
 const { getJwtSecret } = require('../src/api/auth/index');
 const profiloRouter = require('../src/api/profilo');
 
@@ -295,5 +313,186 @@ describe('POST /api/profilo/profili/:profileId/attiva', () => {
         expect(res.status).toBe(200);
         expect(res.body.manifestChanged).toBe(false);
         expect(docs.A.config.configVersion).toBe(versioneDopoPrimo);
+    });
+});
+
+describe('POST /api/profilo/profili/:profileId/duplica', () => {
+    it('senza ereditaSemiDa crea un profilo nuovo (tipo generale, non attivo) senza copiare semi', async () => {
+        const res = await request('POST', '/api/profilo/profili/pA1/duplica', { nome: 'Copia Vuota' });
+
+        expect(res.status).toBe(200);
+        expect(res.body.profilo).toMatchObject({ name: 'Copia Vuota', tipo: 'generale' });
+        expect(res.body.profilo.id).not.toBe('pA1');
+        expect(res.body.duplicatoDa).toBe('pA1');
+        expect(res.body.ereditaSemiDa).toBeNull();
+        expect(res.body.semiCopiati).toBe(0);
+        expect(docs.A.config.activeProfileId).toBe('pA1');
+        expect(library.cronologiaDi).not.toHaveBeenCalled();
+        expect(library.scriviBatchCronologia).not.toHaveBeenCalled();
+    });
+
+    it('con ereditaSemiDa copia i semi WatchHistory nel nuovo profilo senza toccare sorgente, cura o istantanee', async () => {
+        const dataVisione = new Date('2026-10-01T12:00:00Z');
+        const sorgenteDocs = [
+            {
+                _id: 'mongo-id-1',
+                owner: 'utente-A',
+                context: 'pA1',
+                tmdbId: 603,
+                type: 'movie',
+                episodesWatched: 1,
+                lastWatchedAt: dataVisione,
+                source: 'agent',
+                signals: [{ type: 'loved', source: 'agent', at: dataVisione }],
+                createdAt: dataVisione,
+                updatedAt: dataVisione
+            },
+            {
+                _id: 'mongo-id-2',
+                owner: 'utente-A',
+                context: 'pA1',
+                tmdbId: 1420,
+                type: 'tv',
+                episodesWatched: 5,
+                lastWatchedAt: dataVisione,
+                source: 'stremio',
+                signals: [{ type: 'liked', source: 'stremio', at: dataVisione }],
+                createdAt: dataVisione,
+                updatedAt: dataVisione
+            }
+        ];
+        library.cronologiaDi.mockResolvedValueOnce(sorgenteDocs);
+
+        const res = await request('POST', '/api/profilo/profili/pA1/duplica', {
+            nome: 'Anime Copia',
+            tipo: 'anime',
+            emoji: '✨',
+            ereditaSemiDa: 'pA1'
+        });
+
+        expect(res.status).toBe(200);
+        const nuovoId = res.body.profilo.id;
+        expect(res.body.profilo).toMatchObject({ name: 'Anime Copia', tipo: 'anime', emoji: '✨' });
+        expect(res.body.duplicatoDa).toBe('pA1');
+        expect(res.body.ereditaSemiDa).toBe('pA1');
+        expect(res.body.semiCopiati).toBe(2);
+        expect(docs.A.config.activeProfileId).toBe('pA1');
+
+        expect(library.cronologiaDi).toHaveBeenCalledWith({ userId: 'utente-A', profileId: 'pA1' });
+        expect(library.scriviBatchCronologia).toHaveBeenCalledTimes(1);
+        const bulkOps = library.scriviBatchCronologia.mock.calls[0][0];
+        expect(bulkOps).toHaveLength(2);
+
+        expect(bulkOps[0].updateOne.filter).toEqual({ owner: 'utente-A', context: nuovoId, tmdbId: 603, type: 'movie' });
+        expect(bulkOps[0].updateOne.upsert).toBe(true);
+        const docCopiato0 = bulkOps[0].updateOne.update.$set;
+        expect(docCopiato0.context).toBe(nuovoId);
+        expect(docCopiato0._id).toBeUndefined();
+        expect(docCopiato0.createdAt).toBeUndefined();
+        expect(docCopiato0.updatedAt).toBeUndefined();
+        expect(docCopiato0.signals).toEqual([{ type: 'loved', source: 'agent', at: dataVisione }]);
+        // I segnali copiati non sono lo stesso riferimento del sorgente.
+        expect(docCopiato0.signals).not.toBe(sorgenteDocs[0].signals);
+        expect(docCopiato0.signals[0]).not.toBe(sorgenteDocs[0].signals[0]);
+
+        expect(bulkOps[1].updateOne.filter).toEqual({ owner: 'utente-A', context: nuovoId, tmdbId: 1420, type: 'tv' });
+        // Il sorgente non è stato modificato.
+        expect(sorgenteDocs[0].context).toBe('pA1');
+        expect(sorgenteDocs[1].context).toBe('pA1');
+        // Cura, istantanee e TasteProfile non sono copiati né toccati.
+        expect(Istantanea.deleteMany).not.toHaveBeenCalled();
+        expect(Istantanea.insertMany).not.toHaveBeenCalled();
+        expect(Cura.updateOne).not.toHaveBeenCalled();
+        expect(TasteProfile.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('un nome già presente nell\'account (case-insensitive) è 400 richiesta_non_valida', async () => {
+        const res = await request('POST', '/api/profilo/profili/pA1/duplica', { nome: '  bambini  ' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('richiesta_non_valida');
+        expect(res.body.error.message).toMatch(/bambini/i);
+        expect(AddonConfig.updateOne).not.toHaveBeenCalled();
+        expect(library.scriviBatchCronologia).not.toHaveBeenCalled();
+    });
+
+    it('un profilo sorgente inesistente o di un altro account è 404', async () => {
+        const res1 = await request('POST', '/api/profilo/profili/non-esiste/duplica', { nome: 'Copia' });
+        expect(res1.status).toBe(404);
+        expect(res1.body.error.code).toBe('non_trovato');
+
+        const res2 = await request('POST', '/api/profilo/profili/pB1/duplica', { nome: 'Rubato' });
+        expect(res2.status).toBe(404);
+        expect(res2.body.error.code).toBe('non_trovato');
+    });
+
+    it('ereditaSemiDa inesistente o di un altro account è 404 e non crea il profilo', async () => {
+        const res1 = await request('POST', '/api/profilo/profili/pA1/duplica', {
+            nome: 'Nuovo',
+            ereditaSemiDa: 'non-esiste'
+        });
+        expect(res1.status).toBe(404);
+        expect(res1.body.error.code).toBe('non_trovato');
+        expect(AddonConfig.updateOne).not.toHaveBeenCalled();
+
+        const res2 = await request('POST', '/api/profilo/profili/pA1/duplica', {
+            nome: 'Nuovo',
+            ereditaSemiDa: 'pB1'
+        });
+        expect(res2.status).toBe(404);
+        expect(res2.body.error.code).toBe('non_trovato');
+        expect(AddonConfig.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('un tipo non valido o un nome mancante è 400', async () => {
+        const resTipo = await request('POST', '/api/profilo/profili/pA1/duplica', { nome: 'X', tipo: 'horror' });
+        expect(resTipo.status).toBe(400);
+        expect(resTipo.body.error.code).toBe('richiesta_non_valida');
+
+        const resNome = await request('POST', '/api/profilo/profili/pA1/duplica', { ereditaSemiDa: 'pA1' });
+        expect(resNome.status).toBe(400);
+        expect(resNome.body.error.code).toBe('richiesta_non_valida');
+    });
+});
+
+describe('PATCH /api/profilo/profili/:profileId { tipo } sul profilo attivo (§8b)', () => {
+    const _readyStateOriginale = mongoose.connection.readyState;
+
+    afterEach(() => {
+        Object.defineProperty(mongoose.connection, 'readyState', {
+            value: _readyStateOriginale,
+            configurable: true
+        });
+    });
+
+    it('cambia tipo sul profilo attivo, bumpa il manifest, elimina le istantanee e lascia la cura', async () => {
+        Object.defineProperty(mongoose.connection, 'readyState', {
+            value: 1,
+            configurable: true
+        });
+
+        const res = await request('PATCH', '/api/profilo/profili/pA1', { tipo: 'anime' });
+
+        expect(res.status).toBe(200);
+        expect(res.body.attivo).toBe('pA1');
+        expect(res.body.profilo).toMatchObject({ id: 'pA1', tipo: 'anime' });
+        expect(docs.A.profiles.find(p => p.id === 'pA1').tipo).toBe('anime');
+        expect(res.body.manifestChanged).toBe(true);
+        expect(docs.A.config.configVersion).not.toBe('v1');
+        expect(Istantanea.deleteMany).toHaveBeenCalledWith({ owner: 'utente-A', profilo: 'pA1' });
+        expect(Cura.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('impostare lo stesso tipo sul profilo attivo non cancella le istantanee', async () => {
+        Object.defineProperty(mongoose.connection, 'readyState', {
+            value: 1,
+            configurable: true
+        });
+
+        const res = await request('PATCH', '/api/profilo/profili/pA1', { tipo: 'generale' });
+
+        expect(res.status).toBe(200);
+        expect(res.body.profilo).toMatchObject({ id: 'pA1', tipo: 'generale' });
+        expect(Istantanea.deleteMany).not.toHaveBeenCalled();
     });
 });
