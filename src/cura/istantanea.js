@@ -119,8 +119,12 @@ function costruisciRighe(scaffali, risolto) {
     return righe;
 }
 
-/** La forma pubblica di una riga (senza il campo interno delle chiavi di canone). */
+/** La forma pubblica di una riga, con `semiChiavi` sempre allineate a `semi`. */
 function rigaPubblica(riga) {
+    const semi = Array.isArray(riga.semi) ? riga.semi : [];
+    const semiChiavi = Array.isArray(riga.semiChiavi) && riga.semiChiavi.length === semi.length
+        ? riga.semiChiavi
+        : semi.map(id => chiaveDaMedium(riga.medium, id));
     return {
         rowId: riga.rowId,
         catalog_id: riga.catalog_id,
@@ -129,7 +133,8 @@ function rigaPubblica(riga) {
         origine: riga.origine,
         stato: riga.stato,
         medium: riga.medium,
-        semi: Array.isArray(riga.semi) ? riga.semi : [],
+        semi,
+        semiChiavi,
         titoli: Array.isArray(riga.titoli) ? riga.titoli : []
     };
 }

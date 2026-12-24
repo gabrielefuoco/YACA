@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -29,3 +29,8 @@ senza perdere il medium. Specifica in [`handoff-medium.md`](../handoff-medium.md
 
 Test: `semiChiavi.length === semi.length` e allineamento per ogni indice; riga con seme film e seme
 serie (`["movie:603","tv:1420"]`); istantanea vecchia senza `semiChiavi` ⇒ ripiego.
+
+## Esito
+
+- `src/cura/istantanea.js` (`rigaPubblica`): pubblica sempre `semiChiavi` (stessa lunghezza e ordine di `semi`), con ripiego dichiarato `chiaveDaMedium(riga.medium, id)` per istantanee vecchie prive di `semiChiavi` o con lunghezza disallineata. Compare automaticamente in `/rows`, `/compile` e `/istantanee/:id/attiva`.
+- Test: `tests/semiMedium.test.js` (riga mista e ripiego legacy) e `tests/curaModulo.test.js` (allineamento in `/rows`, `/compile`, `/istantanee/:id/attiva`).

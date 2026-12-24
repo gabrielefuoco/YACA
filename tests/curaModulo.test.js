@@ -347,13 +347,13 @@ beforeEach(() => {
     }));
     AgentToken.updateOne.mockResolvedValue({ modifiedCount: 1 });
 
-    // L'indice finto: tutti gli id 1..9999 esistono come film, tranne 999999; 1399/1396
-    // esistono come serie. Basta per provare semi validi, di curiosità e sconosciuti.
+    // L'indice finto: tutti gli id 1..9999 esistono come film, tranne 999999; 1399/1396/1420
+    // esistono come serie. Basta per provare semi validi, di curiosità, omonimi e sconosciuti.
     indice.getById.mockImplementation(async (id, type) => {
         const n = Number(id);
         if (!Number.isFinite(n) || n <= 0 || n === 999999) return null;
         if (type === 'tv') {
-            return [1399, 1396].includes(n) ? { id: n, name: `Serie ${n}` } : null;
+            return [1399, 1396, 1420].includes(n) ? { id: n, name: `Serie ${n}` } : null;
         }
         return { id: n, title: `Film ${n}` };
     });
@@ -698,14 +698,27 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
         expect(res.body.semi.map(s => s.tmdbId)).toEqual([603, 13, 1399]);
         expect(res.body.semi[0]).toEqual({
             tmdbId: 603,
+            medium: 'movie',
+            chiave: 'movie:603',
             titolo: 'Film 603',
             tipo: 'loved',
             sorgente: 'agent',
             peso: 4,
             at: '2026-12-01T10:00:00.000Z'
         });
-        expect(res.body.semi[1].sorgente).toBe('stremio');
-        expect(res.body.semi[2]).toMatchObject({ tmdbId: 1399, titolo: 'Serie 1399', tipo: 'watched', sorgente: 'stremio' });
+        expect(res.body.semi[1]).toMatchObject({ tmdbId: 13, medium: 'movie', chiave: 'movie:13', sorgente: 'stremio' });
+        expect(res.body.semi[2]).toMatchObject({
+            tmdbId: 1399,
+            medium: 'series',
+            chiave: 'tv:1399',
+            titolo: 'Serie 1399',
+            tipo: 'watched',
+            sorgente: 'stremio'
+        });
+        for (const seme of res.body.semi) {
+            expect(['movie', 'series']).toContain(seme.medium);
+            expect(seme.chiave).toBe(`${seme.medium === 'series' ? 'tv' : 'movie'}:${seme.tmdbId}`);
+        }
         // Una sorgente non riconosciuta si dichiara `manuale`, non si attribuisce a Stremio.
         const altro = await richiesta('GET', '/api/agent/v1/seeds?profileId=p_a2');
         expect(altro.body.semi[0]).toMatchObject({ tmdbId: 550, sorgente: 'manuale' });
@@ -816,5 +829,204 @@ describe('Le macro della cura si risolvono in gruppi dichiarati (ticket 12)', ()
         const comp = await compilaPer();
         expect(comp.status).toBe(200);
         expect(graphClient.scaffali.mock.calls[0][0]).not.toHaveProperty('gruppi');
+    });
+});
+
+describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticket 02, 03)', () => {
+    const { idSepara } = require('../src/cura/risoluzione');
+    const { tmdbIdDaChiave } = require('../src/cura/semi');
+
+    test('riga.aggiungi tipizzata: PUT/GET conservano la forma, compile e attiva pubblicano semiChiavi allineate', async () => {
+        const put = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{
+                op: 'riga.aggiungi',
+                rowId: 'r_mista01',
+                nome: 'Mista',
+                semi: ['tv:1420', 'movie:603']
+            }]
+        });
+        expect(put.status).toBe(200);
+        expect(put.body.operazioni[0].semi).toEqual(['tv:1420', 'movie:603']);
+
+        const getCura = await richiesta('GET', '/api/agent/v1/cure');
+        expect(getCura.body.operazioni[0].semi).toEqual(['tv:1420', 'movie:603']);
+
+        const comp = await compilaPer();
+        expect(comp.status).toBe(200);
+        expect(graphClient.scaffali.mock.calls[0][0].gruppi).toEqual([
+            { riga: 'r_mista01', nome: 'Mista', semi: ['tv:1420', 'movie:603'] }
+        ]);
+        const rigaComp = comp.body.righe.find(r => r.rowId === 'r_mista01');
+        expect(rigaComp.semi).toEqual([1420, 603]);
+        expect(rigaComp.semiChiavi).toEqual(['tv:1420', 'movie:603']);
+
+        const rows = await richiesta('GET', '/api/agent/v1/rows');
+        for (const r of rows.body.righe) {
+            expect(Array.isArray(r.semiChiavi)).toBe(true);
+            expect(r.semiChiavi).toHaveLength(r.semi.length);
+            for (let i = 0; i < r.semi.length; i += 1) {
+                expect(tmdbIdDaChiave(r.semiChiavi[i])).toBe(r.semi[i]);
+            }
+        }
+        const rigaRows = rows.body.righe.find(r => r.rowId === 'r_mista01');
+        expect(rigaRows.semiChiavi).toEqual(['tv:1420', 'movie:603']);
+
+        const attiva = await richiesta('POST', `/api/agent/v1/istantanee/${comp.body.id}/attiva`, {});
+        expect(attiva.status).toBe(200);
+        expect(attiva.body.righe.find(r => r.rowId === 'r_mista01').semiChiavi).toEqual(['tv:1420', 'movie:603']);
+    });
+
+    test('movie:1420 e tv:1420 convivono nella stessa riga e in righe diverse senza collisioni', async () => {
+        const stessaRiga = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{
+                op: 'riga.aggiungi',
+                rowId: 'r_dual',
+                nome: 'Omonimi',
+                semi: ['movie:1420', 'tv:1420']
+            }]
+        });
+        expect(stessaRiga.status).toBe(200);
+        const comp = await compilaPer();
+        expect(comp.status).toBe(200);
+        expect(graphClient.scaffali.mock.calls[0][0].gruppi[0].semi).toEqual(['movie:1420', 'tv:1420']);
+        expect(comp.body.righe.find(r => r.rowId === 'r_dual').semiChiavi).toEqual(['movie:1420', 'tv:1420']);
+
+        const dueRighe = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [
+                { op: 'riga.aggiungi', rowId: 'r_film', nome: 'Film', semi: ['movie:1420'] },
+                { op: 'riga.aggiungi', rowId: 'r_serie', nome: 'Serie', semi: ['tv:1420'] }
+            ]
+        });
+        expect(dueRighe.status).toBe(200);
+    });
+
+    test('precedenza seme numerico: profilo unico tv:1420 ⇒ risolve tv:1420; entrambi ⇒ 400 ambiguo; nessuno ⇒ indice movie', async () => {
+        // Caso 1: profilo ha solo tv:1420 → numerico 1420 risolve tv:1420.
+        library.semiDi.mockImplementation(async ({ medium }) => (medium === 'series'
+            ? { seeds: new Map([['1420', 4]]), tipi: new Map([['1420', 'loved']]) }
+            : { seeds: new Map(), tipi: new Map() }));
+
+        const ok = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.aggiungi', rowId: 'r_num', nome: 'Numerico', semi: [1420] }]
+        });
+        expect(ok.status).toBe(200);
+        expect(ok.body.operazioni[0].semi).toEqual([1420]); // forma inviata invariata
+        const comp1 = await compilaPer();
+        expect(comp1.status).toBe(200);
+        expect(graphClient.scaffali.mock.calls[0][0].gruppi[0].semi).toEqual(['tv:1420']);
+
+        // Caso 1b: duplicato canonico ['tv:1420', 1420] quando il profilo ha tv:1420 ⇒ 400.
+        const dup = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.aggiungi', rowId: 'r_dup', nome: 'Dup', semi: ['tv:1420', 1420] }]
+        });
+        expect(dup.status).toBe(400);
+        expect(dup.body.error.code).toBe('richiesta_non_valida');
+        expect(dup.body.error.message).toContain('Il campo semi contiene il seme duplicato tv:1420.');
+
+        // Caso 2: istantanea viva contiene sia movie:1420 sia tv:1420 ⇒ numerico 1420 è ambiguo.
+        Istantanea.__reset();
+        await Istantanea.create({
+            owner: 'utente-a',
+            profilo: 'p_a',
+            id: 'ist_amb',
+            creataIl: new Date(),
+            durataMs: 1,
+            esito: 'ok',
+            versioni: { artefatto: 'a', ricetta: 'r' },
+            righe: [{
+                rowId: 'yaca_1420_movie',
+                catalog_id: 'yaca_1420_movie',
+                nome: 'Entrambi',
+                ordine: 1,
+                origine: 'motore',
+                stato: 'accesa',
+                medium: 'movie',
+                semi: [1420, 1420],
+                semiChiavi: ['movie:1420', 'tv:1420'],
+                titoli: [{ key: 'movie:1420', tmdbId: 1420, medium: 'movie', punteggio: 1 }]
+            }],
+            viva: true
+        });
+        const amb = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.aggiungi', rowId: 'r_amb', nome: 'Ambiguo', semi: [1420] }]
+        });
+        expect(amb.status).toBe(400);
+        expect(amb.body.error.code).toBe('richiesta_non_valida');
+        expect(amb.body.error.message).toBe(
+            'Seme ambiguo: 1420 è sia movie:1420 sia tv:1420; usa la chiave tipizzata (tv:1420).'
+        );
+
+        // Caso 3: profilo senza 1420 → numerico 1420 interroga l'indice (movie prima),
+        // quindi ['tv:1420', 1420] sono due semi distinti.
+        Istantanea.__reset();
+        library.semiDi.mockImplementation(async () => ({ seeds: new Map(), tipi: new Map() }));
+        const distinti = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.aggiungi', rowId: 'r_dist', nome: 'Distinti', semi: ['tv:1420', 1420] }]
+        });
+        expect(distinti.status).toBe(200);
+        graphClient.scaffali.mockClear();
+        const comp3 = await compilaPer();
+        expect(comp3.status).toBe(200);
+        expect(graphClient.scaffali.mock.calls[0][0].gruppi[0].semi).toEqual(['tv:1420', 'movie:1420']);
+    });
+
+    test('seme tipizzato inesistente in quel medium ⇒ 400 senza ripiego; chiave malformata ⇒ 400', async () => {
+        const noSerie = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [{ op: 'riga.aggiungi', rowId: 'r_noserie', nome: 'Errore', semi: ['tv:603'] }]
+        });
+        expect(noSerie.status).toBe(400);
+        expect(noSerie.body.error.code).toBe('richiesta_non_valida');
+        expect(noSerie.body.error.message).toBe("Seme sconosciuto: tv:603 non esiste nell'indice come serie.");
+
+        for (const bad of ['tv:abc', 'series:1420', 'TV:1420', '1420:tv', 'tv:0']) {
+            const res = await richiesta('PUT', '/api/agent/v1/cure', {
+                operazioni: [{ op: 'riga.aggiungi', rowId: 'r_bad', nome: 'Bad', semi: [bad] }]
+            });
+            expect(res.status).toBe(400);
+            expect(res.body.error.code).toBe('richiesta_non_valida');
+        }
+    });
+
+    test('riga.sposta, riga.separa e riga.semi agiscono solo sul medium indicato', async () => {
+        const put = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [
+                { op: 'riga.aggiungi', rowId: 'r_a1', nome: 'Origine', semi: ['movie:1420', 'tv:1420', 'movie:603'] },
+                { op: 'riga.aggiungi', rowId: 'r_b1', nome: 'Dest', semi: ['movie:550'] },
+                { op: 'riga.sposta', seme: 'tv:1420', da: 'r_a1', a: 'r_b1' },
+                { op: 'riga.separa', rowId: 'r_a1', nome: 'Film1420', semi: ['movie:1420'] },
+                { op: 'riga.semi', rowId: 'r_b1', aggiungi: ['tv:1399'], togli: ['movie:550'] }
+            ]
+        });
+        expect(put.status).toBe(200);
+        const comp = await compilaPer();
+        expect(comp.status).toBe(200);
+        const gruppi = graphClient.scaffali.mock.calls[0][0].gruppi;
+        expect(gruppi.find(g => g.riga === 'r_a1').semi).toEqual(['movie:603']);
+        expect(gruppi.find(g => g.riga === 'r_b1').semi).toEqual(['tv:1420', 'tv:1399']);
+        expect(gruppi.find(g => g.nome === 'Film1420').semi).toEqual(['movie:1420']);
+
+        // sposta un seme tipizzato assente nella riga `da` ⇒ 400 dichiarato.
+        const assente = await richiesta('PUT', '/api/agent/v1/cure', {
+            operazioni: [
+                { op: 'riga.aggiungi', rowId: 'r_s1', nome: 'Uno', semi: ['movie:1420'] },
+                { op: 'riga.aggiungi', rowId: 'r_s2', nome: 'Due', semi: ['movie:603'] },
+                { op: 'riga.sposta', seme: 'tv:1420', da: 'r_s1', a: 'r_s2' }
+            ]
+        });
+        expect(assente.status).toBe(400);
+        expect(assente.body.error.message).toBe('Il seme tv:1420 non è nella riga di partenza r_s1.');
+    });
+
+    test('idSepara: soli numeri conserva la formula legacy; tipizzato usa prefisso v2 senza collidere', () => {
+        const legacy = idSepara({ rowId: 'r_1', nome: 'Split', semi: [1420, 603] });
+        const atteso = `r_s${crypto.createHash('sha1').update('r_1|Split|603,1420').digest('hex').slice(0, 10)}`;
+        expect(legacy).toBe(atteso);
+
+        const tv = idSepara({ rowId: 'r_1', nome: 'Split', semi: ['tv:1420', 'movie:603'] });
+        const movie = idSepara({ rowId: 'r_1', nome: 'Split', semi: ['movie:1420', 'movie:603'] });
+        expect(tv).toMatch(/^r_s[0-9a-f]{10}$/);
+        expect(tv).not.toBe(legacy);
+        expect(tv).not.toBe(movie);
+        expect(movie).not.toBe(legacy);
     });
 });

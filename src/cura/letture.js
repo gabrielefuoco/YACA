@@ -12,7 +12,7 @@ const Cura = require('./models/Cura');
 const Istantanea = require('./models/Istantanea');
 const library = require('../library');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { raccoltaSemi, conteggiSemi } = require('./semi');
+const { raccoltaSemi, conteggiSemi, chiaveDaMedium } = require('./semi');
 const { rigaPubblica } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
 
@@ -165,6 +165,8 @@ async function leggiSemi({ userId, profileId } = {}) {
         }
         return {
             tmdbId: voce.tmdbId,
+            medium: voce.medium,
+            chiave: voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId),
             titolo,
             tipo: voce.tipo,
             sorgente: voce.sorgente,

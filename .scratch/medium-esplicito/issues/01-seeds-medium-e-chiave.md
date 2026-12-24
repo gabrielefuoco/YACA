@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -31,3 +31,9 @@ Blocked by: —
 
 `npx jest` verde (le 3 suite rosse preesistenti a parte); test nuovi su `GET /seeds` (medium e
 chiave su ogni voce, coerenza chiave↔medium) e sul ramo di fusione (vince il segnale più forte).
+
+## Esito
+
+- `src/cura/semi.js` (`raccoltaSemi`): aggiunta `chiave` (`movie:<id>`/`tv:<id>`) a ogni voce; nel ramo di fusione cross-medium la vittoria confronta in ordine `PRECEDENZA_SEGNALE`, `peso`, `at`, e `medium`/`chiave`/`sorgente` seguono il segnale vincente.
+- `src/cura/letture.js` (`leggiSemi`): ogni voce di `semi[]` in `GET /api/agent/v1/seeds` pubblica `medium` e `chiave`, senza modificare i campi esistenti né l'ordinamento.
+- Test: `tests/semiMedium.test.js` e `tests/curaModulo.test.js` verificano fusione, tie-break per peso/data, normalizzazione legacy (`toSeedMediaType`), presenza e coerenza di `medium`/`chiave`.

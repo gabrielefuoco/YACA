@@ -16,29 +16,49 @@
 const crypto = require('crypto');
 const { LIMITI } = require('./limiti');
 const { richiestaNonValida } = require('./errori');
-const { chiaveDaMedium, mediumDaChiave } = require('./semi');
+const { chiaveDaMedium, eChiaveTipizzata, mediumDaChiave, tmdbIdDaChiave } = require('./semi');
 
 function eRigaAgente(riga) {
     return riga?.origine === 'agente';
 }
 
-function chiavePerSeme(tmdbId, mappaSemi, mediumFallback) {
-    const id = Number(tmdbId);
-    const noto = mappaSemi && (mappaSemi.get(String(id)) || mappaSemi.get(id));
-    if (noto?.key) return noto.key;
+function risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche, mediumFallback = 'movie') {
+    if (eChiaveTipizzata(semeGrezzo)) {
+        return semeGrezzo;
+    }
+    const id = Number(semeGrezzo);
+    if (chiaviNumeriche && chiaviNumeriche.has(id)) {
+        return chiaviNumeriche.get(id);
+    }
+    if (mappaSemi) {
+        const candidate = [];
+        for (const [chiave, voce] of mappaSemi.entries()) {
+            if (Number(voce?.tmdbId) === id && eChiaveTipizzata(chiave)) {
+                candidate.push(chiave);
+            }
+        }
+        if (candidate.length === 1) return candidate[0];
+        if (candidate.length > 1) {
+            candidate.sort();
+            throw richiestaNonValida(
+                `Seme ambiguo: ${id} è sia ${candidate[0]} sia ${candidate[1]}; usa la chiave tipizzata (${candidate[1]}).`
+            );
+        }
+    }
     return chiaveDaMedium(mediumFallback, id);
 }
 
-function rigaBaseDaSnapshot(riga, mappaSemi) {
+function rigaBaseDaSnapshot(riga, mappaSemi, chiaviNumeriche) {
     const rowId = String(riga.rowId);
+    // Identità interna = chiave canonica (`movie:<id>`/`tv:<id>`), valore = tmdbId numerico.
     const semi = new Map();
     const listaSemi = Array.isArray(riga.semi) ? riga.semi : [];
     const listaChiavi = Array.isArray(riga.semiChiavi) ? riga.semiChiavi : [];
     for (let i = 0; i < listaSemi.length; i += 1) {
         const id = Number(listaSemi[i]);
         if (!Number.isFinite(id) || id <= 0) continue;
-        const chiave = listaChiavi[i] || chiavePerSeme(id, mappaSemi, riga.medium);
-        semi.set(id, chiave);
+        const chiave = listaChiavi[i] || risolviChiaveSeme(id, mappaSemi, chiaviNumeriche, riga.medium);
+        semi.set(chiave, id);
     }
     return {
         rowId,
@@ -49,20 +69,36 @@ function rigaBaseDaSnapshot(riga, mappaSemi) {
     };
 }
 
-function idSepara(op) {
-    const impronta = `${op.rowId}|${op.nome}|${[...op.semi].map(Number).sort((a, b) => a - b).join(',')}`;
+/**
+ * Calcola l'id stabile `r_s<sha1(10)>` di una riga separata.
+ * - Soli semi numerici: formula legacy invariata (nessun id storico cambia).
+ * - Almeno un seme tipizzato: hash sulle chiavi canoniche ordinate con prefisso `v2|`.
+ */
+function idSepara(op, chiaviCanoniche = null) {
+    const lista = Array.isArray(op?.semi) ? op.semi : [];
+    const haTipizzato = lista.some(eChiaveTipizzata);
+    let impronta;
+    if (haTipizzato) {
+        const chiavi = Array.isArray(chiaviCanoniche) && chiaviCanoniche.length === lista.length
+            ? chiaviCanoniche
+            : lista.map(s => (eChiaveTipizzata(s) ? s : chiaveDaMedium('movie', Number(s))));
+        impronta = `v2|${op.rowId}|${op.nome}|${[...chiavi].sort().join(',')}`;
+    } else {
+        impronta = `${op.rowId}|${op.nome}|${[...lista].map(Number).sort((a, b) => a - b).join(',')}`;
+    }
     return `r_s${crypto.createHash('sha1').update(impronta).digest('hex').slice(0, 10)}`;
 }
 
 /**
  * Risolve le operazioni sulle righe dell'istantanea viva.
  *
- * @param {{operazioni: Array<object>, righeVive: Array<object>, mappaSemi: Map<string, object>}} input
+ * @param {{operazioni: Array<object>, righeVive: Array<object>,
+ *   mappaSemi: Map<string, object>, chiaviNumeriche?: Map<number, string>}} input
  * @returns {{svuota: boolean, gruppi: Array<object>, rinomina: Map, stato: Map,
  *   rimosse: Set, ordine: Array<string>, origini: Map, righeIds: Array<string>,
  *   numeroRighe: number, righe: Map}}
  */
-function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } = {}) {
+function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map(), chiaviNumeriche = null } = {}) {
     const ops = Array.isArray(operazioni) ? operazioni : [];
     if (ops.some(o => o.op === 'cura.svuota')) {
         return {
@@ -98,7 +134,7 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
     const righe = new Map();
     for (const riga of Array.isArray(righeVive) ? righeVive : []) {
         if (!riga || riga.rowId === undefined || riga.rowId === null) continue;
-        const base = rigaBaseDaSnapshot(riga, mappaSemi);
+        const base = rigaBaseDaSnapshot(riga, mappaSemi, chiaviNumeriche);
         if (eRigaAgente(base)) {
             if (rowIdAggiunti.has(base.rowId) || !rowIdReferenziati.has(base.rowId)) continue;
             base.dichiarata = true;
@@ -112,9 +148,12 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
         if (op.op !== 'riga.aggiungi') continue;
         const rowId = String(op.rowId);
         const semi = new Map();
-        for (const idGrezzo of op.semi || []) {
-            const id = Number(idGrezzo);
-            semi.set(id, chiavePerSeme(id, mappaSemi));
+        for (const semeGrezzo of op.semi || []) {
+            const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+            if (semi.has(chiave)) {
+                throw richiestaNonValida(`Il campo semi contiene il seme duplicato ${chiave}.`);
+            }
+            semi.set(chiave, tmdbIdDaChiave(chiave));
         }
         if (righe.has(rowId)) {
             throw richiestaNonValida(`La riga ${rowId} esiste già: non si può aggiungere due volte.`);
@@ -178,19 +217,29 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
                 if (!eRigaAgente(riga)) {
                     throw richiestaNonValida(`\`riga.semi\` tocca solo righe dell'agente: ${riga.rowId} è del motore.`);
                 }
-                for (const idGrezzo of op.aggiungi || []) {
-                    const id = Number(idGrezzo);
-                    if (riga.semi.has(id)) {
-                        throw richiestaNonValida(`Il seme ${id} è già nella riga ${riga.rowId}.`);
+                const vistiAggiungi = new Set();
+                for (const semeGrezzo of op.aggiungi || []) {
+                    const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+                    if (vistiAggiungi.has(chiave)) {
+                        throw richiestaNonValida(`Il campo aggiungi contiene il seme duplicato ${chiave}.`);
                     }
-                    riga.semi.set(id, chiavePerSeme(id, mappaSemi));
+                    vistiAggiungi.add(chiave);
+                    if (riga.semi.has(chiave)) {
+                        throw richiestaNonValida(`Il seme ${chiave} è già nella riga ${riga.rowId}.`);
+                    }
+                    riga.semi.set(chiave, tmdbIdDaChiave(chiave));
                 }
-                for (const idGrezzo of op.togli || []) {
-                    const id = Number(idGrezzo);
-                    if (!riga.semi.has(id)) {
-                        throw richiestaNonValida(`Il seme ${id} non è nella riga ${riga.rowId}.`);
+                const vistiTogli = new Set();
+                for (const semeGrezzo of op.togli || []) {
+                    const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+                    if (vistiTogli.has(chiave)) {
+                        throw richiestaNonValida(`Il campo togli contiene il seme duplicato ${chiave}.`);
                     }
-                    riga.semi.delete(id);
+                    vistiTogli.add(chiave);
+                    if (!riga.semi.has(chiave)) {
+                        throw richiestaNonValida(`Il seme ${chiave} non è nella riga ${riga.rowId}.`);
+                    }
+                    riga.semi.delete(chiave);
                 }
                 if (riga.semi.size === 0) {
                     throw richiestaNonValida(`La riga ${riga.rowId} resterebbe senza semi.`);
@@ -201,19 +250,19 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
             case 'riga.sposta': {
                 const da = prendiRiga(op.da, op);
                 const a = prendiRiga(op.a, op);
-                const seme = Number(op.seme);
-                if (!da.semi.has(seme)) {
-                    throw richiestaNonValida(`Il seme ${seme} non è nella riga di partenza ${da.rowId}.`);
+                const chiave = risolviChiaveSeme(op.seme, mappaSemi, chiaviNumeriche);
+                if (!da.semi.has(chiave)) {
+                    throw richiestaNonValida(`Il seme ${chiave} non è nella riga di partenza ${da.rowId}.`);
                 }
-                if (a.semi.has(seme)) {
-                    throw richiestaNonValida(`Il seme ${seme} è già nella riga di arrivo ${a.rowId}.`);
+                if (a.semi.has(chiave)) {
+                    throw richiestaNonValida(`Il seme ${chiave} è già nella riga di arrivo ${a.rowId}.`);
                 }
-                const chiave = da.semi.get(seme);
-                da.semi.delete(seme);
+                const id = da.semi.get(chiave);
+                da.semi.delete(chiave);
                 if (da.semi.size === 0) {
                     throw richiestaNonValida(`La riga di partenza ${da.rowId} resterebbe senza semi.`);
                 }
-                a.semi.set(seme, chiave);
+                a.semi.set(chiave, id);
                 da.dichiarata = true;
                 a.dichiarata = true;
                 break;
@@ -221,8 +270,8 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
             case 'riga.unisci': {
                 const prima = prendiRiga(op.righe[0], op);
                 const seconda = prendiRiga(op.righe[1], op);
-                for (const [id, chiave] of seconda.semi.entries()) {
-                    prima.semi.set(id, chiave);
+                for (const [chiave, id] of seconda.semi.entries()) {
+                    prima.semi.set(chiave, id);
                 }
                 prima.nome = op.nome;
                 prima.dichiarata = true;
@@ -233,23 +282,30 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
             }
             case 'riga.separa': {
                 const riga = prendiRiga(op.rowId, op);
-                const semiNuovi = op.semi.map(Number);
-                for (const seme of semiNuovi) {
-                    if (!riga.semi.has(seme)) {
-                        throw richiestaNonValida(`Il seme ${seme} non è nella riga da separare ${riga.rowId}.`);
+                const chiaviNuove = [];
+                const visti = new Set();
+                for (const semeGrezzo of op.semi || []) {
+                    const chiave = risolviChiaveSeme(semeGrezzo, mappaSemi, chiaviNumeriche);
+                    if (visti.has(chiave)) {
+                        throw richiestaNonValida(`Il campo semi contiene il seme duplicato ${chiave}.`);
                     }
+                    visti.add(chiave);
+                    if (!riga.semi.has(chiave)) {
+                        throw richiestaNonValida(`Il seme ${chiave} non è nella riga da separare ${riga.rowId}.`);
+                    }
+                    chiaviNuove.push(chiave);
                 }
-                if (semiNuovi.length >= riga.semi.size) {
+                if (chiaviNuove.length >= riga.semi.size) {
                     throw richiestaNonValida(`La riga da separare ${riga.rowId} resterebbe senza semi.`);
                 }
-                const nuovoId = idSepara(op);
+                const nuovoId = idSepara(op, chiaviNuove);
                 if (righe.has(nuovoId)) {
                     throw richiestaNonValida(`La riga separata ${nuovoId} esiste già.`);
                 }
                 const semiNuova = new Map();
-                for (const seme of semiNuovi) {
-                    semiNuova.set(seme, riga.semi.get(seme));
-                    riga.semi.delete(seme);
+                for (const chiave of chiaviNuove) {
+                    semiNuova.set(chiave, riga.semi.get(chiave));
+                    riga.semi.delete(chiave);
                 }
                 riga.dichiarata = true;
                 righe.set(nuovoId, {
@@ -296,8 +352,8 @@ function risolviCura({ operazioni = [], righeVive = [], mappaSemi = new Map() } 
     const gruppi = ordinate.map(riga => ({
         riga: riga.rowId,
         nome: riga.nome,
-        semi: [...riga.semi.values()],
-        semiTmdb: [...riga.semi.keys()],
+        semi: [...riga.semi.keys()],
+        semiTmdb: [...riga.semi.values()],
         origine: riga.origine
     }));
 

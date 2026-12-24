@@ -24,7 +24,7 @@ const { LIMITI } = require('./limiti');
 const { SCAFFALI_PER_MODALITA } = require('../cache/shelfKey');
 const { opzioniGrafo } = require('../profile/door');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { raccoltaSemi, semiPerMotore, risolviSemiDaIndice, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
+const { raccoltaSemi, semiPerMotore, risolviRiferimentiSemi, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
 const { raccogliSemiDalleOperazioni } = require('./operazioni');
 const { risolviCura } = require('./risoluzione');
 const { costruisciRighe, rigaPubblica } = require('./istantanea');
@@ -163,20 +163,25 @@ async function compila({ userId, profileId } = {}) {
         ]);
         const operazioni = Array.isArray(curaDoc?.operazioni) ? curaDoc.operazioni : [];
 
-        const mappaSemi = mappaSemiDaRighe(viva?.righe || []);
+        const chiaviProfilo = mappaSemiDaRighe(viva?.righe || []);
         const raccolta = await raccoltaSemi({ userId, profilo });
-        for (const [id, voce] of raccolta.entries()) {
-            if (!mappaSemi.has(id)) {
-                mappaSemi.set(id, {
+        for (const voce of raccolta.values()) {
+            const chiave = voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId);
+            if (!chiaviProfilo.has(chiave)) {
+                chiaviProfilo.set(chiave, {
                     tmdbId: voce.tmdbId,
                     medium: voce.medium,
-                    key: chiaveDaMedium(voce.medium, voce.tmdbId)
+                    key: chiave
                 });
             }
         }
-        const daIndice = await risolviSemiDaIndice(raccogliSemiDalleOperazioni(operazioni));
-        for (const [id, voce] of daIndice.entries()) {
-            if (!mappaSemi.has(id)) mappaSemi.set(id, voce);
+        const { mappa: daIndice, chiaviNumeriche } = await risolviRiferimentiSemi(
+            raccogliSemiDalleOperazioni(operazioni),
+            chiaviProfilo
+        );
+        const mappaSemi = new Map(chiaviProfilo);
+        for (const [chiave, voce] of daIndice.entries()) {
+            if (!mappaSemi.has(chiave)) mappaSemi.set(chiave, voce);
         }
 
         let risolto;
@@ -184,7 +189,8 @@ async function compila({ userId, profileId } = {}) {
             risolto = risolviCura({
                 operazioni,
                 righeVive: viva?.righe || [],
-                mappaSemi
+                mappaSemi,
+                chiaviNumeriche
             });
         } catch (err) {
             if (err instanceof ErroreCura) throw err;
