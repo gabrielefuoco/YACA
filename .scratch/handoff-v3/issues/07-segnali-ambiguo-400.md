@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -30,3 +30,10 @@ la regola va resa esplicita. Specifica: [`../handoff-v3.md`](../handoff-v3.md) �
 ## Come si verifica
 
 `npx jest` verde + test nuovi.
+
+## Esito
+
+- Aggiornato `mediumDaIndice` in `src/library/signals.js`: se `tmdbId` è un numero nudo (o stringa di sole cifre) senza `medium` esplicito, controlla sia `movie` sia `tv` nell'indice; se entrambi esistono lancia `ErroreSegnale('richiesta_non_valida', "id ambiguo: <id> esiste sia come film sia come serie; usa `tv:<id>` o `movie:<id>` (o il campo `medium`).")` → `400`.
+- Regola applicata sia a `scriviSegnaleAgente` (`POST /api/agent/v1/signals`) sia a `rimuoviSegnaleAgente` (`DELETE /api/agent/v1/signals`) prima di qualsiasi lettura/scrittura su `WatchHistory`.
+- Chiavi tipizzate (`tv:<id>`/`movie:<id>`) e campo `medium` esplicito restano autoritativi; gli id non ambigui continuano a funzionare come prima.
+- Test aggiunti in `tests/agentSegnaliTicket18.test.js` (numero e stringa ambigui → 400 su POST e DELETE; id non ambiguo → 200; chiave tipizzata → 200; DELETE mirato).

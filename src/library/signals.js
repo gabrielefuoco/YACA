@@ -186,10 +186,12 @@ function parseSemeSegnale(tmdbId, medium) {
 /**
  * Il medium (`movie` | `tv`) di un tmdbId, chiesto all'indice esistente.
  *
- * Perché serve: `semiDi` separa i semi per medium (`doc.type`), e senza il medium giusto un
- * segnale su una serie finirebbe fra i film. Se `typeEsplicito` è dichiarato (chiave tipizzata
- * o campo `medium`), la verifica sull'indice è autoritativa per quel solo medium — nessun
- * ripiego silenzioso sull'altro. Altrimenti si mantiene la ricerca `movie` → `tv` come oggi.
+ * Perché serve: `WatchHistory` è indicizzata per `{ owner, context, tmdbId, type }` e
+ * `semiDi` separa i semi per medium (`doc.type`). Se `typeEsplicito` è dichiarato (chiave
+ * tipizzata o campo `medium`), la verifica sull'indice è autoritativa per quel solo medium
+ * — nessun ripiego silenzioso sull'altro. Se invece arriva un id numerico nudo, si controllano
+ * **entrambi** i medium: se l'id esiste sia come film sia come serie è ambiguo (400), così
+ * un segnale non finisce mai sul titolo sbagliato per caso.
  *
  * @param {number} tmdbId
  * @param {'movie'|'tv'|null} [typeEsplicito=null]
@@ -217,12 +219,23 @@ async function mediumDaIndice(tmdbId, typeEsplicito = null) {
         return typeEsplicito;
     }
 
+    let indice = null;
     try {
-        const indice = require('../indice');
-        if (!indice || typeof indice.getById !== 'function') return 'movie';
-        if (await indice.getById(tmdbId, 'movie')) return 'movie';
-        if (await indice.getById(tmdbId, 'tv')) return 'tv';
-    } catch (_err) {}
+        indice = require('../indice');
+    } catch (_err) {
+        return 'movie';
+    }
+    if (!indice || typeof indice.getById !== 'function') return 'movie';
+
+    const trovatoFilm = await indice.getById(tmdbId, 'movie');
+    const trovatoSerie = await indice.getById(tmdbId, 'tv');
+    if (trovatoFilm && trovatoSerie) {
+        throw new ErroreSegnale(
+            'richiesta_non_valida',
+            `id ambiguo: ${tmdbId} esiste sia come film sia come serie; usa \`tv:${tmdbId}\` o \`movie:${tmdbId}\` (o il campo \`medium\`).`
+        );
+    }
+    if (trovatoSerie) return 'tv';
     return 'movie';
 }
 
@@ -274,26 +287,24 @@ async function scriviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo, at
         throw new ErroreSegnale('non_disponibile', 'Cronologia non disponibile.');
     }
 
-    // Se il medium è dichiarato esplicitamente, la verifica sull'indice è autoritativa e precede
-    // la scrittura: niente documenti creati o alterati per un seme inesistente in quel medium.
-    const tipoRisolto = typeEsplicito ? await mediumDaIndice(id, typeEsplicito) : null;
+    // La risoluzione del medium precede lettura e scrittura: se il medium è dichiarato
+    // esplicitamente verifica quel solo medium; se è un id numerico nudo rifiuta con 400
+    // gli id ambigui presenti sia come film sia come serie.
+    const tipoRisolto = await mediumDaIndice(id, typeEsplicito);
 
     const context = contestoCronologia(profileId);
-    const filtro = { owner: userId, context, tmdbId: id };
+    const filtro = { owner: userId, context, tmdbId: id, type: tipoRisolto };
     const esistente = await HistoryModel.findOne(filtro).lean();
     const signals = unisciSegnaleAgente(esistente?.signals, { tipo: tipoPulito, at: quando });
 
     const set = { signals };
     if (!esistente) {
-        // Un documento nuovo nasce con il minimo che lo schema impone: il tipo lo dichiara
-        // l'indice (o la chiave tipizzata), la data di inserimento non è una data di visione
-        // (`semiDi` la riconosce perché coincide con `createdAt` e la scarta).
-        set.type = tipoRisolto || await mediumDaIndice(id);
+        // Un documento nuovo nasce con il minimo che lo schema impone: il tipo è quello
+        // già risolto dall'indice (o dalla chiave tipizzata), la data di inserimento non è
+        // una data di visione (`semiDi` la riconosce perché coincide con `createdAt` e la scarta).
+        set.type = tipoRisolto;
         set.source = SORGENTE_AGENTE;
         set.lastWatchedAt = quando || new Date();
-    } else if (tipoRisolto && esistente.type !== tipoRisolto) {
-        // La chiave tipizzata è autoritativa anche sull'aggiornamento del documento unico per tmdbId.
-        set.type = tipoRisolto;
     }
     await HistoryModel.updateOne(filtro, { $set: set }, { upsert: true });
 
@@ -323,15 +334,16 @@ async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo } 
         throw new ErroreSegnale('non_disponibile', 'Cronologia non disponibile.');
     }
 
+    // Stessa regola di POST /signals: un id numerico ambiguo va rifiutato con 400 prima
+    // di toccare la cronologia, e la cancellazione agisce solo sulla coppia (tmdbId, type).
+    const tipoRisolto = await mediumDaIndice(id, typeEsplicito);
+
     const context = contestoCronologia(profileId);
-    const filtro = { owner: userId, context, tmdbId: id };
+    const filtro = { owner: userId, context, tmdbId: id, type: tipoRisolto };
     const esito = { profileId: context, tmdbId: id, tipo: tipoPulito, rimosso: false };
 
     const esistente = await HistoryModel.findOne(filtro).lean();
     if (!esistente) return esito;
-    // Se il chiamante dichiara esplicitamente un medium diverso dal documento trovato, non si
-    // cancella per errore il segnale dell'altro medium.
-    if (typeEsplicito && esistente.type && esistente.type !== typeEsplicito) return esito;
 
     const signals = Array.isArray(esistente.signals) ? esistente.signals : [];
     const restanti = signals.filter(

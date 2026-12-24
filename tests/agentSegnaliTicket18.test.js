@@ -598,7 +598,7 @@ describe('Ticket 06 — /signals accetta seme tipizzato (tv:1420 / medium esplic
         expect(movies.seeds.has('1420')).toBe(false);
     });
 
-    test('medium esplicito series aggiorna anche un documento esistente con type movie', async () => {
+    test('medium esplicito series crea un documento distinto senza sovrascrivere movie:1420', async () => {
         WatchHistory.__store.push({
             owner: 'utente-a',
             context: 'p_a',
@@ -618,7 +618,10 @@ describe('Ticket 06 — /signals accetta seme tipizzato (tv:1420 / medium esplic
         });
 
         expect(risposta.status).toBe(200);
-        expect(WatchHistory.__store[0].type).toBe('tv');
+        expect(WatchHistory.__store).toHaveLength(2);
+        expect(WatchHistory.__store.find(d => d.type === 'movie')).toBeDefined();
+        expect(WatchHistory.__store.find(d => d.type === 'tv')).toBeDefined();
+        expect((await semi('p_a', 'movie')).tipi.get('1420')).toBe('watched');
         expect((await semi('p_a', 'series')).tipi.get('1420')).toBe('loved');
     });
 
@@ -671,5 +674,53 @@ describe('Ticket 06 — /signals accetta seme tipizzato (tv:1420 / medium esplic
         expect(ok.status).toBe(200);
         expect(ok.body.rimosso).toBe(true);
         expect(WatchHistory.__store).toHaveLength(0);
+    });
+});
+
+describe('Handoff v3 Ticket 07 — tmdbId numerico ambiguo ⇒ 400', () => {
+    test('POST /signals con 1420 numerico (film e serie in indice) ⇒ 400 e nulla scritto', async () => {
+        const resNum = await postSegnale({ profileId: 'p_a', tmdbId: 1420, tipo: 'loved' });
+        expect(resNum.status).toBe(400);
+        expect(resNum.body.error.code).toBe('richiesta_non_valida');
+        expect(resNum.body.error.message).toContain('id ambiguo');
+        expect(resNum.body.error.message).toContain('tv:1420');
+        expect(resNum.body.error.message).toContain('movie:1420');
+
+        const resStr = await postSegnale({ profileId: 'p_a', tmdbId: '1420', tipo: 'loved' });
+        expect(resStr.status).toBe(400);
+        expect(resStr.body.error.code).toBe('richiesta_non_valida');
+        expect(WatchHistory.__store).toHaveLength(0);
+    });
+
+    test('POST /signals con id non ambiguo (solo film 550) continua a funzionare', async () => {
+        const res = await postSegnale({ profileId: 'p_a', tmdbId: 550, tipo: 'liked' });
+        expect(res.status).toBe(200);
+        expect(WatchHistory.__store).toHaveLength(1);
+        expect(WatchHistory.__store[0].type).toBe('movie');
+    });
+
+    test('POST /signals con chiave tipizzata tv:1420 o movie:1420 funziona anche su id ambiguo', async () => {
+        const resTv = await postSegnale({ profileId: 'p_a', tmdbId: 'tv:1420', tipo: 'loved' });
+        const resMovie = await postSegnale({ profileId: 'p_a', tmdbId: 'movie:1420', tipo: 'liked' });
+        expect(resTv.status).toBe(200);
+        expect(resMovie.status).toBe(200);
+        expect(WatchHistory.__store).toHaveLength(2);
+    });
+
+    test('DELETE /signals con 1420 numerico ⇒ 400 e non cancella nessuno dei due documenti', async () => {
+        await postSegnale({ profileId: 'p_a', tmdbId: 'tv:1420', tipo: 'loved' });
+        await postSegnale({ profileId: 'p_a', tmdbId: 'movie:1420', tipo: 'loved' });
+
+        const ambiguo = await deleteSegnale('tmdbId=1420&tipo=loved&profileId=p_a');
+        expect(ambiguo.status).toBe(400);
+        expect(ambiguo.body.error.code).toBe('richiesta_non_valida');
+        expect(ambiguo.body.error.message).toContain('id ambiguo');
+        expect(WatchHistory.__store).toHaveLength(2);
+
+        const soloTv = await deleteSegnale('tmdbId=tv:1420&tipo=loved&profileId=p_a');
+        expect(soloTv.status).toBe(200);
+        expect(soloTv.body.rimosso).toBe(true);
+        expect(WatchHistory.__store).toHaveLength(1);
+        expect(WatchHistory.__store[0].type).toBe('movie');
     });
 });

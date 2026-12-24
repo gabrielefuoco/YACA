@@ -216,7 +216,7 @@ async function backfillCronologia({ owner, targetContext }) {
             delete copy.updatedAt;
             return {
                 updateOne: {
-                    filter: { owner, context: targetContext, tmdbId: copy.tmdbId },
+                    filter: { owner, context: targetContext, tmdbId: copy.tmdbId, type: copy.type },
                     update: { $set: copy },
                     upsert: true
                 }
@@ -362,9 +362,24 @@ async function salvaOrdineLibreria({ addonUuid, profileId, itemIds = [] }) {
     return cleanOrder;
 }
 
+/**
+ * Chiave canonica per identificare un documento di cronologia per medium + tmdbId
+ * (`movie:<id>` oppure `tv:<id>`). Evita collisioni quando film e serie condividono lo
+ * stesso tmdbId TMDB.
+ *
+ * @param {string|null|undefined} type
+ * @param {number|string} tmdbId
+ * @returns {string}
+ */
+function chiaveCronologia(type, tmdbId) {
+    const medium = (type === 'tv' || type === 'series' || type === 'anime') ? 'tv' : 'movie';
+    return `${medium}:${Number(tmdbId)}`;
+}
+
 module.exports = {
     WATCHLIST_PAGE_SIZE,
     contestoCronologia,
+    chiaveCronologia,
     leggiWatchlist,
     leggiTitolo,
     trovaItemLibreria,

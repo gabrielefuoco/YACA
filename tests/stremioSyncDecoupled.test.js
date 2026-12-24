@@ -125,7 +125,8 @@ describe('FIX 1: sync Stremio disaccoppiata da Trakt e cold-start', () => {
         expect(bulkOps[0].updateOne.filter).toEqual({
             owner: 'user_no_trakt',
             context: 'global',
-            tmdbId: 603
+            tmdbId: 603,
+            type: 'movie'
         });
         expect(bulkOps[0].updateOne.update.$set.signals).toEqual([
             { type: 'loved', source: 'stremio' }
