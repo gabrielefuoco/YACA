@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -52,3 +52,16 @@ medium obbligatorio — la chiave comanda.
 ## Come si verifica
 
 `npx jest` verde (3 suite rosse preesistenti a parte) + i test nuovi; prova viva con l'app.
+
+## Esito
+
+Implementato il catalogo manuale via API agente (§2) e l'anteprima che non tace (§8a):
+
+- **`src/models/AddonConfig.js`**: esteso `catalogSchema` con `titoli: { type: [String], default: undefined }` (chiavi canoniche `movie:<id>` / `tv:<id>`, nell'ordine dato) e `isKids: Boolean` (per `tipo: "bambini"` in Esplora).
+- **`src/profile/cataloghiManuali.js`**: validazione rigorosa delle chiavi tipizzate (`movie:<id>` / `tv:<id>` o `{ tmdbId, medium }`, con `key` che comanda; numeri nudi, prefissi invalidi, duplicati canonici, lista vuota, oltre 200 titoli o assenza nell'indice per quel medium → 400 con il nome della chiave), `id` stabile `creazione_<nanoid(10)>`, CRUD completo (`elencaCataloghiManuali`, `creaCatalogoManuale`, `modificaCatalogoManuale`, `eliminaCatalogoManuale`) con aggiornamento dell'impronta del manifest e rimozione da `profiles[].catalogs` in `DELETE`.
+- **`src/api/agent/index.js`**: cablate `GET`, `POST`, `PATCH /:id`, `DELETE /:id` su `/api/agent/v1/cataloghi-manuali` protette da `richiedeSessione`, `AGENT_API`, verifica di `profileId` sull'account ed errori `{ error: { code, message } }`.
+- **`src/stremio/CatalogRouter.js`**: aggiunto `serveCatalogoManuale` (prima del registro delle sei fonti, così `ricercaDoor.test.js` resta invariato) che legge direttamente dall'indice i soli titoli scelti nell'ordine dichiarato e assegna `tmdb:movie:<id>` / `tmdb:tv:<id>` così `movie:1420` e `tv:1420` coesistono senza collisione.
+- **`src/stremio/catalogHandler.js` & `src/stremio/manifest.js`**: per `source === 'manuale'` il manifest espone `defaultExtra` (`[{ name: 'skip' }]`) e `catalogHandler` non filtra via l'altro medium quando la lista è mista.
+- **`src/api/configurazione.js`**: in `POST /api/configurazione/anteprima` per id non-preset risolve prima la definizione (watchlist / `resolveCatalogDefinition` / `resolveProfileShelves`); se sconosciuto → `404 non_trovato`, se `type` incoerente (incluso id `series` senza `type: "series"`) → `400 richiesta_non_valida`.
+- **Test**: nuova suite `tests/cataloghiManuali.test.js` (12/12 verdi); aggiornate 2 asserzioni di `tests/shelfLivePreview.test.js` che misuravano il vecchio `200 OK, total: 0` sugli id sconosciuti; aggiunta `src/profile/cataloghiManuali.js` all'allowlist di `tests/proprietaDocumenti.test.js`.
+- **Verifica `npx jest`**: 236/244 suite verdi nella run completa (2351 test passati). Le uniche 2 regressioni reali (`ricercaDoor.test.js` e `proprietaDocumenti.test.js`) sono state corrette e riverificate verdi insieme a `cataloghiManuali.test.js` (3/3 suite, 39/39 test) e `shelfLivePreview.test.js` (passato). Le altre 6 suite rosse (`duckDbAndMatchmaker`, `candidateProvider`, `animeOverridesCertify`, `donghuaCatalog`, `presetBurtonOrdering`, `activeProfileHydration`) falliscono per assenza di dump TMDB Parquet / `frontend/node_modules/clsx` nel worktree.
