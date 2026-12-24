@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01, 02, 03, 04, 05, 06, 07
 
@@ -35,3 +35,10 @@ del repo vuole changelog + Esito.
 ## Come si verifica
 
 Nessun link morto in `docs/INDEX.md`; i `file:riga` esistono.
+
+## Esito
+
+- **`docs/CURA_AND_AGENT_API.md`**: aggiornato su tutti i punti dell'handoff v3 (nuovo formato `rowId` stabile + `seme_forte` + riconciliazione + `400` espliciti + compatibilità, §4.14 cataloghi manuali con id tipizzati ed esempio `1420`, `dedupRighe` + `duplicatiRimossi` + `metriche` in `/compile`/`/rows`/`/istantanee`/`/attiva`, operazione `riga.semiMotore` nella lista ora di 11 operazioni, `POST /api/profilo/profili/:profileId/duplica` e guardia idempotente su `cambiaTipoProfilo`, indice `WatchHistory` per medium + migrazione + `chiaveCronologia`, `400` su `tmdbId` numerico ambiguo in `POST/DELETE /signals`, §8.2 anteprima `404`/`400`, tabella §12 aggiornata con i file e test nuovi). Tutti i riferimenti `file:riga` riallineati al sorgente corrente.
+- **`docs/CHANGELOG.md`**: aggiunta voce del 24/12/2026 per l'handoff v3 con i commit di `main`.
+- **`.scratch/handoff-v3/map.md`**: aggiunta sezione **Esito (24/12/2026)**.
+- **Verifica**: controllo automatico link relativi e `file:riga` in `docs/CURA_AND_AGENT_API.md` e `docs/INDEX.md` (`bad=0`); grep positivo di tutti i 12 nomi di campo/simboli nuovi in `docs/CURA_AND_AGENT_API.md`. Nessuna modifica a `src/`, `services/`, `tests/`, `scripts/`.

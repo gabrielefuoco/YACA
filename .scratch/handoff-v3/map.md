@@ -43,3 +43,22 @@ medium**, **segnali con id ambiguo → 400**, e i minori (anteprima che non tace
 - I ticket `film-v3/issues/01..12` dell'altro repo (tool dell'agente: fail-closed lato client,
   risposte compatte, batch, paginazione): vivono là, non qui. Qui solo ciò che tocca YACA.
 - Rifacimento del `catalog_id` dei preset (`yaca_<preset>_movies`): non sono righe del motore.
+
+## Esito (24/12/2026)
+
+Tutti i ticket 01–07 e 09 sono chiusi e in `main`:
+
+| Ticket | Esito | Commit in `main` |
+|---|---|---|
+| [01](issues/01-rowid-stabili.md) | `catalog_id` / `rowId` `yaca_<sha1(semi ordinati)[:10]>_<medium>`, `seme_forte`, riconciliazione Jaccard ≥ 0.5, `migrazioniRighe` / `righeOrfane`, `400` espliciti, guardia blueprint storica preservata | `c1b36b88`, `355415d0`, `5463bf71`, `756195c0` |
+| [02](issues/02-catalogo-manuale.md) | `GET/POST/PATCH/DELETE /api/agent/v1/cataloghi-manuali` con chiavi tipizzate e `creazione_<nanoid(10)>`; anteprima `404`/`400` | `98dafab7`, `427c908f`, `809ce121`, `e4cd4ff8` |
+| [03](issues/03-dedup-e-metriche.md) | `opzioni: { dedupRighe: true }`, `duplicatiRimossi`, `metriche` per riga in `/compile`, `/istantanee`, `/attiva`, `/rows` | `d06b110c`, `ced285be` |
+| [04](issues/04-semi-riga-motore.md) | Nuova operazione `riga.semiMotore` (11ª) con soli semi tipizzati su righe del motore | `d06b110c`, `ced285be` |
+| [05](issues/05-duplica-profilo.md) | `POST /api/profilo/profili/:profileId/duplica` (`ereditaSemiDa`), verifica `PATCH tipo` sul profilo attivo con guardia idempotente | `be3146a5`, `660f6fe1` |
+| [06](issues/06-watchhistory-per-medium.md) | Indice unico `WatchHistory` `{ owner, context, tmdbId, type }`, `chiaveCronologia`, migrazione fail-closed `scripts/migra-watchhistory-indice-medium.js` | `85303d53`, `022e66cc`, `219b6f41` |
+| [07](issues/07-segnali-ambiguo-400.md) | `POST/DELETE /api/agent/v1/signals` con id numerico ambiguo → `400 richiesta_non_valida` | `85303d53`, `022e66cc`, `219b6f41` |
+| [09](issues/09-docs-e-chiusura.md) | Aggiornati `docs/CURA_AND_AGENT_API.md`, `docs/CHANGELOG.md` e questa mappa; verificati link relativi, `file:riga` e presenza dei nuovi campi | *(commit corrente)* |
+
+- **Verifica**: controllo automatico link relativi e `file:riga` su `docs/CURA_AND_AGENT_API.md` e `docs/INDEX.md` (`bad=0`); grep di tutti i nomi di campo nuovi presenti nel documento.
+- **Nota operativa**: dopo il deploy in produzione eseguire `node scripts/migra-watchhistory-indice-medium.js` (dry-run) e poi `--apply` per migrare l'indice di `WatchHistory`.
+- **Cosa resta fuori**: nulla per questa mappa.
