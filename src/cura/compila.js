@@ -27,7 +27,13 @@ const { risolviProfiloDiAccount } = require('./contesto');
 const { raccoltaSemi, semiPerMotore, risolviRiferimentiSemi, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
 const { raccogliSemiDalleOperazioni } = require('./operazioni');
 const { risolviCura } = require('./risoluzione');
-const { costruisciRighe, rigaPubblica } = require('./istantanea');
+const {
+    costruisciRighe,
+    riconciliaRighe,
+    migraOperazioni,
+    trovaRigheOrfane,
+    rigaPubblica
+} = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
 const {
     ErroreCura,
@@ -264,6 +270,49 @@ async function compila({ userId, profileId } = {}) {
         }
 
         const righe = costruisciRighe(risposta.scaffali, risolto);
+        const migrazioniRighe = riconciliaRighe(viva?.righe || [], righe);
+        let operazioniFinali = operazioni;
+        if (Object.keys(migrazioniRighe).length > 0 && operazioni.length > 0) {
+            const esitoMigrazione = migraOperazioni(operazioni, migrazioniRighe);
+            if (esitoMigrazione.migrate) {
+                operazioniFinali = esitoMigrazione.operazioni;
+                // Persiste la cura migrata così le prossime letture e compilazioni vedono i nuovi id.
+                if (typeof Cura.findOneAndUpdate === 'function') {
+                    await Cura.findOneAndUpdate(
+                        { owner: userId, profilo: profilo.id },
+                        {
+                            $set: {
+                                operazioni: operazioniFinali,
+                                aggiornataIl: new Date()
+                            },
+                            $inc: { versione: 1 }
+                        },
+                        { new: true }
+                    );
+                }
+                // Se un id migrato compariva in `riga.ordina`, riallinea subito l'ordine dell'istantanea.
+                const opOrdina = operazioniFinali.find(o => o && o.op === 'riga.ordina' && Array.isArray(o.ids));
+                if (opOrdina && opOrdina.ids.length > 0) {
+                    const perId = new Map(righe.map(r => [r.rowId, r]));
+                    const ordinate = [];
+                    const usate = new Set();
+                    for (const oid of opOrdina.ids) {
+                        const r = perId.get(oid);
+                        if (r && !usate.has(oid)) {
+                            ordinate.push(r);
+                            usate.add(oid);
+                        }
+                    }
+                    for (const r of righe) {
+                        if (!usate.has(r.rowId)) ordinate.push(r);
+                    }
+                    righe.length = 0;
+                    righe.push(...ordinate);
+                    righe.forEach((r, i) => { r.ordine = i + 1; });
+                }
+            }
+        }
+        const righeOrfane = trovaRigheOrfane(operazioniFinali, righe);
         const versioni = normalizzaVersioni(risposta.versioni);
         const id = `ist_${nanoid(10)}`;
         const creataIl = new Date();
@@ -296,7 +345,9 @@ async function compila({ userId, profileId } = {}) {
             id,
             creataIl: isoData(creataIl),
             durataMs,
-            righe: righe.map(rigaPubblica)
+            righe: righe.map(rigaPubblica),
+            ...(Object.keys(migrazioniRighe).length > 0 ? { migrazioniRighe } : {}),
+            ...(righeOrfane.length > 0 ? { righeOrfane } : {})
         };
     } finally {
         compilazioniInCorso.delete(chiaveLock);

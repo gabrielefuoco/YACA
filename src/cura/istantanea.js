@@ -119,6 +119,177 @@ function costruisciRighe(scaffali, risolto) {
     return righe;
 }
 
+/**
+ * Insieme canonico dei semi (`movie:<id>` / `tv:<id>`) di una riga, usato per riconoscere
+ * lo stesso cluster quando il suo `rowId` cambia (o nella migrazione dai vecchi id numerici).
+ */
+function setSemiCanonici(riga) {
+    const out = new Set();
+    if (!riga || typeof riga !== 'object') return out;
+    const chiavi = Array.isArray(riga.semiChiavi) ? riga.semiChiavi : [];
+    const semi = Array.isArray(riga.semi) ? riga.semi : [];
+    if (chiavi.length > 0) {
+        for (const c of chiavi) {
+            if (typeof c === 'string' && c.includes(':')) out.add(c);
+        }
+    }
+    if (out.size === 0 && semi.length > 0) {
+        for (const id of semi) {
+            const n = Number(id);
+            if (Number.isFinite(n) && n > 0) out.add(chiaveDaMedium(riga.medium, n));
+        }
+    }
+    return out;
+}
+
+/**
+ * Riconcilia le righe del motore vecchie con quelle nuove restituendo una mappa
+ * `{ [idVecchio]: idNuovo }` per i cluster riconosciuti tramite overlap Jaccard >= soglia.
+ *
+ * Perché: se un cluster guadagna o perde un seme (o passa dal vecchio id numerico
+ * `yaca_<tmdbId>_<medium>` al nuovo hash `yaca_<sha1[:10]>_<medium>`), la cura salvata
+ * può migrare i suoi riferimenti invece di perderli in silenzio.
+ *
+ * @param {Array<object>} righeVecchie
+ * @param {Array<object>} righeNuove
+ * @param {number} [soglia=0.5]
+ * @returns {Record<string, string>}
+ */
+function riconciliaRighe(righeVecchie, righeNuove, soglia = 0.5) {
+    const vecchie = (Array.isArray(righeVecchie) ? righeVecchie : [])
+        .filter(r => r && r.rowId && (r.origine || 'motore') === 'motore');
+    const nuove = (Array.isArray(righeNuove) ? righeNuove : [])
+        .filter(r => r && r.rowId && (r.origine || 'motore') === 'motore');
+
+    const idsNuoviPresenti = new Set(nuove.map(r => String(r.rowId)));
+    const idsVecchiPresenti = new Set(vecchie.map(r => String(r.rowId)));
+
+    // Escludi le righe il cui id esiste già identico da entrambe le parti.
+    const vecchieScomparse = vecchie.filter(r => !idsNuoviPresenti.has(String(r.rowId)));
+    const nuoveCandidate = nuove.filter(r => !idsVecchiPresenti.has(String(r.rowId)));
+
+    if (vecchieScomparse.length === 0 || nuoveCandidate.length === 0) {
+        return {};
+    }
+
+    const coppie = [];
+    for (const v of vecchieScomparse) {
+        const setV = setSemiCanonici(v);
+        if (setV.size === 0) continue;
+        const medV = v.medium === 'tv' || v.medium === 'series' ? 'series' : 'movie';
+        for (const n of nuoveCandidate) {
+            const medN = n.medium === 'tv' || n.medium === 'series' ? 'series' : 'movie';
+            if (medV !== medN) continue;
+            const setN = setSemiCanonici(n);
+            if (setN.size === 0) continue;
+            let intersezione = 0;
+            for (const s of setV) {
+                if (setN.has(s)) intersezione += 1;
+            }
+            if (intersezione === 0) continue;
+            const unione = setV.size + setN.size - intersezione;
+            const jaccard = unione > 0 ? intersezione / unione : 0;
+            if (jaccard >= soglia) {
+                coppie.push({
+                    vecchio: String(v.rowId),
+                    nuovo: String(n.rowId),
+                    jaccard,
+                    intersezione
+                });
+            }
+        }
+    }
+
+    // Matching greedy 1-a-1: prima la similarità Jaccard più alta, poi più semi in comune.
+    coppie.sort((a, b) => {
+        if (b.jaccard !== a.jaccard) return b.jaccard - a.jaccard;
+        if (b.intersezione !== a.intersezione) return b.intersezione - a.intersezione;
+        return a.vecchio.localeCompare(b.vecchio);
+    });
+
+    const mappa = {};
+    const usatiVecchi = new Set();
+    const usatiNuovi = new Set();
+    for (const c of coppie) {
+        if (usatiVecchi.has(c.vecchio) || usatiNuovi.has(c.nuovo)) continue;
+        mappa[c.vecchio] = c.nuovo;
+        usatiVecchi.add(c.vecchio);
+        usatiNuovi.add(c.nuovo);
+    }
+    return mappa;
+}
+
+/**
+ * Riscrive i riferimenti `rowId` / `da` / `a` / `righe` / `ids` nelle operazioni della cura
+ * usando una mappa `idVecchio -> idNuovo`. Restituisce una copia nuova senza mutare l'input.
+ */
+function migraOperazioni(operazioni, mappaId) {
+    const lista = Array.isArray(operazioni) ? operazioni : [];
+    if (!mappaId || typeof mappaId !== 'object' || Object.keys(mappaId).length === 0) {
+        return { operazioni: lista, migrate: false };
+    }
+    const traduci = (id) => (Object.prototype.hasOwnProperty.call(mappaId, id) ? mappaId[id] : id);
+    let migrate = false;
+    const uscite = lista.map(op => {
+        if (!op || typeof op !== 'object') return op;
+        const copia = { ...op };
+        if (typeof copia.rowId === 'string') {
+            const nuovo = traduci(copia.rowId);
+            if (nuovo !== copia.rowId) { copia.rowId = nuovo; migrate = true; }
+        }
+        if (typeof copia.da === 'string') {
+            const nuovo = traduci(copia.da);
+            if (nuovo !== copia.da) { copia.da = nuovo; migrate = true; }
+        }
+        if (typeof copia.a === 'string') {
+            const nuovo = traduci(copia.a);
+            if (nuovo !== copia.a) { copia.a = nuovo; migrate = true; }
+        }
+        if (Array.isArray(copia.righe)) {
+            const nuoveRighe = copia.righe.map(id => {
+                const nuovo = traduci(String(id));
+                if (nuovo !== String(id)) migrate = true;
+                return nuovo;
+            });
+            copia.righe = nuoveRighe;
+        }
+        if (Array.isArray(copia.ids)) {
+            const visti = new Set();
+            const nuoviIds = [];
+            for (const id of copia.ids) {
+                const nuovo = traduci(String(id));
+                if (nuovo !== String(id)) migrate = true;
+                if (!visti.has(nuovo)) {
+                    visti.add(nuovo);
+                    nuoviIds.push(nuovo);
+                }
+            }
+            copia.ids = nuoviIds;
+        }
+        return copia;
+    });
+    return { operazioni: uscite, migrate };
+}
+
+/** Trova gli id referenziati dalle operazioni della cura che non compaiono in `righe`. */
+function trovaRigheOrfane(operazioni, righe) {
+    const presenti = new Set((Array.isArray(righe) ? righe : []).map(r => String(r.rowId)));
+    const orfane = new Set();
+    const controlla = (id) => {
+        if (typeof id === 'string' && !presenti.has(id)) orfane.add(id);
+    };
+    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+        if (!op || typeof op !== 'object') continue;
+        if (op.op === 'riga.aggiungi') continue;
+        controlla(op.rowId);
+        controlla(op.da);
+        controlla(op.a);
+        if (Array.isArray(op.righe)) op.righe.forEach(id => controlla(String(id)));
+        if (Array.isArray(op.ids)) op.ids.forEach(id => controlla(String(id)));
+    }
+    return [...orfane];
+}
+
 /** La forma pubblica di una riga, con `semiChiavi` sempre allineate a `semi`. */
 function rigaPubblica(riga) {
     const semi = Array.isArray(riga.semi) ? riga.semi : [];
@@ -143,5 +314,8 @@ module.exports = {
     trovaRigaDichiarata,
     chiaviDaShelf,
     costruisciRighe,
+    riconciliaRighe,
+    migraOperazioni,
+    trovaRigheOrfane,
     rigaPubblica
 };

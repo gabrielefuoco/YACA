@@ -338,10 +338,11 @@ function isHeroCatalogId(id) {
     // I cataloghi della libreria, della ricerca e i preset non sono righe hero, anche
     // quando il loro id finisce per `_series`.
     if (/^yaca_(watchlist|search|preset)_/.test(id)) return false;
-    // Righe del motore (`yaca_<tmdbId>_<medium>`) e righe dichiarate dalla cura
-    // (`yaca_r_<rowId>_<medium>`): sono le due famiglie di cataloghi dinamici (ticket 10/16/17).
+    // Righe del motore: nuovo formato stabile (`yaca_<sha1[:10]>_<medium>`), formato legacy
+    // (`yaca_<tmdbId>_<medium>`) per compatibilità con le istantanee esistenti, e righe
+    // dichiarate dalla cura (`yaca_r_<rowId>_<medium>`).
     // Gli id legacy rimossi (`yaca_hybrid_series`, `yaca_true_blend_movies`) restano fuori.
-    if (/^yaca_(?:\d+|r_.+)_(movie|series|movies)$/.test(id)) return true;
+    if (/^yaca_(?:\d+|[a-f0-9]{10}|r_.+)_(movie|series|movies)$/.test(id)) return true;
     return HERO_PREFIXES.some(prefix => id.startsWith(prefix));
 }
 
