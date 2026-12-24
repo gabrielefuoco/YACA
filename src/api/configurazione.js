@@ -97,12 +97,62 @@ router.post('/anteprima', async (req, res) => {
         // Un catalogo del profilo (scaffale del grafo, watchlist, creazione) NON passa dai
         // preset: si serve con lo stesso handler che usa Stremio. Se un catalogo è valido
         // nell'app, deve esserlo anche qui — altrimenti l'anteprima mente.
+        // Un id sconosciuto o un `type` incoerente con la definizione risolta sono errori
+        // espliciti (404/400), mai un `total: 0` silenzioso.
         const ePreset = Boolean(id) && (id.startsWith('yaca_preset_') || id.startsWith('preset_') || getPresets().some(p => p.id === id));
         if (id && !ePreset && !prompt && !testo) {
+            const { WATCHLIST_CATALOGS } = require('../stremio/manifest');
+            const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
+            const { catalogDefinitionsFromShelves } = require('../catalog/registry');
+            const { resolveProfileShelves } = require('../stremio/shelvesResolver');
             const { catalogHandler } = require('../stremio/catalogHandler');
+
+            const baseId = id.startsWith('yaca_preset_') ? id.replace('yaca_preset_', '') : id;
+            let definizione = WATCHLIST_CATALOGS.find(w => w.id === id)
+                || resolveCatalogDefinition(id, fullUserConfig, baseId);
+
+            if (!definizione) {
+                const shelves = await resolveProfileShelves({
+                    userConfig: fullUserConfig,
+                    profileId: activeProfileId
+                }).catch(() => []);
+                const defsGrafo = catalogDefinitionsFromShelves(shelves);
+                definizione = defsGrafo.find(d => d.id === id || d.id === baseId) || null;
+                if (definizione && !fullUserConfig.shelves) {
+                    fullUserConfig.shelves = shelves;
+                }
+            }
+
+            if (!definizione) {
+                return erroreDominio(res, 404, 'non_trovato', `Catalogo sconosciuto: ${id}.`);
+            }
+
+            const eManuale = definizione.source === 'manuale';
+            const tipoAtteso = (definizione.type === 'movie' || definizione.type === 'series')
+                ? definizione.type
+                : null;
+            const tipoRichiesto = customType || (eManuale ? (tipoAtteso || 'movie') : 'movie');
+
+            if (tipoRichiesto !== 'movie' && tipoRichiesto !== 'series') {
+                return erroreDominio(
+                    res,
+                    400,
+                    'richiesta_non_valida',
+                    `Tipo non valido per il catalogo ${id}: ricevuto "${tipoRichiesto}". Valori ammessi: "movie", "series".`
+                );
+            }
+            if (!eManuale && tipoAtteso && tipoRichiesto !== tipoAtteso) {
+                return erroreDominio(
+                    res,
+                    400,
+                    'richiesta_non_valida',
+                    `Tipo incoerente per il catalogo ${id}: atteso "${tipoAtteso}", ricevuto "${customType || 'movie'}".`
+                );
+            }
+
             const hostUrl = `${req.protocol}://${req.get('host') || 'localhost'}`;
             const esito = await catalogHandler(
-                { id, type: customType || 'movie', extra: { skip: 0 } },
+                { id, type: tipoRichiesto, extra: { skip: 0 } },
                 fullUserConfig,
                 hostUrl
             );
@@ -112,11 +162,11 @@ router.post('/anteprima', async (req, res) => {
                 titolo: m.name,
                 anno: m.releaseInfo ? String(m.releaseInfo).substring(0, 4) : '',
                 poster: m.poster || null,
-                type: m.type || customType || 'movie'
+                type: m.type || tipoRichiesto
             }));
             return res.json(formatPreviewResponse({
-                name: null,
-                type: customType || 'movie',
+                name: definizione.name || null,
+                type: tipoRichiesto,
                 cards,
                 diagnosi: { candidati: metas.length, entrati: cards.length, tagliati: {} },
                 total: cards.length
