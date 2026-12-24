@@ -16,12 +16,14 @@ const { nonDisponibile, richiestaNonValida } = require('./errori');
 // proprietaria (`PRECEDENZA_SEGNALE`, ticket 22), invece di riscriverne una copia.
 
 /**
- * Unisce i semi dei due medium in una mappa per tmdbId.
+ * Unisce i semi dei due medium in una mappa per chiave canonica (`movie:<id>` / `tv:<id>`).
+ * Lo stesso tmdbId presente sia come film sia come serie resta due semi distinti (ticket 10):
+ * WatchHistory li tiene già separati per medium (ticket 06).
  *
  * @param {{userId: string, profilo: {id: string, leve?: object}}} params
  * @returns {Promise<Map<string, {tmdbId: number, peso: number, tipo: string,
  *   sorgente: 'agent'|'stremio'|'manuale', at: number|null, medium: 'movie'|'series',
- *   plays: number}>>}
+ *   chiave: string, plays: number}>>}
  */
 async function raccoltaSemi({ userId, profilo }) {
     const uniti = new Map();
@@ -55,16 +57,19 @@ async function raccoltaSemi({ userId, profilo }) {
         for (const [idGrezzo, pesoGrezzo] of seeds.entries()) {
             const tmdbId = Number(idGrezzo);
             if (!Number.isFinite(tmdbId) || tmdbId <= 0) continue;
-            const chiave = String(tmdbId);
-            const tipo = tipi.get(idGrezzo) ?? tipi.get(tmdbId) ?? tipi.get(chiave) ?? 'watched';
+            // La libreria restituisce le mappe per tmdbId (numerico o stringa): la chiave
+            // canonica si usa solo nella mappa unita, così film e serie non si fondono.
+            const chiaveNumerica = String(tmdbId);
+            const chiave = chiaveDaMedium(medium, tmdbId);
+            const tipo = tipi.get(idGrezzo) ?? tipi.get(tmdbId) ?? tipi.get(chiaveNumerica) ?? 'watched';
             const sorgente = sorgenti.get(idGrezzo)
                 ?? sorgenti.get(tmdbId)
-                ?? sorgenti.get(chiave)
+                ?? sorgenti.get(chiaveNumerica)
                 ?? library.etichettaSorgente(null);
             const peso = Number(pesoGrezzo) || 0;
-            const atGrezzo = ultimaVisione.get(idGrezzo) ?? ultimaVisione.get(tmdbId) ?? ultimaVisione.get(chiave);
+            const atGrezzo = ultimaVisione.get(idGrezzo) ?? ultimaVisione.get(tmdbId) ?? ultimaVisione.get(chiaveNumerica);
             const at = Number(atGrezzo) > 0 ? Number(atGrezzo) : null;
-            const nPlays = Number(plays.get(idGrezzo) ?? plays.get(tmdbId) ?? plays.get(chiave) ?? 1);
+            const nPlays = Number(plays.get(idGrezzo) ?? plays.get(tmdbId) ?? plays.get(chiaveNumerica) ?? 1);
 
             const esistente = uniti.get(chiave);
             if (!esistente) {
@@ -75,12 +80,12 @@ async function raccoltaSemi({ userId, profilo }) {
                     sorgente,
                     at,
                     medium,
-                    chiave: chiaveDaMedium(medium, tmdbId),
+                    chiave,
                     plays: Number.isFinite(nPlays) && nPlays >= 0 ? nPlays : 1
                 });
             } else {
-                // Stesso id nei due medium (raro): vince il segnale più forte, poi peso,
-                // poi data; medium, chiave e sorgente viaggiano col segnale vincente.
+                // Stessa chiave canonica ripetuta nello stesso medium: vince il segnale più
+                // forte, poi peso, poi data; sorgente viaggia col segnale vincente.
                 const forzaNuovo = library.PRECEDENZA_SEGNALE[tipo] ?? 0;
                 const forzaEsistente = library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0;
                 let vinceIlNuovo = false;
