@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -39,3 +39,24 @@ E il motore riceve un seme solo dei due.
 
 `npx jest` verde (3 rossi preesistenti a parte) + i test nuovi; prova viva: `/seeds` con
 `movie:1420` e `tv:1420` entrambi presenti.
+
+## Esito (24/12/2026)
+
+- **`src/cura/semi.js`**: `raccoltaSemi` ora indicizza la mappa unita per chiave canonica
+  (`movie:<id>` / `tv:<id>`) invece che per `String(tmdbId)`. Per la lettura dalle mappe
+  restituite da `library.semiDi` si continua a usare `chiaveNumerica = String(tmdbId)`, mentre
+  in `uniti` `movie:1420` e `tv:1420` restano due voci distinte con i propri `tmdbId`, `medium`,
+  `chiave`, `peso`, `tipo`, `sorgente`, `at`, `plays`. Il ramo `else` resta valido se la stessa
+  chiave canonica compare più volte nello stesso medium.
+- **`conteggiSemi`, `semiPerMotore`, `mappaSemiDaRighe`, `/seeds`, `/state`, `compila`,
+  `risolviRiferimentiSemi`**: già basati su `mappaSemi.values()` e chiavi canoniche; il seme
+  numerico nudo `1420` con entrambi i medium nel profilo continua a restituire `400` «Seme ambiguo».
+- **`tests/semiMedium.test.js`**: aggiornati e ampliati i test per verificare la convivenza di
+  `movie:1420` e `tv:1420` in `raccoltaSemi`, `conteggiSemi`, `semiPerMotore`, `mappaSemiDaRighe`,
+  `leggiSemi` (`/seeds`), `leggiStato` (`/state`), `compila` (payload `semi` e `gruppi`) e
+  l'errore `400` «Seme ambiguo» sul numerico nudo `1420`.
+- **Verifica**: `npx jest` → 244/247 suite verdi (2421 test passati, 6 skipped, 1 suite skipped);
+  i soli 3 file rossi sono i preesistenti `tests/compilatore.test.js`, `tests/risolutori.test.js`,
+  `tests/heroMovieDateRegression.test.js`.
+- **Nota docs**: `docs/` non è stato toccato; se la documentazione cita conteggi/comportamento di
+  `raccoltaSemi` con lo stesso `tmdbId` su due medium, va allineata in un passaggio dedicato.
