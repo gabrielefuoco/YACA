@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -30,3 +30,13 @@ vedere l'entità della sovrapposizione. Specifica: [`../handoff-v3.md`](../hando
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva con due righe che si sovrappongono.
+
+## Esito
+
+- **Opzione scelta**: `opzioni: { dedupRighe: true }` nel corpo di `POST /api/agent/v1/compile` (default `false`: comportamento invariato). Validazione stretta in `src/cura/compila.js` (`validaOpzioniCompilazione`): tipi errati o chiavi sconosciute → `400 richiesta_non_valida`. `src/api/agent/index.js` inoltra `opzioni` a `cura.compila` (1 riga).
+- **Dedup e buchi**: `applicaDedupEMetriche` (`src/cura/istantanea.js`) scorre le righe nell'`ordine` finale (dopo eventuale riordino da `migrazioniRighe`). Con `dedupRighe: true` ogni titolo (`chiaveTitolo`) appare una sola volta nella riga più prioritaria; le righe che si svuotano vengono omesse e `ordine` viene rinumerato `1..k` (niente buchi).
+- **Metriche per riga e globale**:
+  - ogni riga in `POST /compile`, `POST /istantanee/:id/attiva` e `GET /rows` espone `metriche: { titoli, giaVisti, duplicatiConRighePrecedenti, punteggioMin, punteggioMax }` (`punteggioMin`/`Max` sono `null` se assenti; `duplicatiConRighePrecedenti` conta le sovrapposizioni con righe precedenti prima della rimozione);
+  - riepilogo globale `duplicatiRimossi: n` salvato su `Istantanea` (`src/cura/models/Istantanea.js`) e restituito da `POST /compile`, `POST /istantanee/:id/attiva` e `GET /istantanee`;
+  - **ripiego dichiarato per istantanee vecchie** in `GET /istantanee`: se `r.metriche` non è salvato, `metricheDiRigaConRipiego` ricalcola `titoli`, `duplicatiConRighePrecedenti`, `punteggioMin`, `punteggioMax` sui titoli salvati con `giaVisti: 0` (la cronologia al momento della vecchia compilazione non è storicizzata) e `duplicatiRimossi: 0`.
+- **Test**: `tests/dedupSemiMotore.test.js` (unit + HTTP end-to-end).

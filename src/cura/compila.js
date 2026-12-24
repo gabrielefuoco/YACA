@@ -29,6 +29,8 @@ const { raccogliSemiDalleOperazioni } = require('./operazioni');
 const { risolviCura } = require('./risoluzione');
 const {
     costruisciRighe,
+    applicaDedupEMetriche,
+    metricheDiRigaConRipiego,
     riconciliaRighe,
     migraOperazioni,
     trovaRigheOrfane,
@@ -150,10 +152,29 @@ async function potaIstantanee({ owner, profilo, vivaId }) {
     }
 }
 
+function validaOpzioniCompilazione(opzioni) {
+    if (opzioni === undefined || opzioni === null) {
+        return { dedupRighe: false };
+    }
+    if (typeof opzioni !== 'object' || Array.isArray(opzioni)) {
+        throw richiestaNonValida('Il campo `opzioni` deve essere un oggetto.');
+    }
+    const ammesse = ['dedupRighe'];
+    const sconosciute = Object.keys(opzioni).filter(k => !ammesse.includes(k));
+    if (sconosciute.length > 0) {
+        throw richiestaNonValida(`Opzione di compilazione sconosciuta: \`${sconosciute[0]}\`.`);
+    }
+    if (opzioni.dedupRighe !== undefined && typeof opzioni.dedupRighe !== 'boolean') {
+        throw richiestaNonValida('Il campo `opzioni.dedupRighe` deve essere booleano (true/false).');
+    }
+    return { dedupRighe: Boolean(opzioni.dedupRighe) };
+}
+
 /**
  * POST /compile — compila la cura e mette online la nuova istantanea.
  */
-async function compila({ userId, profileId } = {}) {
+async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
+    const opzioniCompilazione = validaOpzioniCompilazione(opzioniRichiesta);
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
     const chiaveLock = `${userId}::${profilo.id}`;
     if (compilazioniInCorso.has(chiaveLock)) {
@@ -196,7 +217,8 @@ async function compila({ userId, profileId } = {}) {
                 operazioni,
                 righeVive: viva?.righe || [],
                 mappaSemi,
-                chiaviNumeriche
+                chiaviNumeriche,
+                idempotenteSemiMotore: true
             });
         } catch (err) {
             if (err instanceof ErroreCura) throw err;
@@ -313,6 +335,14 @@ async function compila({ userId, profileId } = {}) {
             }
         }
         const righeOrfane = trovaRigheOrfane(operazioniFinali, righe);
+        const chiaviVisteProfilo = new Set();
+        for (const voce of raccolta.values()) {
+            chiaviVisteProfilo.add(voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId));
+        }
+        const { righe: righeFinali, duplicatiRimossi } = applicaDedupEMetriche(righe, {
+            dedupRighe: opzioniCompilazione.dedupRighe,
+            chiaviVisteProfilo
+        });
         const versioni = normalizzaVersioni(risposta.versioni);
         const id = `ist_${nanoid(10)}`;
         const creataIl = new Date();
@@ -329,7 +359,8 @@ async function compila({ userId, profileId } = {}) {
             esito: 'ok',
             errore: null,
             versioni,
-            righe,
+            righe: righeFinali,
+            duplicatiRimossi,
             viva: false
         });
         await mettiViva({
@@ -345,7 +376,8 @@ async function compila({ userId, profileId } = {}) {
             id,
             creataIl: isoData(creataIl),
             durataMs,
-            righe: righe.map(rigaPubblica),
+            duplicatiRimossi,
+            righe: righeFinali.map(rigaPubblica),
             ...(Object.keys(migrazioniRighe).length > 0 ? { migrazioniRighe } : {}),
             ...(righeOrfane.length > 0 ? { righeOrfane } : {})
         };
@@ -365,24 +397,32 @@ async function elencaIstantanee({ userId, profileId } = {}) {
     return {
         versioni: versioniDi({ living: viva, ultima: tutte[0] || null }),
         profileId: profilo.id,
-        istantanee: tutte.map(s => ({
-            id: s.id,
-            creataIl: isoData(s.creataIl),
-            durataMs: Number(s.durataMs) || 0,
-            esito: s.esito,
-            viva: Boolean(s.viva),
-            ...(s.esito === 'errore' && s.errore ? { errore: s.errore } : {}),
-            righe: (Array.isArray(s.righe) ? s.righe : []).map(r => ({
-                rowId: r.rowId,
-                nome: r.nome,
-                ordine: r.ordine,
-                origine: r.origine,
-                stato: r.stato,
-                medium: r.medium,
-                semi: Array.isArray(r.semi) ? r.semi.length : 0,
-                titoli: Array.isArray(r.titoli) ? r.titoli.length : 0
-            }))
-        }))
+        istantanee: tutte.map(s => {
+            const vistiInPrecedenti = new Set();
+            const righeOrdinate = (Array.isArray(s.righe) ? s.righe : [])
+                .slice()
+                .sort((a, b) => (Number(a?.ordine) || 0) - (Number(b?.ordine) || 0));
+            return {
+                id: s.id,
+                creataIl: isoData(s.creataIl),
+                durataMs: Number(s.durataMs) || 0,
+                esito: s.esito,
+                viva: Boolean(s.viva),
+                duplicatiRimossi: Number(s.duplicatiRimossi) || 0,
+                ...(s.esito === 'errore' && s.errore ? { errore: s.errore } : {}),
+                righe: righeOrdinate.map(r => ({
+                    rowId: r.rowId,
+                    nome: r.nome,
+                    ordine: r.ordine,
+                    origine: r.origine,
+                    stato: r.stato,
+                    medium: r.medium,
+                    semi: Array.isArray(r.semi) ? r.semi.length : 0,
+                    titoli: Array.isArray(r.titoli) ? r.titoli.length : 0,
+                    metriche: metricheDiRigaConRipiego(r, vistiInPrecedenti)
+                }))
+            };
+        })
     };
 }
 
@@ -434,6 +474,7 @@ async function tornaAIstantanea({ userId, profileId, istantaneaId } = {}) {
             id: target.id,
             creataIl: isoData(target.creataIl),
             durataMs: Number(target.durataMs) || 0,
+            duplicatiRimossi: Number(target.duplicatiRimossi) || 0,
             righe
         };
     } finally {

@@ -26,7 +26,9 @@ const rigaSchema = new mongoose.Schema({
     semi: { type: [Number], default: [] },
     // Chiavi di canone (`movie:603`, `tv:1399`) allineate a `semi`: servizio interno delle macro.
     semiChiavi: { type: [String], default: [] },
-    titoli: { type: [mongoose.Schema.Types.Mixed], default: [] }
+    titoli: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    // Metriche di sovrapposizione/punteggi calcolate in compilazione (ticket 03).
+    metriche: { type: mongoose.Schema.Types.Mixed, default: null }
 }, { _id: false });
 
 const istantaneaSchema = new mongoose.Schema({
@@ -43,6 +45,7 @@ const istantaneaSchema = new mongoose.Schema({
         ricetta: { type: String, default: null }
     },
     righe: { type: [rigaSchema], default: [] },
+    duplicatiRimossi: { type: Number, default: 0 },
     viva: { type: Boolean, default: false }
 }, {
     collection: 'istantanee',

@@ -231,7 +231,8 @@ router.put('/cure', richiedeSessione, eseguiRotta(req => cura.scriviCura({
 
 router.post('/compile', richiedeSessione, eseguiRotta(req => cura.compila({
     userId: req.utenteId,
-    profileId: profiloDaRichiesta(req)
+    profileId: profiloDaRichiesta(req),
+    opzioni: req.body ? req.body.opzioni : undefined
 })));
 
 router.get('/istantanee', richiedeSessione, eseguiRotta(req => cura.elencaIstantanee({

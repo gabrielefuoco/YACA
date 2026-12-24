@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -30,3 +30,17 @@ righe del motore l'unica strada era `riga.separa` o fonderle. Specifica:
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva: riga motore con un seme tolto e uno aggiunto.
+
+## Esito
+
+- **Operazione**: aggiunta `riga.semiMotore { rowId, aggiungi?, togli? }` in `src/cura/operazioni.js` (`OPERAZIONI_AMMESSE`, `CAMPI_PER_OPERAZIONE`, `raccogliSemiDalleOperazioni`) e `src/cura/risoluzione.js`.
+- **Validazioni**:
+  - `validaListaSemiTipizzati` richiede esclusivamente chiavi tipizzate `movie:<id>` / `tv:<id>` (numeri nudi → `400`), 1..20 semi, nessun duplicato, almeno un campo tra `aggiungi` e `togli` non vuoto;
+  - `PUT /cure` valida subito contro l'istantanea viva e l'indice senza chiamare il motore: seme inesistente → `400`, già presente in `aggiungi` → `400`, assente in `togli` → `400`, riga che resterebbe senza semi → `400`, totale > 20 semi → `400`;
+  - `riga.semiMotore` rifiuta righe dell'agente (`400`, indicando di usare `riga.semi`); `riga.semi` resta solo-agente (`400` su righe del motore);
+  - `GET /cure` restituisce `riga.semiMotore` esattamente nella forma inviata.
+- **Composizione con `origine`, `catalog_id` e riconciliazione (ticket 01)**:
+  - la riga resta `origine: 'motore'` e viene inviata al motore come gruppo dichiarato (`gruppi`) con il nuovo insieme di semi;
+  - in `costruisciRighe` (`src/cura/istantanea.js`), quando una riga dichiarata ha `origine === 'motore'` e il suo `rowId` è nel formato motore (`yaca_<10 hex|tmdbId>_<movie|series>`), `catalog_id` resta uguale a `rowId` invece del `yaca_<rowId>_<medium>` restituito dal motore: così `isHeroCatalogId` (manifest/catalogHandler) continua a riconoscerla e `riconciliaRighe` non produce migrazioni spurie;
+  - in compilazione `risolviCura` usa `idempotenteSemiMotore: true`, così ricompilare la stessa cura quando l'istantanea viva ha già i semi aggiornati non fallisce con `400`.
+- **Test**: `tests/dedupSemiMotore.test.js`.

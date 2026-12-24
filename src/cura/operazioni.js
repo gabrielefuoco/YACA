@@ -24,6 +24,7 @@ const OPERAZIONI_AMMESSE = Object.freeze([
     'riga.aggiungi',
     'riga.togli',
     'riga.semi',
+    'riga.semiMotore',
     'riga.sposta',
     'riga.unisci',
     'riga.separa',
@@ -38,6 +39,7 @@ const CAMPI_PER_OPERAZIONE = Object.freeze({
     'riga.aggiungi': ['op', 'rowId', 'nome', 'semi'],
     'riga.togli': ['op', 'rowId'],
     'riga.semi': ['op', 'rowId', 'aggiungi', 'togli'],
+    'riga.semiMotore': ['op', 'rowId', 'aggiungi', 'togli'],
     'riga.sposta': ['op', 'seme', 'da', 'a'],
     'riga.unisci': ['op', 'righe', 'nome'],
     'riga.separa': ['op', 'rowId', 'nome', 'semi'],
@@ -117,6 +119,38 @@ function validaListaSemi(valore, campo) {
         );
     }
     const normalizzati = valore.map(validaSeme);
+    const visti = new Set();
+    for (const seme of normalizzati) {
+        if (visti.has(seme)) {
+            throw richiestaNonValida(`Il campo \`${campo}\` contiene il seme duplicato ${seme}.`);
+        }
+        visti.add(seme);
+    }
+    return normalizzati;
+}
+
+/**
+ * Validazione stretta per `riga.semiMotore`: accetta SOLO chiavi tipizzate
+ * `movie:<id>` / `tv:<id>` (mai numeri nudi, per evitare ambiguità tra film e serie).
+ */
+function validaListaSemiTipizzati(valore, campo) {
+    if (!Array.isArray(valore) || valore.length === 0) {
+        throw richiestaNonValida(`Il campo \`${campo}\` deve essere una lista non vuota di chiavi tipizzate \`movie:<id>\` o \`tv:<id>\`.`);
+    }
+    if (valore.length > LIMITI.SEMI_PER_RIGA_MAX) {
+        throw richiestaNonValida(
+            `Il campo \`${campo}\` supera il limite di ${LIMITI.SEMI_PER_RIGA_MAX} semi per riga.`
+        );
+    }
+    const normalizzati = valore.map(el => {
+        const s = validaSeme(el);
+        if (typeof s !== 'string') {
+            throw richiestaNonValida(
+                `Il campo \`${campo}\` richiede semi tipizzati \`movie:<id>\` o \`tv:<id>\` (ricevuto numero nudo ${s}).`
+            );
+        }
+        return s;
+    });
     const visti = new Set();
     for (const seme of normalizzati) {
         if (visti.has(seme)) {
@@ -255,6 +289,20 @@ function validaOperazioniStruttura(operazioni) {
                 uscite.push({ op: op.op, rowId: validaRowId(op.rowId), aggiungi, togli });
                 break;
             }
+            case 'riga.semiMotore': {
+                const haAggiungi = op.aggiungi !== undefined;
+                const haTogli = op.togli !== undefined;
+                if (!haAggiungi && !haTogli) {
+                    throw richiestaNonValida('`riga.semiMotore` richiede almeno un campo fra `aggiungi` e `togli`.');
+                }
+                const aggiungi = haAggiungi ? validaListaSemiTipizzati(op.aggiungi, 'aggiungi') : [];
+                const togli = haTogli ? validaListaSemiTipizzati(op.togli, 'togli') : [];
+                if (aggiungi.length === 0 && togli.length === 0) {
+                    throw richiestaNonValida('`riga.semiMotore` richiede almeno un seme da aggiungere o togliere.');
+                }
+                uscite.push({ op: op.op, rowId: validaRowId(op.rowId), aggiungi, togli });
+                break;
+            }
             case 'riga.sposta': {
                 const da = validaRowId(op.da, 'da');
                 const a = validaRowId(op.a, 'a');
@@ -307,7 +355,7 @@ function raccogliSemiDalleOperazioni(operazioni) {
     for (const op of Array.isArray(operazioni) ? operazioni : []) {
         if (op.op === 'riga.aggiungi' || op.op === 'riga.separa') {
             for (const s of op.semi || []) aggiungi(s);
-        } else if (op.op === 'riga.semi') {
+        } else if (op.op === 'riga.semi' || op.op === 'riga.semiMotore') {
             for (const s of [...(op.aggiungi || []), ...(op.togli || [])]) aggiungi(s);
         } else if (op.op === 'riga.sposta') {
             aggiungi(op.seme);
@@ -325,5 +373,6 @@ module.exports = {
     validaRowId,
     validaSeme,
     validaListaSemi,
+    validaListaSemiTipizzati,
     ID_AGENTE
 };
