@@ -32,10 +32,12 @@ medium**, **segnali con id ambiguo → 400**, e i minori (anteprima che non tace
 | 6 | indice unico `{owner, context, tmdbId, type}` su `WatchHistory` + migrazione | [06](issues/06-watchhistory-per-medium.md) |
 | 7 | `POST/DELETE /signals` con `tmdbId` numerico ambiguo → 400 | [07](issues/07-segnali-ambiguo-400.md) |
 | — | documentazione, changelog, chiusura | [09](issues/09-docs-e-chiusura.md) |
+| 6 (coda) | **emerso dalla verifica viva**: `movie:1420` e `tv:1420` convivono in `WatchHistory` ma `raccoltaSemi` li fonde ancora per `tmdbId` → `/seeds` ne perde uno | [10](issues/10-semi-due-medium-stesso-id.md) |
 
 ## Not yet specified
 
-- Niente: tutti i punti dell'handoff sono decisi. Restano solo da fare.
+- Niente: tutti i punti dell'handoff sono decisi. Il ticket 10 è la coda del §6 emersa dalla
+  verifica viva del 24/12.
 
 ## Out of scope
 
