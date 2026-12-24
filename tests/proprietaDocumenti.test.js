@@ -125,7 +125,11 @@ describe('Test di Proprietà dei Documenti (Ticket 26, Decisione 6)', () => {
             // Ticket 22: la guardia del waterfall legge `selectedPresets` del profilo attivo (quali righe
             // hero sono accese) per dire al motore fra quali deduplicare. E' la stessa lettura che fa
             // `src/stremio/manifest.js`, non una scrittura di configurazione.
-            'src/pool/index.js'
+            'src/pool/index.js',
+
+            // Cataloghi manuali (handoff-v3 §2): vivono nel modulo profilo e aggiornano l'impronta del
+            // manifest / disattivano la creazione rimossa dai profili.
+            'src/profile/cataloghiManuali.js'
         ]);
 
         test('i file che accedono ad AddonConfig.profiles[] appartengono all allowlist motivata', () => {

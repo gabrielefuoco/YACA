@@ -21,7 +21,9 @@ const { stremioClient } = require('../../stremio/client');
 const { trovaAccountPerEmailOAuthKey } = require('../../configurazione');
 const AddonConfig = require('../../models/AddonConfig');
 const AgentToken = require('../../models/AgentToken');
+const UserConfig = require('../../models/UserConfig');
 const { risolviProfiloAttivo, profiliDi, contestoDi, vistaProfilo } = require('../../profile');
+const cataloghiManuali = require('../../profile/cataloghiManuali');
 const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/sessione');
 const cura = require('../../cura');
 const library = require('../../library');
@@ -646,6 +648,63 @@ async function neighborsHandler(req, res) {
 
 router.post('/explain', richiedeSessione, explainHandler);
 router.get('/neighbors', richiedeSessione, neighborsHandler);
+
+/**
+ * Cataloghi manuali («creazioni» con lista esplicita di titoli tipizzati `movie:<id>` / `tv:<id>`).
+ * Indipendenti dalla cura: vivono in `AddonConfig.customCatalogs` e compaiono in Esplora sotto
+ * `gruppi.creazioni`.
+ */
+function eseguiRottaCatalogoManuale(handler, statusSuccesso = 200) {
+    return async (req, res) => {
+        try {
+            const userConfig = await UserConfig.resolveUserConfig(req.utenteId);
+            const esito = await handler(req, userConfig);
+            return res.status(statusSuccesso).json(esito);
+        } catch (err) {
+            if (err && (err.name === 'ErroreCatalogoManuale' || err.code) && err.status) {
+                return erroreDominio(res, err.status, err.code || 'richiesta_non_valida', err.message);
+            }
+            console.error(`[AgentCataloghiManuali] ${req.method} ${req.path} fallita:`, err?.message || err);
+            return erroreDominio(res, 500, 'non_disponibile', 'Servizio non disponibile.');
+        }
+    };
+}
+
+router.get('/cataloghi-manuali', richiedeSessione, eseguiRottaCatalogoManuale((req, userConfig) =>
+    cataloghiManuali.elencaCataloghiManuali({
+        userConfig,
+        profileId: profiloDaRichiesta(req)
+    })
+));
+
+router.post('/cataloghi-manuali', richiedeSessione, eseguiRottaCatalogoManuale((req, userConfig) =>
+    cataloghiManuali.creaCatalogoManuale({
+        userConfig,
+        profileId: profiloDaRichiesta(req),
+        nome: req.body?.nome,
+        tipo: req.body?.tipo,
+        titoli: req.body?.titoli
+    }), 201
+));
+
+router.patch('/cataloghi-manuali/:id', richiedeSessione, eseguiRottaCatalogoManuale((req, userConfig) =>
+    cataloghiManuali.modificaCatalogoManuale({
+        userConfig,
+        id: req.params.id,
+        profileId: profiloDaRichiesta(req),
+        nome: req.body?.nome,
+        tipo: req.body?.tipo,
+        titoli: req.body?.titoli
+    })
+));
+
+router.delete('/cataloghi-manuali/:id', richiedeSessione, eseguiRottaCatalogoManuale((req, userConfig) =>
+    cataloghiManuali.eliminaCatalogoManuale({
+        userConfig,
+        id: req.params.id,
+        profileId: profiloDaRichiesta(req)
+    })
+));
 
 module.exports = router;
 module.exports.agenteAbilitato = agenteAbilitato;

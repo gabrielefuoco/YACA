@@ -327,36 +327,30 @@ describe('CatalogLivePreview con ID scaffale dinamici (yaca_<tmdbId>_<medium>)',
         expect(res.body.diagnosi.entrati).toBeGreaterThan(0);
     });
 
-    test('2. ID scaffale sconosciuto (es. yaca_999999_series) restituisce stato vuoto (200 OK, items: []) senza crash né blocco', async () => {
+    test('2. ID scaffale sconosciuto (es. yaca_999999_series) restituisce 404 esplicito senza crash né blocco', async () => {
         const res = await request('POST', '/api/configurazione/anteprima', {
             id: 'yaca_999999_series',
             type: 'series',
             profileId: 'profile-main'
         });
 
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(404);
         expect(res.body).toBeDefined();
-
-        const items = res.body.items || res.body.cards;
-        expect(Array.isArray(items)).toBe(true);
-        expect(items).toHaveLength(0);
-        expect(res.body.total).toBe(0);
-        expect(res.body.diagnosi.entrati).toBe(0);
+        expect(res.body.error).toBeDefined();
+        expect(res.body.error.code).toBe('non_trovato');
     });
 
-    test('3. ID non valido/arbitrario restituisce stato vuoto (200 OK, items: []) senza crashare', async () => {
+    test('3. ID non valido/arbitrario restituisce 404 esplicito senza crashare', async () => {
         const res = await request('POST', '/api/configurazione/anteprima', {
             id: 'catalogo_inesistente_xyz',
             type: 'movie',
             profileId: 'profile-main'
         });
 
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(404);
         expect(res.body).toBeDefined();
-
-        const items = res.body.items || res.body.cards;
-        expect(Array.isArray(items)).toBe(true);
-        expect(items).toHaveLength(0);
+        expect(res.body.error).toBeDefined();
+        expect(res.body.error.code).toBe('non_trovato');
     });
 });
 
