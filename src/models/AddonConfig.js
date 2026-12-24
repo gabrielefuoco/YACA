@@ -29,7 +29,12 @@ const catalogSchema = new mongoose.Schema({
     intenti: [mongoose.Schema.Types.Mixed],
     raw_prompt: String,
     emoji: String,
-    isAnime: Boolean
+    isAnime: Boolean,
+    // Lista esplicita di titoli per i cataloghi manuali (API agente): chiavi tipizzate
+    // canoniche (`movie:<id>` / `tv:<id>`), nell'ordine scelto dall'utente.
+    titoli: { type: [String], default: undefined },
+    // Solo per cataloghi manuali marcati `tipo: "bambini"` (usato da Esplora / servibilità).
+    isKids: Boolean
 }, { _id: false });
 
 /**

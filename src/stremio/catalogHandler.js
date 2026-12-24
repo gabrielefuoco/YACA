@@ -131,6 +131,7 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
     }
 
     const catalogMeta = resolveCatalogDefinition(id, userConfig, baseId);
+    const isManuale = catalogMeta?.source === 'manuale' && Array.isArray(catalogMeta?.titoli);
 
     // GUARDIA TIPO: nel profilo un catalogo fuori asse anime non esiste —
     // `{ metas: [] }`, mai una riga vuota con contenuti sbagliati. Le leve vengono dal
@@ -221,7 +222,7 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
 
             function matchesFilters(item) {
                 if (!item) return false;
-                if (type === 'movie' || type === 'series') {
+                if (!isManuale && (type === 'movie' || type === 'series')) {
                     const medium = item.media_type || (item.type === 'series' ? 'tv' : item.type);
                     if (medium) {
                         const expectedType = type === 'series' ? 'tv' : 'movie';
@@ -232,12 +233,12 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
                 if (isKidsMode && isItemInappropriateForKids(item)) {
                     return false;
                 }
-                if (isSubjectCatalog && (animeSelector === 'exclude' || animeSelector === 'only')) {
+                if (!isManuale && isSubjectCatalog && (animeSelector === 'exclude' || animeSelector === 'only')) {
                     const isAnime = isItemAnime(item);
                     if (animeSelector === 'exclude' && isAnime) return false;
                     if (animeSelector === 'only' && !isAnime) return false;
                 }
-                if (isAnimeCatalog && !isItemAnime(item)) {
+                if (!isManuale && isAnimeCatalog && !isItemAnime(item)) {
                     return false;
                 }
                 return true;
@@ -259,7 +260,9 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
                     normalizeAnimeMarker(item);
                     return item;
                 });
-                if (type === 'movie' || type === 'series') {
+                // I cataloghi manuali possono mescolare film e serie scelti a mano con chiavi
+                // tipizzate: il filtro sul medium del manifest taglierebbe metà lista.
+                if (!isManuale && (type === 'movie' || type === 'series')) {
                     results = results.filter(i => {
                         const medium = i.media_type || (i.type === 'series' ? 'tv' : i.type);
                         if (medium) {

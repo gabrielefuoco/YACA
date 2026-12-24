@@ -76,8 +76,9 @@ function getCatalogExtra(cat) {
     if (!cat) return presetExtra;
     if (cat.extra) return cat.extra;
 
-    // Regola data-driven: se il catalogo dichiara sortable === false o _provider === 'airing_state'
-    if (cat.sortable === false || cat._provider === 'airing_state' || cat._provider === 'anilist_simulcast') {
+    // Regola data-driven: se il catalogo dichiara sortable === false, _provider === 'airing_state'
+    // o è un catalogo manuale (l'ordine dei titoli è deciso dall'utente, non da sortBy).
+    if (cat.sortable === false || cat._provider === 'airing_state' || cat._provider === 'anilist_simulcast' || cat.source === 'manuale') {
         return defaultExtra;
     }
 
