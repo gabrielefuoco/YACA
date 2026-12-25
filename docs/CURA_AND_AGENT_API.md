@@ -1169,7 +1169,7 @@ libreria usando le funzioni di [`src/library/diagnostica.js`](../src/library/dia
 un item di libreria per profilo salvando una regola `ProfileSeedRule` (`kind: 'override'`)
 senza mutare il documento raw di Stremio (la correzione resiste ai sync successivi ed è
 reversibile). Individua l'item anche per chiave canonica (`movie:<id>`/`tv:<id>`) tramite
-`trovaItemLibreriaCanonico` ([`src/library/reader.js:132`](../src/library/reader.js#L132)).
+`trovaItemLibreriaCanonico` ([`src/library/reader.js:133`](../src/library/reader.js#L133)).
 
 - **Body**: `{ profileId?, medium?, tmdbId?, a?, motivo? }`.
 - **Risposta `200`**: `{ success: true, profileId, da, a, motivo, il }`.
@@ -1180,7 +1180,11 @@ reversibile). Individua l'item anche per chiave canonica (`movie:<id>`/`tv:<id>`
 
 [`src/api/profilo.js:593-664`](../src/api/profilo.js#L593-L664): rimuove un item dalla
 libreria (accetta anche chiavi canoniche `movie:<id>`/`tv:<id>` tramite
-`trovaItemLibreriaCanonico`).
+`trovaItemLibreriaCanonico`; `trovaItemLibreria` mette `_id` nel filtro solo se l'id è un
+ObjectId a 24 hex, così una chiave canonica non fa il cast di Mongoose — coperto da
+[`tests/trovaItemLibreriaChiaveCanonica.test.js`](../tests/trovaItemLibreriaChiaveCanonica.test.js)).
+Un item assente con chiave canonica risponde comunque `200 { success: true, chiave }` e
+registra la regola `ignora`.
 
 - **Query / body**: `profileId?` (404 se altrui).
 - **Effetto**: soft-delete (`removed: true` su `UserLibraryItem`, propagato a Stremio se
