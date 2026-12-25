@@ -1258,9 +1258,9 @@ per rete/timeout, mai con la chiave nel testo).
 
 | Rotta | Effetto |
 |---|---|
-| `GET /stremio/libreria?soloSospetti=1&limit=&offset=&profileId=` | elenco sanificato: `{ totale, totaleAccount, limit, offset, items: [{ _id, chiave, idStremio, type, name, year, state, removed, _ctime, _mtime, tmdbId, medium, fonte, risoluzione, ignorato, visione }] }`. `state`: `removed` \| `watched` (visione completata/marcata) \| `inLibrary`. `risoluzione` riusa [`src/library/diagnostica.js`](../src/library/diagnostica.js) (`doppio-prefisso`, `tipo-incoerente` con `chiaveSuggerita`, `titolo-ambiguo`, `id-non-risolto`, …) più override/ignorati del profilo |
+| `GET /stremio/libreria?soloSospetti=1&limit=&offset=&profileId=` | `datastoreGet` con **`all: true`** (senza, Stremio restituisce tuple `[id, _mtime]` invece dei documenti: verificato il 25/12/2026); la risposta può essere l'array oppure `{ library: [...] }`. elenco sanificato: `{ totale, totaleAccount, limit, offset, items: [{ _id, chiave, idStremio, type, name, year, state, removed, _ctime, _mtime, tmdbId, medium, fonte, risoluzione, ignorato, visione }] }`. `state`: `removed` \| `watched` (visione completata/marcata) \| `inLibrary`. `risoluzione` riusa [`src/library/diagnostica.js`](../src/library/diagnostica.js) (`doppio-prefisso`, `tipo-incoerente` con `chiaveSuggerita`, `titolo-ambiguo`, `id-non-risolto`, …) più override/ignorati del profilo |
 | `GET /stremio/libreria/diagnostica` | `{ totale, attivi, tombstones, sospetti, orfani, perMotivo }` (`orfani` = item senza identità TMDB risolta) |
-| `GET /stremio/libreria/meta` | `{ mtime, ultimoSync, cambiata }` da `datastoreMeta` + `lastStremioSync` (per evitare riletture complete) |
+| `GET /stremio/libreria/meta` | `{ mtime, ultimoSync, cambiata }` da `datastoreMeta` + `lastStremioSync` (per evitare riletture complete). `datastoreMeta` restituisce un array di tuple `[id, mtimeMs]`: si prende il valore più recente, si riconosce l'unità dalla grandezza (ns/µs/ms/s) e si accetta solo una data plausibile (2000 → anno prossimo); altrimenti `mtime: null`, mai date assurde (es. 9965) |
 | `POST /stremio/libreria/:chiave/correggi` `{ medium?, tmdbId?, profileId?, motivo? }` | scrive l'item corretto con `DatastorePut` (`_id` `tmdb:<id>` coerente, `type`, date ISO valide); se l'id cambia, il vecchio `_id` diventa tombstone con date valide. Aggiorna la mappatura locale (`UserLibraryItem`) se esiste → `{ da, a, stremio: { daId, aId }, snapshot }`. Caso di riferimento: `tv:12477` (*Fourth Reading*) → `movie:12477` (*La tomba delle lucciole*) |
 | `DELETE /stremio/libreria/:chiave` `{ dryRun?, profileId? }` | tombstone `removed: true` con `_ctime`/`_mtime` validi (**mai** delete fisico), soft-delete locale + `ignoraSeme` (`motivo: 'rimosso-da-libreria-stremio'`); `dryRun` ⇒ `{ dryRun: true, anteprima }` senza scritture |
 | `POST /stremio/libreria/ripara` `{ dryRun? }` | ripara date mancanti/corrotte, tombstone senza date, `duration` non valida, `state.season/episode/timeOffset/timeAsPercentage` fuori range; report `{ riparabili, modifiche: [{ id, campi }], nonRiparabili }`, scrittura solo degli item riparati, nessuno snapshot se non c'è nulla da riparare |
@@ -1273,6 +1273,17 @@ I sotto-profili server-side sono una feature **Stremio Supporters** (`premium_ex
 risposte sono `{ supportati: false, profili: [master] }` senza errori e YACA resta sul modello a
 profili YACA. I profili **locali** di Stremio Windows non passano dall'API account e non sono
 raggiungibili. `pin` è solo booleano (`hasPin`): il valore del PIN non esce mai.
+
+**Forma reale di `userProfiles`** (verificata il 25/12/2026 su account reale): è una **mappa**
+`id → { name, hasPin, avatar }` (una sola voce «Master Profile» su account free), non un array;
+si accettano entrambe le forme. `profili` non è **mai** vuota: senza voci si restituisce il
+Master di fallback `{ id: 'master', nome: 'Master Profile', avatar: null, pin: false, èMaster: true }`.
+Ogni `stremioProfiloId` che non sia tra i profili dell'account (o non verificabile) risponde
+**`404 non_trovato`** — su `PUT /profilo/profili/:profileId/stremio`, su `GET/PUT /stremio/profili/:id/addon`
+e sul clone addon: nessun fallback silenzioso.
+
+Il `409 stremio_non_collegato` dipende dalla presenza di `apiKeys.stremio` sull'account, **non**
+dal flag `hasStremio` (sull'account reale può essere `false`/assente con le rotte funzionanti).
 
 | Rotta | Effetto |
 |---|---|

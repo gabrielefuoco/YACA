@@ -43,14 +43,45 @@ function premiumAttivo(user) {
     return d.getTime() > Date.now();
 }
 
-/** Normalizza `premiumPrefs.userProfiles`: mai il PIN, solo `hasPin`. */
+const PROFILO_MASTER_FALLBACK = Object.freeze({
+    id: 'master',
+    nome: 'Master Profile',
+    avatar: null,
+    pin: false,
+    èMaster: true
+});
+
+/**
+ * Normalizza `premiumPrefs.userProfiles`: mai il PIN, solo `hasPin`.
+ *
+ * La forma reale (verificata il 25/12/2026 su account reale) è una **mappa**
+ * `id → { name, hasPin, avatar }` (una sola voce «Master Profile» su account free); si
+ * accetta anche l'array (con `id` esplicito o l'indice come id). La lista non è **mai**
+ * vuota: senza voci si restituisce il Master di fallback, così `collegaProfilo` e le rotte
+ * addon hanno sempre un id reale da confrontare.
+ */
 function normalizzaProfili(user) {
-    const grezzi = Array.isArray(user?.premiumPrefs?.userProfiles) ? user.premiumPrefs.userProfiles : [];
-    return grezzi.map((p, idx) => {
+    const raw = user?.premiumPrefs?.userProfiles;
+    const voci = [];
+    if (Array.isArray(raw)) {
+        raw.forEach((p, idx) => {
+            const id = p?.id !== undefined && p?.id !== null && String(p.id).trim() !== ''
+                ? String(p.id)
+                : String(idx);
+            voci.push({ id, p: p || {} });
+        });
+    } else if (raw && typeof raw === 'object') {
+        for (const [chiave, p] of Object.entries(raw)) {
+            const id = (p && p.id !== undefined && p.id !== null && String(p.id).trim() !== '')
+                ? String(p.id)
+                : String(chiave);
+            voci.push({ id, p: p || {} });
+        }
+    }
+    if (voci.length === 0) return [{ ...PROFILO_MASTER_FALLBACK }];
+
+    return voci.map(({ id, p }, idx) => {
         const nome = typeof p?.name === 'string' && p.name.trim() ? p.name.trim() : `Profilo ${idx + 1}`;
-        const id = p?.id !== undefined && p?.id !== null && String(p.id).trim() !== ''
-            ? String(p.id)
-            : String(idx);
         return {
             id,
             nome,
@@ -115,9 +146,31 @@ function estraiAddonDaRisposta(result, stremioProfiloId) {
     return { supportati: false, addons: null };
 }
 
+/**
+ * Verifica che `stremioProfiloId` esista davvero tra i profili dell'account Stremio.
+ * Un id inventato — o profili non leggibili — dà `404 non_trovato`: non deve passare in
+ * silenzio (collaudo v6-fix §4).
+ */
+async function verificaProfiloStremio(authKey, stremioProfiloId) {
+    const id = String(stremioProfiloId ?? '').trim();
+    if (!id) throw erroreNonValido('stremioProfiloId mancante.');
+    let profili;
+    try {
+        profili = normalizzaProfili(await api.utenteStremio(authKey));
+    } catch (err) {
+        if (err?.code === 'stremio_credenziale_rifiutata') throw err;
+        throw erroreNonTrovato(`Sotto-profilo Stremio non trovato: ${id}.`);
+    }
+    if (!profili.some(p => p.id === id)) {
+        throw erroreNonTrovato(`Sotto-profilo Stremio non trovato: ${id}.`);
+    }
+    return profili;
+}
+
 /** Addon (sanificati) di un sotto-profilo. Su endpoint mancante o forma inattesa: `supportati: false`. */
 async function leggiAddonProfilo({ authKey, stremioProfiloId }) {
     if (!stremioProfiloId) throw erroreNonValido('stremioProfiloId mancante.');
+    await verificaProfiloStremio(authKey, stremioProfiloId);
     try {
         const result = await api.leggiAddonProfilo(authKey);
         const { supportati, addons } = estraiAddonDaRisposta(result, stremioProfiloId);
@@ -141,6 +194,7 @@ async function leggiAddonProfilo({ authKey, stremioProfiloId }) {
 }
 
 async function leggiGrezziProfilo(authKey, stremioProfiloId) {
+    await verificaProfiloStremio(authKey, stremioProfiloId);
     const nonSupportato = () => new ErroreStremio(
         'non_supportato',
         'Sotto-profili Stremio non disponibili su questo account o con questa API.',
@@ -271,19 +325,9 @@ async function collegaProfilo({ userId, authKey, profileId, stremioProfiloId }) 
         ? null
         : String(stremioProfiloId).trim();
 
-    if (valore && authKey) {
-        try {
-            const user = await api.utenteStremio(authKey);
-            const profili = normalizzaProfili(user);
-            if (profili.length > 0 && !profili.some(p => p.id === valore)) {
-                throw erroreNonTrovato(`Sotto-profilo Stremio non trovato: ${valore}.`);
-            }
-        } catch (err) {
-            if (err?.code === 'non_trovato') throw err;
-            if (err?.code === 'stremio_credenziale_rifiutata') throw err;
-            // Feature-detect: se getUser non risponde, il collegamento si salva comunque.
-        }
-    }
+    // Solo id reali: `normalizzaProfili` restituisce sempre almeno il Master, quindi una
+    // lista vuota non è più una scusa per accettare qualunque stringa.
+    if (valore) await verificaProfiloStremio(authKey, valore);
 
     const esito = await impostaProfiloStremio({ userId, profileId, stremioProfiloId: valore });
     return {
@@ -355,8 +399,10 @@ async function clonaAddonTraProfili({ userId, authKey, sorgenteStremioProfiloId,
 }
 
 module.exports = {
+    PROFILO_MASTER_FALLBACK,
     premiumAttivo,
     normalizzaProfili,
+    verificaProfiloStremio,
     elencaProfili,
     leggiAddonProfilo,
     modificaAddonProfilo,

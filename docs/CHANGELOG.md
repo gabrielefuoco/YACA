@@ -4,6 +4,17 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### Handoff v6-fix: bug del collaudo FuegoLAB in produzione (26/12/2026)
+
+Corretti i 4 punti del collaudo v6 (`.scratch/film-v6/handoff-yaca-v6-fix.md`) più la nota su `hasStremio`:
+
+- **Libreria Stremio vuota in produzione (ALTO)**: `datastoreGet` ora manda **`all: true`**. Senza, Stremio restituiva tuple `[id, _mtime]` (240 elementi senza `_id`/`type` ⇒ `totale: 0`); con `all: true` tornano i documenti interi (240, di cui 161 tombstones). Gestite entrambe le forme di `result` (array o `{ library: [...] }`) (`src/stremio/accountApi.js`).
+- **`mtime` nel futuro (MEDIO)**: `datastoreMeta` reale è un array di tuple `[id, mtimeMs]`; `estraiMtime` ora legge le tuple, riconosce l'unità dalla grandezza (ns/µs/ms/s) e accetta solo date plausibili (2000 → anno prossimo), altrimenti `null` — mai più `9965-01-01` (`src/stremio/libreriaStremio.js`).
+- **`profili: []` su account free (MEDIO)**: `premiumPrefs.userProfiles` è una mappa `id → { name, hasPin, avatar }` (non un array); `normalizzaProfili` legge entrambe le forme e restituisce sempre almeno il Master di fallback (`id: 'master'`) (`src/stremio/profiliStremio.js`).
+- **Id sotto-profilo inventati accettati (MEDIO)**: `stremioProfiloId` inesistente o non verificabile ⇒ `404 non_trovato` su `PUT /profilo/profili/:profileId/stremio`, `GET/PUT /stremio/profili/:id/addon` e clone addon (`verificaProfiloStremio`).
+- **`hasStremio`**: nessuna modifica di codice — `409 stremio_non_collegato` dipende da `apiKeys.stremio`, non dal flag; test esplicito con `hasStremio: false` e `apiKeys.stremio` presente.
+- Test aggiornati/aggiunti in `tests/stremioV6Libreria.test.js` (datastoreGet `all:true` + `result.library`, `estraiMtime` con tuple e date assurde), `tests/stremioV6Profili.test.js` (mappa `userProfiles`, Master di fallback, 404 su id inventati) e `tests/stremioV6Addon.test.js` (`hasStremio` vs `apiKeys.stremio`).
+
 ### Handoff v6: API account Stremio — addon, libreria Datastore, sotto-profili (26/12/2026)
 
 Implementata l'API YACA v6 (`.scratch/film-v6/handoff-yaca-v6.md` §1–§3), che sblocca i ticket 01–04 della mappa `film-v6`:

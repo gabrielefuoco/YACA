@@ -80,6 +80,7 @@ const UTENTE = 'utente-a';
 // Datastore finto: item per `_id`, `datastorePut` applica i changes come upsert/merge.
 let datastore;
 let ultimoPut;
+let formaRisposta = { library: false };
 
 function item(extra) {
     return {
@@ -97,6 +98,13 @@ function item(extra) {
 function backendFinto() {
     stremioClient.post.mockImplementation(async (percorso, corpo) => {
         if (percorso === '/api/datastoreGet') {
+            // Come Stremio: senza `all: true` tornano tuple `[id, _mtime]`, non documenti.
+            if (corpo.all !== true) {
+                return { data: { result: datastore.map(d => [d._id, Date.parse(d._mtime) || 0]) } };
+            }
+            if (formaRisposta.library) {
+                return { data: { result: { library: JSON.parse(JSON.stringify(datastore)) } } };
+            }
             return { data: { result: JSON.parse(JSON.stringify(datastore)) } };
         }
         if (percorso === '/api/datastorePut') {
@@ -110,7 +118,8 @@ function backendFinto() {
             return { data: { result: { success: true } } };
         }
         if (percorso === '/api/datastoreMeta') {
-            return { data: { result: { mtime: '2025-12-26T10:00:00.000Z' } } };
+            // Forma reale verificata: array di tuple `[id, mtimeMs]`.
+            return { data: { result: [['tmdb:555', 1766743200000], ['tmdb:12477', 1766314797566]] } };
         }
         throw new Error(`endpoint inatteso: ${percorso}`);
     });
@@ -130,6 +139,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     snapshot.__store.length = 0;
     ultimoPut = null;
+    formaRisposta = { library: false };
     datastore = datastoreIniziale();
     backendFinto();
 
@@ -177,6 +187,18 @@ describe('§2 Libreria — lettura e diagnosi', () => {
         const pagina = await libreria.elencaLibreria({ userId: UTENTE, authKey: AUTH, limit: 2, offset: 1 });
         expect(pagina.items).toHaveLength(2);
         expect(pagina.totale).toBe(4);
+    });
+
+    test('datastoreGet manda `all: true` (senza, Stremio torna tuple) e accetta `result.library`', async () => {
+        const esito = await libreria.elencaLibreria({ userId: UTENTE, authKey: AUTH });
+        expect(esito.totale).toBe(4);
+        const chiamata = stremioClient.post.mock.calls.find(c => c[0] === '/api/datastoreGet');
+        expect(chiamata[1]).toMatchObject({ type: 'DatastoreGet', collection: 'libraryItem', all: true });
+
+        formaRisposta = { library: true };
+        const conLibrary = await libreria.elencaLibreria({ userId: UTENTE, authKey: AUTH });
+        expect(conLibrary.totale).toBe(4);
+        expect(conLibrary.items.find(i => i.chiave === 'tv:12477')).toBeTruthy();
     });
 
     test('diagnostica: conteggi e motivi', async () => {
@@ -333,20 +355,31 @@ describe('§2 Libreria — snapshot, ripristino e meta', () => {
             .rejects.toMatchObject({ code: 'non_trovato', status: 404 });
     });
 
-    test('meta: mtime di datastoreMeta + ultimo sync ⇒ cambiata', async () => {
+    test('meta: mtime dalle tuple [id, mtimeMs] di datastoreMeta + ultimo sync', async () => {
         const meta = await libreria.metaLibreria({ userId: UTENTE, authKey: AUTH });
         expect(meta).toEqual({
-            mtime: '2025-12-26T10:00:00.000Z',
+            mtime: new Date(1766743200000).toISOString(),
             ultimoSync: '2025-12-25T00:00:00.000Z',
             cambiata: true
         });
     });
 
-    test('estraiMtime riconosce numero, ISO e array di item', () => {
-        expect(libreria.estraiMtime(1735200000000)).not.toBeNull();
+    test('estraiMtime: tuple, oggetti, unità diverse; mai date assurde', () => {
+        const atteso = new Date(1766743200000).toISOString();
+        // forma reale: array di tuple [id, mtimeMs]
+        expect(libreria.estraiMtime([['a', 1766314797566], ['b', 1766743200000]])).toBe(atteso);
         expect(libreria.estraiMtime({ modified: '2025-12-26T10:00:00.000Z' })).toBe('2025-12-26T10:00:00.000Z');
+        expect(libreria.estraiMtime({ mtime: 1766743200000 })).toBe(atteso);
+        expect(libreria.estraiMtime(1766743200)).toBe(atteso); // secondi
+        expect(libreria.estraiMtime(1766743200000 * 1000)).toBe(atteso); // microsecondi
         expect(libreria.estraiMtime([{ _mtime: '2025-12-01T00:00:00.000Z' }, { _mtime: '2025-12-02T00:00:00.000Z' }]))
             .toBe('2025-12-02T00:00:00.000Z');
+
+        // valori fraintesi: una data nel 9965 o stringhe che sembrano anni ⇒ null, mai inventate
+        expect(libreria.estraiMtime(['9965', '9965'])).toBeNull();
+        expect(libreria.estraiMtime({ mtime: '9965' })).toBeNull();
+        expect(libreria.estraiMtime([['id', 252460800000000000000]])).toBeNull();
         expect(libreria.estraiMtime(null)).toBeNull();
+        expect(libreria.estraiMtime('tt2098220')).toBeNull();
     });
 });

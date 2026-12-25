@@ -22,7 +22,12 @@ jest.mock('../src/stremio/client', () => ({
     stremioLikesClient: { post: jest.fn(), get: jest.fn() }
 }));
 
-jest.mock('axios', () => ({ get: jest.fn() }));
+jest.mock('axios', () => {
+    // `create` serve all'impronta del manifest (anagrafica → fingerprint → manifest): senza,
+    // il calcolo rumoroso fallisce con un warn e ripiega su eroi vuoti.
+    const istanza = { get: jest.fn(), post: jest.fn(), head: jest.fn() };
+    return { ...istanza, create: jest.fn(() => istanza), default: istanza };
+});
 
 jest.mock('../src/configurazione', () => ({
     accountDi: jest.fn()
@@ -95,12 +100,13 @@ function backendFinto() {
 
 let utenteStremio;
 
+// Fixture dell'account free reale (25/12/2026): `userProfiles` è una MAPPA `id → profilo`.
 function utenteFree() {
     return {
         _id: 'stremio-a',
         email: 'a@example.com',
         premium_expire: '0001-01-01T00:00:00Z',
-        premiumPrefs: { userProfiles: [{ name: 'Master Profile', hasPin: false, avatar: 9 }] }
+        premiumPrefs: { userProfiles: { 'stremio-user-id': { name: 'Master Profile', hasPin: false, avatar: 9 } } }
     };
 }
 
@@ -154,14 +160,36 @@ beforeEach(() => {
 });
 
 describe('§3 Sotto-profili — feature-detect', () => {
-    test('account free: supportati false, nessun errore, solo Master Profile', async () => {
+    test('account free: supportati false, nessun errore, Master Profile dalla mappa userProfiles', async () => {
         utenteStremio = utenteFree();
         const esito = await profili.elencaProfili({ userId: UTENTE, authKey: AUTH });
 
         expect(esito.supportati).toBe(false);
         expect(esito.premium).toBe(false);
-        expect(esito.profili).toEqual([{ id: '0', nome: 'Master Profile', avatar: 9, pin: false, èMaster: true }]);
-        expect(esito.profiloCorrente).toMatchObject({ id: '0', èMaster: true });
+        expect(esito.profili).toEqual([{ id: 'stremio-user-id', nome: 'Master Profile', avatar: 9, pin: false, èMaster: true }]);
+        expect(esito.profiloCorrente).toMatchObject({ id: 'stremio-user-id', èMaster: true });
+    });
+
+    test('userProfiles assente o vuoto: il Master di fallback c\'è comunque (mai lista vuota)', () => {
+        expect(profili.normalizzaProfili({})).toEqual([{ id: 'master', nome: 'Master Profile', avatar: null, pin: false, èMaster: true }]);
+        expect(profili.normalizzaProfili({ premiumPrefs: { userProfiles: {} } })).toHaveLength(1);
+        expect(profili.normalizzaProfili(null)).toHaveLength(1);
+    });
+
+    test('supporters con userProfiles a mappa: id = chiave della mappa', async () => {
+        utenteStremio = {
+            premium_expire: '2027-06-01T00:00:00Z',
+            premiumPrefs: {
+                userProfiles: {
+                    prof_master: { name: 'Master Profile', hasPin: true, pin: '1234', avatar: 9 },
+                    prof_bimbi: { name: 'Bimbi', hasPin: false, avatar: 3 }
+                }
+            }
+        };
+        const esito = await profili.elencaProfili({ userId: UTENTE, authKey: AUTH });
+        expect(esito.supportati).toBe(true);
+        expect(esito.profili.map(p => p.id)).toEqual(['prof_master', 'prof_bimbi']);
+        expect(JSON.stringify(esito)).not.toContain('1234');
     });
 
     test('account Supporters: profili elencati, pin solo booleano (mai il valore)', async () => {
@@ -196,6 +224,7 @@ describe('§3 Sotto-profili — feature-detect', () => {
     });
 
     test('endpoint non ufficiale che risponde errore ⇒ supportati false, nessuna eccezione', async () => {
+        utenteStremio = utenteSupporters();
         premiumRotto = true;
         const esito = await profili.leggiAddonProfilo({ userId: UTENTE, authKey: AUTH, stremioProfiloId: 'prof_master' });
         expect(esito.supportati).toBe(false);
@@ -239,6 +268,25 @@ describe('§3 Sotto-profili — collegamento con i profili YACA', () => {
         const esito = await profili.elencaProfili({ userId: UTENTE, authKey: AUTH });
         expect(esito.collegamenti).toEqual([{ profileId: 'p_bimbi', stremioProfiloId: 'prof_bimbi' }]);
     });
+
+    test('account free: id inventato ⇒ 404, id del Master reale ⇒ 200', async () => {
+        utenteStremio = utenteFree();
+        await expect(profili.collegaProfilo({ userId: UTENTE, authKey: AUTH, profileId: 'p_bimbi', stremioProfiloId: 'non-esiste-v6' }))
+            .rejects.toMatchObject({ code: 'non_trovato', status: 404 });
+        expect(updateAddonConfig).toBeNull();
+
+        const ok = await profili.collegaProfilo({ userId: UTENTE, authKey: AUTH, profileId: 'p_bimbi', stremioProfiloId: 'stremio-user-id' });
+        expect(ok).toEqual({ success: true, profileId: 'p_bimbi', stremioProfiloId: 'stremio-user-id' });
+    });
+
+    test('GET/PUT addon di un sotto-profilo inesistente ⇒ 404, non fallback silenzioso', async () => {
+        utenteStremio = utenteFree();
+        await expect(profili.leggiAddonProfilo({ authKey: AUTH, stremioProfiloId: 'non-esiste-v6' }))
+            .rejects.toMatchObject({ code: 'non_trovato', status: 404 });
+        await expect(profili.modificaAddonProfilo({
+            userId: UTENTE, authKey: AUTH, stremioProfiloId: 'non-esiste-v6', azione: 'rimuovi', id: 'x'
+        })).rejects.toMatchObject({ code: 'non_trovato', status: 404 });
+    });
 });
 
 describe('§3 Sotto-profili — clone addon e modifiche', () => {
@@ -281,7 +329,17 @@ describe('§3 Sotto-profili — clone addon e modifiche', () => {
         expect(profiliAddonPerProfilo.prof_bimbi.map(a => a.manifest.id)).toEqual(['org.stremio.debrid']);
     });
 
-    test('account senza sotto-profili: clone ⇒ supportati false, nessuna scrittura', async () => {
+    test('account free: destinazione inesistente ⇒ 404, nessuna scrittura; endpoint assente ⇒ supportati false', async () => {
+        utenteStremio = utenteFree();
+        await expect(profili.clonaAddonTraProfili({
+            userId: UTENTE,
+            authKey: AUTH,
+            sorgenteStremioProfiloId: 'prof_master',
+            destinazioneStremioProfiloId: 'prof_bimbi'
+        })).rejects.toMatchObject({ code: 'non_trovato', status: 404 });
+        expect(snapshot.creaSnapshot).not.toHaveBeenCalled();
+
+        utenteStremio = utenteSupporters();
         premiumRotto = true;
         const esito = await profili.clonaAddonTraProfili({
             userId: UTENTE,

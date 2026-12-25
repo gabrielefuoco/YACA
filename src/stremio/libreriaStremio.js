@@ -542,29 +542,80 @@ async function riparaLibreria({ userId, authKey, dryRun = false }) {
     };
 }
 
-function estraiMtime(meta) {
-    if (meta === null || meta === undefined) return null;
-    if (typeof meta === 'number' || typeof meta === 'string') {
-        const d = new Date(meta);
-        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+const ANNO_MIN_SANO = 2000;
+const CAMPI_MTIME = ['mtime', 'modified', 'lastModified', 'updatedAt', '_mtime', 'time'];
+
+/**
+ * Numero → millisecondi, riconoscendo l'unità dalla grandezza (ns/µs/ms/s).
+ * Un numero che non sta in nessun intervallo plausibile è `null`, mai una data inventata.
+ */
+function msDaNumero(n) {
+    if (!Number.isFinite(n) || n <= 0) return null;
+    if (n > 1e17) return n / 1e6;   // nanosecondi
+    if (n > 1e14) return n / 1e3;   // microsecondi
+    if (n > 1e11) return n;         // millisecondi
+    if (n > 1e8) return n * 1000;   // secondi
+    return null;
+}
+
+/** Solo date plausibili (2000 .. anno prossimo): una data nel 9965 è un valore frainteso. */
+function dataSana(ms) {
+    if (!Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return null;
+    const anno = d.getUTCFullYear();
+    if (anno < ANNO_MIN_SANO || anno > new Date().getUTCFullYear() + 1) return null;
+    return d.toISOString();
+}
+
+/**
+ * Candidati data dentro la risposta di `datastoreMeta`. La forma reale (verificata il
+ * 25/12/2026) è un array di tuple `[id, mtimeMs]`; si accettano anche `{ mtime|modified|… }`,
+ * numeri/stringhe isolate. Le stringhe non-ISO (es. un id `"9965"`) si scartano: `new Date`
+ * le leggerebbe come anni.
+ */
+function candidatiMtime(valore, profondita = 0) {
+    if (valore === null || valore === undefined || profondita > 3) return [];
+    if (typeof valore === 'number') return [valore];
+    if (typeof valore === 'string') {
+        if (/^\d{4}-\d{2}-\d{2}T/.test(valore)) return [valore];
+        if (/^\d+$/.test(valore.trim())) return [Number(valore.trim())];
+        return [];
     }
-    if (Array.isArray(meta)) {
-        let massimo = null;
-        for (const voce of meta) {
-            const m = estraiMtime(voce);
-            if (m && (!massimo || m > massimo)) massimo = m;
-        }
-        return massimo;
-    }
-    if (typeof meta === 'object') {
-        for (const campo of ['mtime', 'modified', 'lastModified', 'updatedAt', '_mtime']) {
-            if (meta[campo] !== undefined) {
-                const m = estraiMtime(meta[campo]);
-                if (m) return m;
+    if (Array.isArray(valore)) {
+        if (valore.length === 2) {
+            const secondo = valore[1];
+            if (typeof secondo === 'number' || (typeof secondo === 'string' && /^\d+$/.test(secondo.trim()))) {
+                return [typeof secondo === 'number' ? secondo : Number(secondo.trim())];
             }
         }
+        return valore.flatMap(v => candidatiMtime(v, profondita + 1));
+    }
+    if (typeof valore === 'object') {
+        return CAMPI_MTIME
+            .filter(campo => valore[campo] !== undefined)
+            .flatMap(campo => candidatiMtime(valore[campo], profondita + 1));
+    }
+    return [];
+}
+
+function msDaValore(valore) {
+    if (typeof valore === 'number') return msDaNumero(valore);
+    if (typeof valore === 'string') {
+        const d = new Date(valore);
+        return Number.isNaN(d.getTime()) ? null : d.getTime();
     }
     return null;
+}
+
+/** Data più recente plausibile fra i candidati, in ISO 8601 valido, oppure `null`. */
+function estraiMtime(meta) {
+    let massimo = null;
+    for (const candidato of candidatiMtime(meta)) {
+        const iso = dataSana(msDaValore(candidato));
+        if (iso && (!massimo || iso > massimo)) massimo = iso;
+    }
+    return massimo;
 }
 
 /** `datastoreMeta` + ultimo sync YACA: dice se la libreria è cambiata senza rileggerla. */

@@ -205,8 +205,9 @@ beforeEach(() => {
         configVersion: 'v1',
         profiles: [{ id: 'global', name: 'Generale' }]
     });
+    // Account reale: `hasStremio` può essere false/assente pur avendo `apiKeys.stremio`.
     UserAccount.findOne.mockImplementation(() => ({
-        lean: jest.fn().mockResolvedValue({ userId: UTENTE, addonUuid: 'uuid-a', apiKeys: { stremio: AUTH } })
+        lean: jest.fn().mockResolvedValue({ userId: UTENTE, addonUuid: 'uuid-a', hasStremio: false, apiKeys: { stremio: AUTH } })
     }));
     axios.get.mockImplementation(async (url) => {
         if (url === 'https://nuovo.example/manifest.json') {
@@ -429,6 +430,20 @@ describe('§1 Addon — errori e rotta HTTP', () => {
         expect(res.raw).not.toContain('transportUrl');
         expect(res.body.addon).toHaveLength(3);
         expect(res.body.yaca.aggiornabile).toBe(false);
+    });
+
+    test('409 stremio_non_collegato dipende da apiKeys.stremio, non dal flag hasStremio', async () => {
+        // hasStremio: false ma apiKeys.stremio presente ⇒ funziona
+        const esito = await addon.elencaAddon({ userId: UTENTE, authKey: AUTH });
+        expect(esito.addon).toHaveLength(2);
+
+        // apiKeys.stremio assente ⇒ 409 dalla rotta
+        UserAccount.findOne.mockImplementation(() => ({
+            lean: jest.fn().mockResolvedValue({ userId: UTENTE, addonUuid: 'uuid-a', hasStremio: false, apiKeys: {} })
+        }));
+        const res = await richiesta('GET', '/api/agent/v1/stremio/addon');
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('stremio_non_collegato');
     });
 
     test('le rotte Stremio pretendono la sessione: senza identità ⇒ 401 non_autenticato', async () => {

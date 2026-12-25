@@ -146,14 +146,21 @@ async function scriviCollezioneAddon(authKey, addons) {
 // --- Datastore (libraryItem) ---------------------------------------------
 
 async function leggiDatastore(authKey, collection) {
+    // **`all: true` obbligatorio.** Senza, Stremio restituisce tuple `[id, _mtime]`
+    // (verificato il 25/12/2026 su account reale: 240 tuple senza `_id`/`type`, quindi zero
+    // item leggibili); con `all: true` restituisce i documenti interi (240, di cui 161
+    // tombstones). La forma di `result` può essere l'array oppure `{ library: [...] }`.
     const result = await chiama({
         authKey,
         percorso: '/api/datastoreGet',
-        corpo: { type: 'DatastoreGet', collection },
+        corpo: { type: 'DatastoreGet', collection, all: true },
         azione: `lettura datastore ${collection}`,
         idempotente: true
     });
-    return Array.isArray(result) ? result : [];
+    if (Array.isArray(result)) return result;
+    if (result && Array.isArray(result.library)) return result.library;
+    if (result && Array.isArray(result.items)) return result.items;
+    return [];
 }
 
 async function scriviDatastore(authKey, collection, changes) {
