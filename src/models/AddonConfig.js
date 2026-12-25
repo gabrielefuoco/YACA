@@ -79,7 +79,7 @@ const addonConfigSchema = new mongoose.Schema({
         emoji: String,
         /**
          * Il tipo del profilo (ticket 01 §2): sorgente unica delle leve. È
-         * modificabile: cambiarlo butta l'istantanea viva, la cura resta.
+         * modificabile: cambiarlo svuota la home corrente, la cura resta.
          */
         tipo: { type: String, enum: TIPI, default: 'generale' },
         /**

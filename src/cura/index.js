@@ -4,37 +4,39 @@
  * LA PORTA DEL MODULO CURA (ticket 13–15, 21).
  *
  * Perché una porta sola: le rotte `/api/agent/v1` e i test parlano solo con queste
- * funzioni, mai con i modelli Mongo (`models/Cura`, `models/Istantanea`). Dentro il modulo
- * stanno anche i limiti dichiarati (un posto solo, `limiti.js`), la risoluzione delle
- * operazioni in gruppi dichiarati e la compilazione sincrona.
+ * funzioni, mai con i modelli Mongo (`models/Cura`, `models/HomeCompilata`). Dentro il
+ * modulo stanno anche i limiti dichiarati (un posto solo, `limiti.js`), la risoluzione
+ * delle operazioni in gruppi dichiarati e la compilazione sincrona.
+ *
+ * **Niente istantanee di profilo (handoff v7)**: la home è un documento unico per profilo,
+ * sovrascritto a ogni compilazione; nessuno storico e nessun rollback.
  */
 const { LIMITI } = require('./limiti');
 const { OPERAZIONI_AMMESSE } = require('./operazioni');
 const { ErroreCura } = require('./errori');
 const { leggiCura, leggiStoricoCura, scriviCura, patchCura } = require('./cura');
-const { compila, elencaIstantanee, tornaAIstantanea } = require('./compila');
+const { compila } = require('./compila');
 const { leggiStato, leggiSemi, leggiRighe, leggiDettagliSemi, leggiMetaSemiBatch, svuotaCacheMetaSemi } = require('./letture');
 
 /**
- * L'istantanea viva di un profilo, per chi la home la serve (ticket 16–17).
+ * La home corrente di un profilo, per chi la home la serve (ticket 16–17).
  *
  * Perché una funzione sulla porta e non un accesso diretto al modello: pool, manifest
- * e catalog handler conoscono solo questa porta. Restituisce `null` quando non ce n'è
- * una (o è un documento d'errore): il chiamante resta sulla home automatica di oggi.
+ * e catalog handler conoscono solo questa porta. Restituisce `null` quando non esiste
+ * (mai compilata, o svuotata): il chiamante resta sulla home automatica di oggi.
  * Le righe escono già ordinate per `ordine`, senza campi interni della risoluzione.
  *
  * @param {{userId?: string, profileId?: string}} params
- * @returns {Promise<{id: string, creataIl: Date|null, versioni: object, righe: Array<object>}|null>}
+ * @returns {Promise<{compilataIl: Date, versioni: object, righe: Array<object>}|null>}
  */
-async function istantaneaViva({ userId = null, profileId = null } = {}) {
+async function homeCorrente({ userId = null, profileId = null } = {}) {
     if (!userId || !profileId) return null;
-    const Istantanea = require('./models/Istantanea');
-    const doc = await Istantanea.findOne({
+    const HomeCompilata = require('./models/HomeCompilata');
+    const doc = await HomeCompilata.findOne({
         owner: String(userId),
-        profilo: String(profileId),
-        viva: true
+        profilo: String(profileId)
     }).lean();
-    if (!doc || doc.esito !== 'ok' || !Array.isArray(doc.righe)) return null;
+    if (!doc || !doc.compilataIl || !Array.isArray(doc.righe)) return null;
     const righe = doc.righe
         .filter(r => r && typeof r === 'object')
         .map((r, idx) => ({ r, idx }))
@@ -56,8 +58,7 @@ async function istantaneaViva({ userId = null, profileId = null } = {}) {
             titoli: Array.isArray(r.titoli) ? r.titoli : []
         }));
     return {
-        id: String(doc.id),
-        creataIl: doc.creataIl || null,
+        compilataIl: doc.compilataIl || null,
         versioni: doc.versioni || {},
         righe
     };
@@ -72,9 +73,7 @@ module.exports = {
     scriviCura,
     patchCura,
     compila,
-    istantaneaViva,
-    elencaIstantanee,
-    tornaAIstantanea,
+    homeCorrente,
     leggiStato,
     leggiSemi,
     leggiRighe,

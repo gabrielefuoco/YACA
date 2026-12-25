@@ -48,7 +48,7 @@ graph TD
     PoolMod -->|semiDi| LibMod["src/library/ (Fatti, Watchlist, Ingestione)"]
     StremioMod --> LibMod
     StremioMod --> ProfMod["src/profile/ (contestoDi, profili-persone, Esplora, Impressioni)"]
-    App --> CuraMod["src/cura/ + src/api/agent/ (cura, compilazione, istantanea, /api/agent/v1)"]
+    App --> CuraMod["src/cura/ + src/api/agent/ (cura, compilazione, home corrente, /api/agent/v1)"]
     CuraMod --> GraphSvc
     CuraMod --> ProfMod
     ProfMod --> ConfMod["src/configurazione/ (UserAccount, Chiavi, Trakt)"]
@@ -96,7 +96,7 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 * **[PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md)**
   * *Descrizione*: Architettura dei domini Profilo (`src/profile/`) e Configurazione (`src/configurazione/`): proprietà esclusiva di `UserAccount` e test statici (`proprietaDocumenti.test.js`), contesto `contestoDi`, **profili-persone** (più profili per account, tipi `generale | anime | bambini`, anagrafica e leve derivate dal tipo), Esplora (`cataloghiEsplora.js`), risoluzione pura delle chiavi (`chiaveEffettiva`/`chiaveGlobale`), staleness e impressioni. Il modello a cinque modalità (`MODI_ABILITATI`) è marcato **superato** nel documento.
 * **[CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md)**
-  * *Descrizione*: Riferimento completo della mappa `cura-e-api` (ticket 01–23): quickstart `curl` e variabili (`AGENT_API=on`, `GRAPH_SERVICE_URL`), modello cura / compilazione / istantanea e profili-persone, tutte le rotte `/api/agent/v1` (incluse `/explain` e `/neighbors`), forma estesa di `/state`, lista chiusa delle 10 operazioni e macro, comportamento in Stremio, limiti dichiarati, errori, contratto del motore (`gruppi` su `POST /scaffali` e `POST /spiegazione`) e cosa resta fuori perimetro.
+  * *Descrizione*: Riferimento completo della mappa `cura-e-api` (ticket 01–23): quickstart `curl` e variabili (`AGENT_API=on`, `GRAPH_SERVICE_URL`), modello cura / compilazione / home corrente e profili-persone, tutte le rotte `/api/agent/v1` (incluse `/explain` e `/neighbors`), forma estesa di `/state`, lista chiusa delle 10 operazioni e macro, comportamento in Stremio, limiti dichiarati, errori, contratto del motore (`gruppi` su `POST /scaffali` e `POST /spiegazione`) e cosa resta fuori perimetro.
 
 ### 4. 🦆 Motore Dati, Ricerca & Frontend
 * **[DUCKDB_ARCHITECTURE.md](DUCKDB_ARCHITECTURE.md)**

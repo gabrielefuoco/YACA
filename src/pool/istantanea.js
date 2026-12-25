@@ -1,19 +1,23 @@
 /**
  * src/pool/istantanea.js
  *
- * Il ponte fra l'istantanea viva (ticket 12–16) e la home servita a Stremio.
+ * Il ponte fra la **home corrente** compilata (ticket 12–16) e la home servita a Stremio.
  *
  * Perché un modulo a parte: pool, resolver del manifest e catalog handler devono
  * leggere la stessa regola — quali righe valgono, con quali nomi e in che ordine —
- * senza duplicarla. L'istantanea si legge SOLO dalla porta pubblica di `src/cura`
- * (`istantaneaViva`), mai dai modelli Mongo del modulo cura.
+ * senza duplicarla. La home si legge SOLO dalla porta pubblica di `src/cura`
+ * (`homeCorrente`), mai dai modelli Mongo del modulo cura.
  *
  * Regole di prodotto applicate qui:
  * - la cura è viva solo con `AGENT_API=on`; spento il flag il comportamento è quello
- *   di oggi (nessuna lettura dell'istantanea, nessuna invalidazione globale);
+ *   di oggi (nessuna lettura della home, nessuna invalidazione globale);
  * - una riga spenta non si serve né si dichiara;
  * - uno scaffale senza titoli non si dichiara (regola esistente, ticket 17);
- * - l'ordine è quello dichiarato dall'istantanea (`ordine`), mai ricalcolato.
+ * - l'ordine è quello dichiarato dalla home (`ordine`), mai ricalcolato.
+ *
+ * **Token di cache (handoff v7).** Non esiste più un id opaco `ist_…`: il token che
+ * distingue una compilazione dall'altra è `compilataIl` (ISO) del documento corrente,
+ * usato SOLO nelle chiavi di cache interne e mai nelle risposte.
  */
 
 /** Il flag dell'API agente si legge a ogni chiamata: in test si accende/spegne senza riavvio. */
@@ -22,20 +26,20 @@ function flagAgenteAcceso() {
 }
 
 /**
- * Legge l'istantanea viva di un profilo, solo se il flag dell'API agente è acceso.
+ * Legge la home corrente di un profilo, solo se il flag dell'API agente è acceso.
  * Un guasto di lettura non deve far cadere Stremio: si degrada al comportamento di oggi.
  *
  * @param {{userId?: string, profileId?: string}} params
- * @returns {Promise<{id: string, righe: Array<object>}|null>}
+ * @returns {Promise<{compilataIl: Date, righe: Array<object>}|null>}
  */
-async function leggiIstantaneaViva({ userId = null, profileId = null } = {}) {
+async function leggiHomeCorrente({ userId = null, profileId = null } = {}) {
     if (!flagAgenteAcceso() || !userId || !profileId) return null;
     try {
         const cura = require('../cura');
-        if (!cura || typeof cura.istantaneaViva !== 'function') return null;
-        return await cura.istantaneaViva({ userId, profileId });
+        if (!cura || typeof cura.homeCorrente !== 'function') return null;
+        return await cura.homeCorrente({ userId, profileId });
     } catch (err) {
-        console.warn('[Istantanea] lettura della viva fallita, resto sulla home di oggi:', err?.message || err);
+        console.warn('[Home] lettura della home corrente fallita, resto sulla home di oggi:', err?.message || err);
         return null;
     }
 }
@@ -105,19 +109,22 @@ function shelvesDaSnapshot(istantanea) {
     return righeServibili(istantanea).map((riga, idx) => shelfDaRiga(riga, idx));
 }
 
-/** L'id dell'istantanea (oggetto o stringa) per le chiavi di cache; null se assente. */
-function idIstantanea(istantanea) {
-    if (!istantanea) return null;
-    const id = typeof istantanea === 'object' ? istantanea.id : istantanea;
-    return id ? String(id) : null;
+/** Il token di cache della home (oggetto o stringa): `compilataIl` in ISO, `null` se assente. */
+function tokenHome(home) {
+    if (!home) return null;
+    if (typeof home === 'string') return home;
+    const quando = home.compilataIl;
+    if (!quando) return null;
+    const d = quando instanceof Date ? quando : new Date(quando);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 module.exports = {
     flagAgenteAcceso,
-    leggiIstantaneaViva,
+    leggiHomeCorrente,
     normalizzaMedium,
     righeServibili,
     shelfDaRiga,
     shelvesDaSnapshot,
-    idIstantanea
+    tokenHome
 };

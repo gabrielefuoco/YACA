@@ -2,7 +2,7 @@
 
 Questo documento è il riferimento completo del modulo **cura** (`src/cura/`) e della superficie
 HTTP **`/api/agent/v1`** (mappa `.scratch/cura-e-api`, ticket 01–23): il modello
-cura → compilazione → istantanea, l'autenticazione con token proprietario e Bearer, ogni rotta
+cura → compilazione → home corrente, l'autenticazione con token proprietario e Bearer, ogni rotta
 con schemi ed esempi reali, le 12 operazioni ammesse, i limiti dichiarati, gli errori, il
 contratto del motore (`gruppi` su `POST /scaffali` e `POST /spiegazione`), il comportamento in
 Stremio e cosa è volutamente fuori perimetro.
@@ -31,7 +31,7 @@ chiedere spiegazioni e vedere il risultato **in Stremio**.
   ([`index.js:178-180`](../index.js#L178-L180)). Con il flag spento il router non è montato
   (e, anche invocato direttamente, risponde `404 non_trovato`,
   [`src/api/agent/index.js:60-65`](../src/api/agent/index.js#L60-L65)); in più pool, manifest
-  e catalog handler ignorano eventuali istantanee salvate.
+  e catalog handler ignorano la home compilata.
 - **Confine netto**: YACA espone primitivi deterministici e verificati; non contiene alcun LLM,
   nessuna chat e nessuna UI dedicata all'agente (§13).
 
@@ -39,14 +39,14 @@ chiedere spiegazioni e vedere il risultato **in Stremio**.
 
 | Modulo | Cosa possiede | Porta pubblica |
 |---|---|---|
-| [`src/cura/`](../src/cura/) | Cura (istruzioni), istantanea (la home con i titoli), limiti, validazione e risoluzione in `gruppi`, compilazione sincrona, letture (`/state`, `/seeds`, `/rows`) | [`src/cura/index.js`](../src/cura/index.js) |
+| [`src/cura/`](../src/cura/) | Cura (istruzioni), home corrente compilata (la home con i titoli), limiti, validazione e risoluzione in `gruppi`, compilazione sincrona, letture (`/state`, `/seeds`, `/rows`) | [`src/cura/index.js`](../src/cura/index.js) |
 | [`src/api/agent/index.js`](../src/api/agent/index.js) | Le rotte HTTP `/api/agent/v1`, la verifica della chiave Stremio, il rate limit di auth e il token dell'agente (`agenttokens`) | router Express |
 | [`src/api/middleware/sessione.js`](../src/api/middleware/sessione.js) | L'unico punto che legge cookie `yaca_session` **o** `Authorization: Bearer …`, popola `req.utenteId` e formatta `{ error: { code, message } }` | `richiedeSessione`, `erroreDominio`, `hashToken` |
 | [`src/library/`](../src/library/) | I fatti oggettivi: cronologia, segnali dell'agente (`source: 'agent'`), la **scala unica di precedenza** (`PRECEDENZA_SEGNALE`) e le etichette di provenienza (`etichettaSorgente`) | [`src/library/index.js`](../src/library/index.js) |
 | [`src/profile/`](../src/profile/) | Profili-persone (`generale \| anime \| bambini`), anagrafica, profilo attivo, derivazione delle leve (`derivaLeve`) | [`src/profile/index.js`](../src/profile/index.js), [`anagrafica.js`](../src/profile/anagrafica.js), [`tipo.js`](../src/profile/tipo.js) |
-| [`src/pool/istantanea.js`](../src/pool/istantanea.js) | Il ponte fra l'istantanea viva e la home servita a Stremio (pool, manifest, catalog handler) | `flagAgenteAcceso`, `leggiIstantaneaViva`, `righeServibili`, `shelvesDaSnapshot`, `idIstantanea` |
+| [`src/pool/istantanea.js`](../src/pool/istantanea.js) | Il ponte fra la home corrente compilata e la home servita a Stremio (pool, manifest, catalog handler) | `flagAgenteAcceso`, `leggiHomeCorrente`, `righeServibili`, `shelvesDaSnapshot`, `tokenHome` |
 | [`src/clients/graphClient.js`](../src/clients/graphClient.js) | Client HTTP verso il motore Python (`GET /health`, `POST /scaffali`, `POST /vicini`, `POST /spiegazione`) | `scaffali`, `vicini`, `spiegazione`, `getGraphHealthVersions` |
-| [`services/graph/`](../services/graph/) | Il motore Python: riceve semi e `gruppi`, calcola scaffali; calcola i vicini e spiega un titolo per seme. **Non conosce** cura, istantanea né agente | `GET /health`, `POST /scaffali`, `POST /vicini`, `POST /spiegazione` |
+| [`services/graph/`](../services/graph/) | Il motore Python: riceve semi e `gruppi`, calcola scaffali; calcola i vicini e spiega un titolo per seme. **Non conosce** cura, home compilata né agente | `GET /health`, `POST /scaffali`, `POST /vicini`, `POST /spiegazione` |
 
 **Regola di isolamento**: per l'API il profilo è una **scatola chiusa**. Arriva un `profileId`
 opaco e la proprietà si verifica **sempre** contro l'account della sessione
@@ -62,7 +62,7 @@ altro account (o inesistente) risponde sempre `404 non_trovato`.
 
 | Variabile | Valore | Perché |
 |---|---|---|
-| `AGENT_API` | `on` | Abilita il router `/api/agent/v1` ([`index.js:178`](../index.js#L178)) e abilita la lettura dell'istantanea viva in Stremio ([`src/pool/istantanea.js:21-23`](../src/pool/istantanea.js#L21-L23)). Con qualunque altro valore (o assente) tutto è spento. |
+| `AGENT_API` | `on` | Abilita il router `/api/agent/v1` ([`index.js:178`](../index.js#L178)) e abilita la lettura della home corrente in Stremio ([`src/pool/istantanea.js:21-23`](../src/pool/istantanea.js#L21-L23)). Con qualunque altro valore (o assente) tutto è spento. |
 | `GRAPH_SERVICE_URL` | es. `http://graph:7862` | URL base del motore Python ([`src/clients/graphClient.js:19`](../src/clients/graphClient.js#L19)). Serve per `POST /compile`, `POST /explain` e `GET /neighbors`. |
 
 L'account YACA deve **già esistere**: l'API dell'agente non crea account su una chiave Stremio
@@ -169,7 +169,7 @@ risponde `401 non_autenticato` perché non c'è nessun token agente da revocare
 
 ## 3. Il modello
 
-### Cura → Compilazione → Istantanea
+### Cura → Compilazione → Home corrente
 
 Tre oggetti distinti, tre verbi distinti:
 
@@ -180,21 +180,25 @@ Tre oggetti distinti, tre verbi distinti:
    `versione`, ma aggiorna il contatore separato `revisioneMigrazione` e `migrazione: { il, da, a }`.
    Il documento conserva anche `ultimaScrittura: { origine, il }` (`origine`: `'agente'` con
    Bearer, `'pannello'` con cookie) e uno `storico` breve (ultime 50 voci). **Scrivere la cura
-   non tocca la home**: non chiama il motore e non crea istantanee.
+   non tocca la home**: non chiama il motore e non scrive la home compilata.
 2. **Compilazione** (`POST /compile`, [`src/cura/compila.js`](../src/cura/compila.js)):
    l'atto esplicito e **sincrono** che legge i semi del profilo e la cura, traduce le
-   operazioni in `gruppi` dichiarati, chiama `POST /scaffali` sul motore e mette online
-   una nuova istantanea.
-3. **Istantanea** (collezione `istantanee`, [`src/cura/models/Istantanea.js`](../src/cura/models/Istantanea.js)):
-   le **righe con i titoli già dentro**, cioè la home servita a Stremio. Esiste **una sola
-   istantanea viva per profilo** (indice parziale unico `{ owner: 1, profilo: 1 }` con
-   `{ viva: true }`, [`src/cura/models/Istantanea.js:56-59`](../src/cura/models/Istantanea.js#L56-L59)).
+   operazioni in `gruppi` dichiarati, chiama `POST /scaffali` sul motore e **sovrascrive**
+   la home corrente del profilo (un solo documento per profilo).
+3. **Home corrente** (collezione `homecompilate`, [`src/cura/models/HomeCompilata.js`](../src/cura/models/HomeCompilata.js)):
+   le **righe con i titoli già dentro**, cioè la home servita a Stremio. Esiste **un solo
+   documento per profilo** (indice unico `{ owner: 1, profilo: 1 }`), sovrascritto a ogni
+   `POST /compile`: **nessuno storico, nessun rollback** — le istantanee di profilo non
+   esistono più (handoff v7). `ultimoTentativo: { il, durataMs, esito, errore }` dice se
+   l'ultima compilazione è fallita senza buttare la home buona; `compilataIl: null` = nessuna
+   home (mai compilata o svuotata).
 
 ### Fermo immagine
 
-Una volta compilata, la home curata è un **fermo immagine**: guardare un film o aggiungere un
+Una volta compilata, la home corrente è un **fermo immagine** (nessuna compilazione in
+background, nessuno storico): guardare un film o aggiungere un
 segnale dopo la compilazione **non cambia** la home servita a Stremio. Non c'è rotazione
-giornaliera né decadimento delle impressioni sull'istantanea. L'agente sa se ci sono novità
+giornaliera né decadimento delle impressioni sulla home compilata. L'agente sa se ci sono novità
 guardando il campo `segnaliDopo` (un numero intero) in `GET /state`, e decide lui quando
 richiamare `POST /compile`.
 
@@ -218,9 +222,11 @@ account possiede **uno o più profili-persone** (crea/rinomina/cambia tipo/elimi
 - **Cambiare tipo** (`cambiaTipoProfilo`,
   [`src/profile/anagrafica.js:232-264`](../src/profile/anagrafica.js#L232-L264)) funziona
   anche sul profilo attivo (mantiene `activeProfileId`, aggiorna `manifestChanged` e
-  `configVersion`) e **elimina tutte le istantanee** del profilo perché erano nate con altre
-  leve; **la cura resta** (sono istruzioni, non righe). Un `PATCH` idempotente con lo stesso
-  tipo (`tipoPrima === tipoScelto`) non cancella le istantanee.
+  `configVersion`) e **svuota la home corrente** del profilo (il documento `HomeCompilata`
+  viene eliminato: quelle righe erano nate con altre leve); **la cura resta** (sono
+  istruzioni, non righe) e il successivo `POST /compile` la ricostruisce col nuovo tipo. La
+  risposta include `homeSvuotata: boolean`. Un `PATCH` idempotente con lo stesso tipo
+  (`tipoPrima === tipoScelto`) non tocca la home (`homeSvuotata: false`).
 - **Duplicare un profilo** (`POST /api/profilo/profili/:profileId/duplica`,
   [`src/api/profilo.js:181-197`](../src/api/profilo.js#L181-L197),
   [`src/profile/anagrafica.js:280-350`](../src/profile/anagrafica.js#L280-L350)) con body
@@ -231,12 +237,12 @@ account possiede **uno o più profili-persone** (crea/rinomina/cambia tipo/elimi
   della libreria, senza modificare il sorgente. La **watchlist** `UserLibraryItem` è condivisa
   a livello di account e **non** viene duplicata (`semiDi` la legge automaticamente per i
   profili non-`bambini`, mentre per `bambini` resta isolata con `isolaSemi: true`). **Cura**,
-  **istantanee** e `TasteProfile` **non** vengono copiati. Errori: nome mancante/duplicato
+  **home compilata** e `TasteProfile` **non** vengono copiati. Errori: nome mancante/duplicato
   (case-insensitive) o `tipo` invalido ⇒ `400 richiesta_non_valida`; `:profileId` o
   `ereditaSemiDa` inesistente o di altro account ⇒ `404 non_trovato`.
 - **Eliminare un profilo** (`eliminaProfilo`,
   [`src/profile/anagrafica.js:359-400`](../src/profile/anagrafica.js#L359-L400)) rimuove
-  anche `TasteProfile`, `WatchHistory`, `Cura` e `Istantanea` di quel profilo (l'ultimo
+  anche `TasteProfile`, `WatchHistory`, `Cura` e `HomeCompilata` di quel profilo (l'ultimo
   profilo non si può eliminare).
 
 ### La regola «la cura modifica, non sostituisce»
@@ -250,13 +256,13 @@ bisogna mantenerla nella lista (`GET /cure` la restituisce già con il suo `rowI
 
 ### Perché non ci sono orfani
 
-Nel modello precedente senza istantanea bisognava inseguire i cluster che cambiavano a ogni
-ricalcolo. Qui la home è un'istantanea ferma: ogni riga del motore porta il proprio
+Nel modello precedente senza home compilata bisognava inseguire i cluster che cambiavano a ogni
+ricalcolo. Qui la home è un fermo immagine: ogni riga del motore porta il proprio
 `catalog_id` stabile `yaca_<sha1(semi ordinati)[:10]>_<medium>` come `rowId` (derivato
 dall'insieme ordinato dei semi, non dal seme forte; vedi §6); ogni riga dell'agente porta il
 proprio `r_…`. Quando il set di semi di un cluster cambia fra compilazioni, la compilazione
 riconcilia gli id (`migrazioniRighe` / `righeOrfane`, §4.8 e §6). Quando un profilo viene
-eliminato, `eliminaProfilo` cancella esplicitamente `Cura` e `Istantanea` associate.
+eliminato, `eliminaProfilo` cancella esplicitamente `Cura` e `HomeCompilata` associate.
 
 ---
 
@@ -268,20 +274,21 @@ oppure cookie `yaca_session`).
 - **Senza `profileId`** si opera sempre sul **profilo attivo** dell'account (non sul primo
   della lista). `profileId` si passa in query (`?profileId=…`) oppure, per `PUT /cure`,
   `POST /compile`, `POST /signals` e `POST /explain`, nel body JSON (su `/cure`, `/compile`,
-  `/istantanee`, `/state`, `/seeds`, `/rows` la query ha precedenza sul body se entrambi sono
+  `/state`, `/seeds`, `/rows` la query ha precedenza sul body se entrambi sono
   presenti: [`src/api/agent/index.js:214-218`](../src/api/agent/index.js#L214-L218)).
 - **Intestazione `versioni`**: le rotte di cura, compilazione, lettura e spiegazione
   restituiscono in testa `versioni: { artefatto, ricetta }` (i nomi veri del `/health` del
-  grafo), più `istantanea` (l'id della viva) quando esiste
-  ([`src/cura/versioni.js:15-23`](../src/cura/versioni.js#L15-L23)). Finché non esiste
-  almeno un'istantanea salvata in Mongo, `artefatto` e `ricetta` sono **`null`** (il percorso
-  di lettura non chiama il motore), e il campo `istantanea` è assente:
+  grafo, letti dal documento della home corrente;
+  [`src/cura/versioni.js`](../src/cura/versioni.js)). Finché non esiste almeno una home
+  compilata in Mongo, `artefatto` e `ricetta` sono **`null`** (il percorso di lettura non
+  chiama il motore). Nessun id di compilazione (`ist_…`) esiste più: le istantanee di
+  profilo sono state rimosse (handoff v7):
 
   ```json
   { "artefatto": null, "ricetta": null }
   ```
 
-  Fa eccezione `GET /neighbors`, che non dipende dall'istantanea e legge le versioni di
+  Fa eccezione `GET /neighbors`, che non dipende dalla home compilata e legge le versioni di
   `/health` da `graphClient` (cache in RAM, con recupero a richiesta se la cache è vuota).
   Le rotte `/auth`, `/auth/revoke` e `/signals` non includono `versioni`.
 
@@ -385,7 +392,7 @@ decrescente, poi per `at` decrescente ([`src/cura/letture.js:347-391`](../src/cu
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `semi` | array | Elenco dei semi del profilo (esclusi quelli in `ignorati`) |
 | `semi[].tmdbId` | number | Id TMDB del titolo |
 | `semi[].medium` | string | `'movie'` \| `'series'`, dal tipo del documento di cronologia del segnale vincente (`WatchHistory.type` normalizzato via `toSeedMediaType`; documento senza `type` ⇒ `'movie'`) |
@@ -403,7 +410,7 @@ decrescente, poi per `at` decrescente ([`src/cura/letture.js:347-391`](../src/cu
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_9z8y7x" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "semi": [
     {
       "tmdbId": 1420,
@@ -438,10 +445,10 @@ assente, `'trakt'` legacy) → `'manuale'`. Non si attribuisce mai a Stremio un 
 
 ### 4.5 `GET /api/agent/v1/rows`
 
-Tutte le righe visibili dell'istantanea viva **con i titoli dentro**, nell'ordine dichiarato
+Tutte le righe visibili della home corrente **con i titoli dentro**, nell'ordine dichiarato
 (escluse le righe nascoste con `riga.nascondi`, §6). Una riga con `stato: 'spenta'` (non
 nascosta) **restituisce comunque `titoli` e `semiChiavi`** (e `semiDettagli`/`titoliDettagli`
-con `?dettagli=1`). Senza istantanea viva risponde `righe: []` (nessun 404). Non chiama il
+con `?dettagli=1`). Senza home compilata risponde `righe: []` (nessun 404). Non chiama il
 motore.
 
 **Query**:
@@ -457,7 +464,7 @@ motore.
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `righe` | array | Righe in forma pubblica (`rigaPubblica`, [`src/cura/istantanea.js:640-660`](../src/cura/istantanea.js#L640-L660)) |
 | `righe[].rowId` | string | Id stabile della riga: `yaca_<sha1(semi ordinati)[:10]>_<medium>` per righe del motore (vedi §6; vecchi id numerici compatibili in lettura), `r_…` per righe dell'agente |
 | `righe[].catalog_id` | string \| null | Identificativo catalogo dichiarato al motore / Stremio |
@@ -468,16 +475,16 @@ motore.
 | `righe[].medium` | string | `'movie'` \| `'series'` |
 | `righe[].anteprimabile` | boolean | `true` se la riga ha titoli con cui costruire l'anteprima (`Array.isArray(titoli) && titoli.length > 0`), `false` altrimenti |
 | `righe[].semi` | number[] | `tmdbId` dei semi della riga |
-| `righe[].semiChiavi` | string[] | Chiavi canoniche `'movie:<id>'` \| `'tv:<id>'`, sempre presenti e allineate per lunghezza e ordine a `semi` (per istantanee vecchie prive del campo o con lunghezza diversa, ripiego dichiarato `chiaveDaMedium(riga.medium, id)`). Esposto anche in `POST /compile` e `POST /istantanee/:id/attiva` |
+| `righe[].semiChiavi` | string[] | Chiavi canoniche `'movie:<id>'` \| `'tv:<id>'`, sempre presenti e allineate per lunghezza e ordine a `semi` (per home vecchie prive del campo o con lunghezza diversa, ripiego dichiarato `chiaveDaMedium(riga.medium, id)`). Esposto anche in `POST /compile` |
 | `righe[].semiDettagli` | array | Solo con `?dettagli=1` / `?arricchisci=semi`: `[{ chiave, tmdbId, medium, titolo, generi, anno, voto, anime }]` |
 | `righe[].titoli` | array | Oggetti titolo così come restituiti dal motore (`{ key, tmdbId, medium, punteggio, anime }`; **non** contiene `titolo`) |
-| `righe[].titoliTotale` | number | Solo con `?dettagli=1` / `?arricchisci=semi`: numero totale di titoli nella riga dell'istantanea |
+| `righe[].titoliTotale` | number | Solo con `?dettagli=1` / `?arricchisci=semi`: numero totale di titoli nella riga della home corrente |
 | `righe[].titoliDettagli` | array | Solo con `?dettagli=1` / `?arricchisci=semi`: `[{ chiave, tmdbId, medium, titolo, anno, generi, voto, anime }]` per i titoli serviti dalla riga (chiave ricavata con `chiaveTitolo`, [`src/cura/istantanea.js:502-520`](../src/cura/istantanea.js#L502-L520)) |
-| `righe[].metriche` | object | `{ titoli, giaVisti, duplicatiConRighePrecedenti, punteggioMin, punteggioMax }` (per istantanee vecchie prive del campo, ricalcolate con ripiego `giaVisti: 0`) |
+| `righe[].metriche` | object | `{ titoli, giaVisti, duplicatiConRighePrecedenti, punteggioMin, punteggioMax }` (per home vecchie prive del campo, ricalcolate con ripiego `giaVisti: 0`) |
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_9z8y7x" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "righe": [
     {
       "rowId": "r_7",
@@ -553,7 +560,7 @@ array vuoti (`aggiungi: []` / `togli: []`) su `riga.semiMotore` vengono omessi
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `profileId` | string | Id del profilo risolto |
 | `versione` | number | Versione corrente delle **scritture utente** (`0` se mai salvata; non incrementata dalle migrazioni automatiche) |
 | `migrazione` | object \| null | Ultima riconciliazione automatica degli id motore: `{ il, da, a }` (`revisioneMigrazione` da/a) o `null` |
@@ -563,7 +570,7 @@ array vuoti (`aggiungi: []` / `togli: []`) su `riga.semiMotore` vengono omessi
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_9z8y7x" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "profileId": "p_gen1",
   "versione": 2,
   "migrazione": { "il": "2026-12-25T10:15:00.000Z", "da": 0, "a": 1 },
@@ -591,7 +598,7 @@ dalla più recente alla più vecchia (conservato nel documento `Cura`, max **50*
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_9z8y7x" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "profileId": "p_gen1",
   "versione": 2,
   "storico": [
@@ -646,7 +653,7 @@ duplicato canonico e `idSepara` v2 sono in **§6**.
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_9z8y7x" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "profileId": "p_gen1",
   "versione": 3,
   "migrazione": null,
@@ -662,7 +669,7 @@ duplicato canonico e `idSepara` v2 sono in **§6**.
 **Errori**: `400 richiesta_non_valida` (operazione/campo sconosciuto, chiave seme malformata,
 seme numerico ambiguo tra `movie:<id>` e `tv:<id>`, seme tipizzato inesistente nel medium
 dichiarato, seme inesistente nell'indice, duplicato canonico, riga inesistente o `rowId` del
-motore scomparso dall'istantanea viva, limite sforato, `expectedVersion` non intero o negativo,
+motore scomparso dalla home corrente, limite sforato, `expectedVersion` non intero o negativo,
 `cura.svuota` non esclusiva), `401 non_autenticato`, `404 non_trovato`,
 `409 conflitto_versione` (`expectedVersion` stantia o scrittura concorrente; il corpo `error`
 include i campi diagnostici `versioneAttuale`, `origine`, `aggiornataIl`, `soloId`,
@@ -701,7 +708,9 @@ di `risolviCura` crea le righe aggiunte prima di valutare le macro.
 ### 4.8 `POST /api/agent/v1/compile`
 
 Compila in modo **sincrono** la cura corrente del profilo chiamando `POST /scaffali` sul
-motore e mettendo online la nuova istantanea. Il dettaglio del ciclo di vita è in **§7**.
+motore e **sovrascrivendo la home corrente** (un solo documento per profilo). Nessuna
+istantanea né storico: la risposta non ha `id` né `creataIl` (handoff v7). Il dettaglio del
+ciclo di vita è in **§7**.
 
 **Query / corpo JSON**
 
@@ -714,23 +723,19 @@ motore e mettendo online la nuova istantanea. Il dettaglio del ciclo di vita è 
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea }` (include sempre il nuovo `id`) |
-| `id` | string | Id opaco della nuova istantanea (`ist_<nanoid>`) |
-| `creataIl` | string | Data ISO 8601 |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `durataMs` | number | Durata totale della compilazione in ms |
 | `duplicatiRimossi` | number | Totale titoli rimossi per deduplica (`0` se `dedupRighe` è `false` o assente) |
 | `righe` | array | Righe pubbliche visibili (stessa forma di `GET /rows`, inclusa `metriche`; escluse quelle nascoste con `riga.nascondi`) |
-| `righeMotore` | object | Diff delle righe motore rispetto all'istantanea viva precedente: `{ aggiunte, rimosse, riattivate, spente, nascoste }`, ciascuno array di `{ rowId, nome, motivo? }`. Una riga nascosta con `riga.nascondi` è dichiarata in `nascoste` (mai in `aggiunte`/`riattivate`) |
+| `righeMotore` | object | Diff delle righe motore rispetto alla home corrente precedente: `{ aggiunte, rimosse, riattivate, spente, nascoste }`, ciascuno array di `{ rowId, nome, motivo? }`. Una riga nascosta con `riga.nascondi` è dichiarata in `nascoste` (mai in `aggiunte`/`riattivate`) |
 | `righeCambiate` | array | Presente solo se almeno un cluster motore è stato riconciliato: `{ rowId, oldRowId, nome, azione: "rigenerata", motivo }` |
-| `migrazioniRighe` | object | Presente solo se almeno un `rowId` del motore è stato riconciliato (`{ [idVecchio]: idNuovo }`). La cura salvata viene riscritta con i nuovi id **senza incrementare `versione`** (incrementa `revisioneMigrazione`, aggiorna `migrazione: { il, da, a }` e accoda una voce in `storico` con `origine: 'migrazione'` e `soloId: true`). Persistita anche nell'istantanea e visibile in `GET /istantanee` |
+| `migrazioniRighe` | object | Presente solo se almeno un `rowId` del motore è stato riconciliato (`{ [idVecchio]: idNuovo }`). La cura salvata viene riscritta con i nuovi id **senza incrementare `versione`** (incrementa `revisioneMigrazione`, aggiorna `migrazione: { il, da, a }` e accoda una voce in `storico` con `origine: 'migrazione'` e `soloId: true`). Persistita nella home corrente |
 | `righeMotoreNonRispettate` | array | Presente solo se un'op cita una riga motore scomparsa senza riconciliazione: `[{ rowId, nome, statoRichiesto, esito }]` (`esito: 'scomparsa_non_riconciliata'`). `riga.togli` su riga motore scomparsa è idempotente e non viene segnalata |
 | `righeOrfane` | string[] | Presente solo se la cura cita id non presenti e non riconciliati nelle righe compilate. Esclude le righe dell'agente (`r_...`) rimosse esplicitamente con `riga.togli` e `riga.togli` su righe motore già scomparse |
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_K1mN2pQ3rS" },
-  "id": "ist_K1mN2pQ3rS",
-  "creataIl": "2026-12-23T15:13:02.410Z",
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "durataMs": 3840,
   "duplicatiRimossi": 0,
   "righe": [
@@ -752,103 +757,18 @@ motore e mettendo online la nuova istantanea. Il dettaglio del ciclo di vita è 
 ```
 
 **Errori**: `400 richiesta_non_valida` (cura non risolvibile o seme fuori indice),
-`401 non_autenticato`, `404 non_trovato`, `409 compilazione_in_corso` (altra compilazione o
-attivazione già in corso per quel profilo), `503 motore_giu` (timeout oltre `20000` ms,
+`401 non_autenticato`, `404 non_trovato`, `409 compilazione_in_corso` (altra compilazione già
+in corso per quel profilo), `503 motore_giu` (timeout oltre `20000` ms,
 connessione rifiutata o 5xx del motore), `500 non_disponibile` (motore risponde senza
 `scaffali`, indice non disponibile o errore salvataggio).
 
 ---
 
-### 4.9 `GET /api/agent/v1/istantanee`
+### 4.9–4.10 (rimosse) — istantanee di profilo
 
-Elenco delle compilazioni conservate del profilo (fino a **10**, più l'eventuale viva), dalla
-più recente alla più vecchia. Non chiama il motore.
-
-**Query**: `profileId?` (string).
-
-**Risposta `200`**
-
-| Campo | Tipo | Significato |
-|---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` |
-| `profileId` | string | Id del profilo |
-| `istantanee` | array | Compilazioni ordinate per `creataIl` decrescente |
-| `istantanee[].id` | string | Id opaco (`ist_…`) |
-| `istantanee[].creataIl` | string \| null | Data ISO 8601 |
-| `istantanee[].durataMs` | number | Durata in ms |
-| `istantanee[].esito` | string | `'ok'` \| `'errore'` |
-| `istantanee[].viva` | boolean | `true` per l'unica istantanea attualmente online |
-| `istantanee[].duplicatiRimossi` | number | Riepilogo globale dei duplicati rimossi in compilazione (`0` per istantanee vecchie) |
-| `istantanee[].migrazioniRighe` | object | Presente solo se la compilazione ha riconciliato id del motore (`{ [idVecchio]: idNuovo }`) |
-| `istantanee[].errore` | object | Presente solo se `esito === 'errore'`: `{ code, message }` |
-| `istantanee[].righe` | array | Sommario per riga: `{ rowId, nome, ordine, origine, stato, medium, semi, titoli, metriche }` (`origine` e `stato` presenti come in `/rows` con fallback `'motore'` / `'accesa'` per istantanee vecchie; `semi` e `titoli` qui sono **conteggi**; per istantanee vecchie prive di `metriche`, ripiego dichiarato `metricheDiRigaConRipiego` con ricalcolo su titoli salvati e `giaVisti: 0`, [`src/cura/istantanea.js:611-637`](../src/cura/istantanea.js#L611-L637)) |
-
-```json
-{
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_K1mN2pQ3rS" },
-  "profileId": "p_gen1",
-  "istantanee": [
-    {
-      "id": "ist_K1mN2pQ3rS",
-      "creataIl": "2026-12-23T15:13:02.410Z",
-      "durataMs": 3840,
-      "esito": "ok",
-      "viva": true,
-      "righe": [
-        { "rowId": "r_Ab12Cd34Ef", "nome": "Sci-fi del venerdì", "ordine": 1, "origine": "agente", "stato": "accesa", "medium": "movie", "semi": 2, "titoli": 48 }
-      ]
-    },
-    {
-      "id": "ist_prev123456",
-      "creataIl": "2026-12-23T14:50:11.000Z",
-      "durataMs": 120,
-      "esito": "errore",
-      "viva": false,
-      "errore": { "code": "motore_giu", "message": "Il motore non è raggiungibile o è in errore." },
-      "righe": []
-    }
-  ]
-}
-```
-
-**Errori**: `401 non_autenticato`, `404 non_trovato`, `500 non_disponibile`.
-
----
-
-### 4.10 `POST /api/agent/v1/istantanee/:id/attiva`
-
-Torna a un'istantanea precedente eleggendola viva (scambio di flag su Mongo, nessuna chiamata
-al motore). Condivide lo stesso lock per profilo di `POST /compile`.
-
-**Path**: `:id` (l'id opaco `ist_…` dell'istantanea; nel router Express il parametro è
-`:istantaneaId`, [`src/api/agent/index.js:265`](../src/api/agent/index.js#L265)).
-
-**Query / corpo**: `profileId?` (string).
-
-**Risposta `200`**
-
-| Campo | Tipo | Significato |
-|---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea }` |
-| `id` | string | Id dell'istantanea ora viva |
-| `creataIl` | string \| null | Data ISO 8601 originale dell'istantanea |
-| `durataMs` | number | Durata originale della compilazione |
-| `duplicatiRimossi` | number | Totale duplicati rimossi nella compilazione originale (`0` se assente) |
-| `righe` | array | Righe pubbliche (ordinate per `ordine`, con `metriche`) |
-
-```json
-{
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_old098765" },
-  "id": "ist_old098765",
-  "creataIl": "2026-12-23T12:00:00.000Z",
-  "durataMs": 3510,
-  "righe": []
-}
-```
-
-**Errori**: `400 richiesta_non_valida` (id vuoto o istantanea con `esito: 'errore'`),
-`401 non_autenticato`, `404 non_trovato` (profilo o istantanea inesistente / di altro account),
-`409 compilazione_in_corso`, `500 non_disponibile`.
+Le rotte `GET /api/agent/v1/istantanee` e `POST /api/agent/v1/istantanee/:id/attiva` **non
+esistono più** (handoff v7): rispondono `404`. La home del profilo è una sola, quella scritta
+da `POST /compile`; non c'è storico né rollback.
 
 ---
 
@@ -977,7 +897,7 @@ modulazioni di riga** (rarità, qualità, gate del profilo): nessun canale/sidec
 |---|---|---|---|
 | `profileId` | string | No | Senza, profilo attivo |
 | `candidato` | object \| integer | **Sì*** | `{ tmdbId, medium? }` oppure `tmdbId` intero (in alternativa campi top-level `tmdbId` e `medium?`) |
-| `rowId` | string | Condizionale | Se presente, i semi sono quelli di quella riga dell'istantanea viva (e `versioni.istantanea` è valorizzato) |
+| `rowId` | string | Condizionale | Se presente, i semi sono quelli di quella riga della home corrente |
 | `semi` | array di integer | Condizionale | Usato se manca `rowId`; lista non vuota di `tmdbId`. Senza né `rowId` né `semi` ⇒ `400` |
 
 Medium e titoli sia dei semi sia del candidato sono risolti dall'indice esistente
@@ -988,7 +908,7 @@ Medium e titoli sia dei semi sia del candidato sono risolti dall'indice esistent
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` (`istantanea` presente se si è usato `rowId`) |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `punteggio` | number | Somma dei `contributo` |
 | `contributi` | array | Ordinato per `contributo` decrescente |
 | `contributi[].tmdbId` | number | Id TMDB del seme |
@@ -999,7 +919,7 @@ Medium e titoli sia dei semi sia del candidato sono risolti dall'indice esistent
 
 ```json
 {
-  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718", "istantanea": "ist_K1mN2pQ3rS" },
+  "versioni": { "artefatto": "a1b2c3d4", "ricetta": "e5f60718" },
   "punteggio": 0.01842,
   "contributi": [
     { "tmdbId": 603, "titolo": "Matrix", "peso": 1.0, "attivazione": 0.0312, "contributo": 0.0156 },
@@ -1010,7 +930,7 @@ Medium e titoli sia dei semi sia del candidato sono risolti dall'indice esistent
 
 **Errori**: `400 richiesta_non_valida` (`candidato` mancante/invalido, `medium` invalido,
 né `rowId` né `semi`, `semi` vuoto, seme non intero o fuori indice, riga senza semi, oppure
-400 dal motore), `401 non_autenticato`, `404 non_trovato` (profilo, nessuna istantanea viva
+400 dal motore), `401 non_autenticato`, `404 non_trovato` (profilo, nessuna home compilata
 o `rowId` inesistente), `500 non_disponibile` (indice non disponibile), `503 motore_giu`
 (motore irraggiungibile/timeout/5xx).
 
@@ -1087,7 +1007,7 @@ sempre rifiutati (`400`)**.
   `/api/profilo/cataloghi/attiva`, e Stremio la serve nell'**ordine dato** senza passare dal
   motore ([`src/stremio/CatalogRouter.js:22-61`](../src/stremio/CatalogRouter.js#L22-L61)).
   Con `POST /api/configurazione/anteprima` e l'`id` del catalogo vengono restituite le card
-  dei titoli scelti. Non entra mai in `GET /rows` né in `istantanee`.
+  dei titoli scelti. Non entra mai in `GET /rows` né nella home compilata.
 
 ```bash
 curl -sS -X POST http://localhost:7860/api/agent/v1/cataloghi-manuali \
@@ -1312,8 +1232,7 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
 {
   "versioni": {
     "artefatto": "a1b2c3d4",
-    "ricetta": "e5f60718",
-    "istantanea": "ist_K1mN2pQ3rS"
+    "ricetta": "e5f60718"
   },
   "profilo": {
     "id": "p_gen1",
@@ -1356,15 +1275,15 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
 
 | Campo | Tipo | Significato |
 |---|---|---|
-| `versioni` | object | `{ artefatto, ricetta, istantanea? }` (`istantanea` solo se c'è una viva) |
+| `versioni` | object | `{ artefatto, ricetta }` |
 | `profilo` | object | `{ id, nome, tipo, attivo }` del profilo interrogato (`tipo` ∈ `generale \| anime \| bambini`) |
 | `semi` | object | `{ totale, loved, liked, watched, libreria }`. Ogni seme **canonico** (`movie:<id>` / `tv:<id>`) conta **una volta**, per il suo segnale **più forte** — quindi `movie:1420` e `tv:1420` sono due (`conteggiSemi`, [`src/cura/semi.js:162-172`](../src/cura/semi.js#L162-L172)). I semi ignorati sono esclusi dai conteggi |
 | `ignorati` | array | Semi ignorati per il profilo: `[{ chiave, titolo, motivo, il }]` |
 | `risoluzioniSospette` | array | Riepilogo delle voci di libreria sospette o ignorate (`calcolaRisoluzioniSospette`, [`src/library/diagnostica.js:299-374`](../src/library/diagnostica.js#L299-L374)): `[{ itemId, rawItemId, titolo, motivo, chiaveSuggerita?, alternative?, ignorato? }]`. Motivi possibili: `titolo-ambiguo`, `tipo-incoerente`, `doppio-prefisso`, `kitsu-senza-mappa`, `imdb-non-mappato`, `id-non-risolto`, `ignorato-come-seme`. Gli item corretti da `override` escono dall'elenco |
-| `righe` | array | Righe visibili dell'istantanea viva (vuoto se non esiste; escluse le righe nascoste con `riga.nascondi`): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
+| `righe` | array | Righe visibili della home corrente (vuoto se non esiste; escluse le righe nascoste con `riga.nascondi`): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
 | `cura` | object | `{ versione, operazioni, aggiornataIl }`, dove `operazioni` è il **numero** di operazioni nella cura salvata |
-| `compilata` | object \| null | Ultimo tentativo di compilazione (`{ il, durataMs, esito, errore? }`). Se l'ultimo tentativo è fallito riporta `esito: 'errore'` e `errore: { code, message }`, mentre `righe` continua a mostrare l'istantanea viva precedente. `null` se mai compilato |
-| `segnaliDopo` | number | Numero di segnali in cronologia con data successiva a `viva.creataIl` (`0` se non esiste istantanea viva) |
+| `compilata` | object \| null | Ultimo tentativo di compilazione (`{ il, durataMs, esito, errore? }`). Se l'ultimo tentativo è fallito riporta `esito: 'errore'` e `errore: { code, message }`, mentre `righe` continua a mostrare la home corrente buona precedente. `null` se mai compilato |
+| `segnaliDopo` | number | Numero di segnali in cronologia con data successiva a `compilataIl` della home corrente (`0` se non esiste una home) |
 
 ---
 
@@ -1381,7 +1300,7 @@ o `op` sconosciuta restituisce `400 richiesta_non_valida`.
 | `riga.ordina` | `ids` | Ordine esplicito delle righe (lista senza duplicati, max 24). Ogni id ignoto ⇒ `400`. |
 | `riga.aggiungi` | `rowId?`, `nome`, `semi` | Aggiunge una riga dell'agente. Se `rowId` manca viene generato `r_<nanoid(10)>`; se fornito deve rispettare `/^r_[A-Za-z0-9_-]{1,64}$/`. `semi`: lista non vuota di `tmdbId` o chiavi tipizzate `movie:<id>` \| `tv:<id>` unici per chiave canonica (max 20). |
 | `riga.togli` | `rowId` | Su una riga dell'agente la rimuove (e non compare in `righeOrfane`); **su una riga del motore la spegne** (`stato: false`, non si cancella, idempotente anche se la riga scompare). |
-| `riga.nascondi` | `rowId`, `nascosto?` | (12ª op, handoff v5) Nasconde in modo reversibile una riga del motore **già spenta** (default `nascosto: true`). Solo `origine: 'motore'` (altrimenti `400` indicando `riga.togli`) e solo se `spenta` (nell'istantanea viva o per op precedente nella stessa cura; altrimenti `400` che invita a spegnerla prima con `riga.stato`). `rowId` ignoto ⇒ `400`. Idempotente; conta nel limite di 60 op/richiesta. Persiste `Cura.nascoste: [rowId]` ([`src/cura/models/Cura.js:33`](../src/cura/models/Cura.js#L33)) + `nascosta: true` sulla riga dell'istantanea ([`src/cura/models/Istantanea.js:24`](../src/cura/models/Istantanea.js#L24)). Esclusa da `GET /rows`, `GET /state.righe`, manifest (`righeServibili`) e `POST /compile.righe`; in `POST /compile` è dichiarata in `righeMotore.nascoste` (mai in `aggiunte`/`riattivate`) e non torna nemmeno se il cluster riappare con lo stesso `rowId`. Non pesa sul tetto delle 24 righe visibili. Reversibile con `nascosto: false`, `PATCH /cure` `rimuovi: [{ op: 'riga.nascondi', rowId }]`, `PUT` senza l'op o `cura.svuota`. La garanzia v4 resta invariata: una riga spenta **non nascosta** non torna accesa da sola. |
+| `riga.nascondi` | `rowId`, `nascosto?` | (12ª op, handoff v5) Nasconde in modo reversibile una riga del motore **già spenta** (default `nascosto: true`). Solo `origine: 'motore'` (altrimenti `400` indicando `riga.togli`) e solo se `spenta` (nella home corrente o per op precedente nella stessa cura; altrimenti `400` che invita a spegnerla prima con `riga.stato`). `rowId` ignoto ⇒ `400`. Idempotente; conta nel limite di 60 op/richiesta. Persiste `Cura.nascoste: [rowId]` ([`src/cura/models/Cura.js:33`](../src/cura/models/Cura.js#L33)) + `nascosta: true` sulla riga della home corrente ([`src/cura/models/HomeCompilata.js`](../src/cura/models/HomeCompilata.js)). Esclusa da `GET /rows`, `GET /state.righe`, manifest (`righeServibili`) e `POST /compile.righe`; in `POST /compile` è dichiarata in `righeMotore.nascoste` (mai in `aggiunte`/`riattivate`) e non torna nemmeno se il cluster riappare con lo stesso `rowId`. Non pesa sul tetto delle 24 righe visibili. Reversibile con `nascosto: false`, `PATCH /cure` `rimuovi: [{ op: 'riga.nascondi', rowId }]`, `PUT` senza l'op o `cura.svuota`. La garanzia v4 resta invariata: una riga spenta **non nascosta** non torna accesa da sola. |
 | `riga.semi` | `rowId`, `aggiungi?`, `togli?` | Aggiunge e/o toglie semi (`tmdbId` o chiavi tipizzate) **solo su righe dell'agente** (su una riga del motore è `400`). Almeno uno dei due campi non vuoto; la riga non può restare senza semi. |
 | `riga.semiMotore` | `rowId`, `aggiungi?`, `togli?` | Aggiunge e/o toglie semi **solo tipizzati** (`movie:<id>` \| `tv:<id>`, mai numeri nudi) **solo su righe del motore** (su una riga dell'agente ⇒ `400`, indica di usare `riga.semi`). Valida 1..20 semi, duplicati, riga non vuota ⇒ `400`. `togli` di un seme presente nella riga viva ma non risolvibile nell'indice (es. `movie:79788`) è accettato (`semiRimozioneTollerati`, [`src/cura/semi.js:395-430`](../src/cura/semi.js#L395-L430)); gli array vuoti vengono omessi in uscita da `GET /cure`; la ri-validazione di un'op già accettata è idempotente. La riga resta `origine: 'motore'` con `catalog_id` = `rowId`, inviata al motore come gruppo dichiarato. |
 | `riga.sposta` | `seme`, `da`, `a` | **Macro**: sposta un `seme` (`tmdbId` o chiave tipizzata) dalla riga `da` alla riga `a` (`da !== a`). Deve essere presente nella riga `da`; la riga `da` non può restare senza semi. |
@@ -1439,7 +1358,7 @@ L'identità interna di un seme nella cura è la **chiave canonica** (`movie:<id>
   sulle righe rigenerate (una riga spenta non torna accesa da sola), riallinea `riga.ordina` e
   restituisce `righeMotore` (`{ aggiunte, rimosse, riattivate, spente }`), `righeCambiate`
   (`azione: "rigenerata"`), `migrazioniRighe` (`{ [idVecchio]: idNuovo }`, persistito anche
-  nell'istantanea per `GET /istantanee`), `righeMotoreNonRispettate` e `righeOrfane` (escluse
+  nella home corrente), `righeMotoreNonRispettate` e `righeOrfane` (escluse
   le righe agente rimosse esplicitamente con `riga.togli`).
 - **Id sconosciuti (`400`)**: `prendiRiga`
   ([`src/cura/risoluzione.js:181-189`](../src/cura/risoluzione.js#L181-L189)) rifiuta
@@ -1449,7 +1368,7 @@ L'identità interna di un seme nella cura è la **chiave canonica** (`movie:<id>
 - **Compatibilità**: `isHeroCatalogId`
   ([`src/catalog/registry.js:336-346`](../src/catalog/registry.js#L336-L346)) riconosce sia
   i nuovi id `[a-f0-9]{10}` sia i vecchi id numerici `\d+` sia `r_.+`. I vecchi id numerici
-  delle istantanee esistenti migrano automaticamente alla prima compilazione.
+  delle home esistenti migrano automaticamente alla prima compilazione.
 - **Righe dell'agente**: `rowId` ha prefisso `r_` (`r_<nanoid(10)>` per `riga.aggiungi`,
   `r_s<sha1(10)>` per `riga.separa`).
 - Quando una riga dichiarata dall'agente torna dal motore, il `catalog_id` è
@@ -1463,13 +1382,13 @@ L'identità interna di un seme nella cura è la **chiave canonica** (`movie:<id>
 `PUT /cure` (validazione anticipata, senza motore) sia da `POST /compile`. Quindi una cura
 accettata in scrittura è strutturalmente identica a quella compilata.
 
-1. Si parte dalle righe del motore dell'istantanea viva, più le righe dell'agente riferite
+1. Si parte dalle righe del motore della home corrente, più le righe dell'agente riferite
    dalla nuova cura.
 2. Primo passaggio: si creano tutte le `riga.aggiungi` (così l'ordine nella lista non invalida
    i riferimenti successivi, incluso `riga.aggiungi` + `riga.unisci` nella stessa richiesta).
 3. Secondo passaggio: si applicano le altre operazioni. Le tre macro (`riga.sposta`,
    `riga.unisci`, `riga.separa`) leggono i `semi` e le relative chiavi canoniche (`semiChiavi`,
-   es. `movie:603`) già salvati nell'istantanea viva e marcano le righe toccate come
+   es. `movie:603`) già salvati nella home corrente e marcano le righe toccate come
    `dichiarata: true`.
 4. Ogni riga dichiarata diventa un elemento di `gruppi`:
    `{ riga: rowId, nome, semi: ["movie:603", ...] }`.
@@ -1477,7 +1396,7 @@ accettata in scrittura è strutturalmente identica a quella compilata.
    dichiarata ha tra `1` e `20` semi; il totale delle righe non supera `24`.
 
    - `riga.unisci`, `riga.sposta`, `riga.separa` e `riga.togli` su una riga del motore
-     richiedono che quella riga esista nell'**istantanea viva**; altrimenti `PUT /cure`
+     richiedono che quella riga esista nella **home corrente**; altrimenti `PUT /cure`
      risponde `400 richiesta_non_valida`, es.:
      `«Riga sconosciuta per riga.unisci: yaca_680_movie. Rileggi GET /rows e riprova.»`
      ([`src/cura/risoluzione.js:181-189`](../src/cura/risoluzione.js#L181-L189)).
@@ -1512,28 +1431,24 @@ riga anche per un titolo che l'utente non ha ancora visto
 ## 7. Il ciclo di vita di una compilazione
 
 1. **Scrivere la cura (`PUT /cure`) non tocca la home**: aggiorna solo il documento in `cure`.
-2. **Lock per profilo**: `POST /compile` e `POST /istantanee/:id/attiva` condividono un lock
-   in memoria `compilazioniInCorso` (`owner::profilo`,
-   [`src/cura/compila.js:50`](../src/cura/compila.js#L50)). Una seconda
-   chiamata sovrapposta riceve `409 compilazione_in_corso`.
+2. **Lock per profilo**: le compilazioni dello stesso profilo condividono un lock in memoria
+   `compilazioniInCorso` (`owner::profilo`, [`src/cura/compila.js`](../src/cura/compila.js)).
+   Una seconda chiamata sovrapposta riceve `409 compilazione_in_corso`.
 3. **Budget delle righe automatiche**: le righe dichiarate stanno **sopra** il budget `n` del
    motore, quindi `compila.js` restringe `n` a
    `max(1, min(SCAFFALI_PER_MODALITA, 24 - numeroDichiarate))`
    ([`src/cura/compila.js:245-248`](../src/cura/compila.js#L245-L248)). `gruppi` si invia solo
    se `numeroDichiarate > 0`.
 4. **Chiamata sincrona al motore**: `graphClient.scaffali(payload, { timeout: 20000 })`.
-5. **In caso di fallimento**: la viva precedente **non viene toccata**. Viene registrato un
-   documento con `esito: 'errore'`, `righe: []`, `viva: false` (visibile in `/state` e
-   `/istantanee`). Timeout o errori di rete / 5xx diventano `503 motore_giu`; risposte senza
-   `scaffali` o rifiuti non classificati diventano `500 non_disponibile`.
-6. **In caso di successo**: la nuova istantanea nasce prima con `viva: false`, poi `mettiViva`
-   spegne la precedente e accende la nuova; se lo scambio fallisce, compensa ripristinando la
-   precedente. L'indice parziale unico `{ owner, profilo }` con `{ viva: true }` è la rete nel
-   database.
-7. **Potatura**: dopo la promozione si conservano le **10 istantanee più recenti** (più
-   l'eventuale viva, [`src/cura/compila.js:145-153`](../src/cura/compila.js#L145-L153)).
-8. **Ritorno a una precedente**: `POST /istantanee/:id/attiva` scambia solo il flag `viva`
-   senza richiamare il motore. Non è permesso attivare un documento con `esito: 'errore'`.
+5. **In caso di fallimento**: la home corrente buona **non viene toccata**. Si aggiorna solo
+   `ultimoTentativo: { il, durataMs, esito: 'errore', errore }` sul documento del profilo
+   (visibile in `/state.compilata`, che riporta `esito: 'errore'` + `errore`). Timeout o
+   errori di rete / 5xx diventano `503 motore_giu`; risposte senza `scaffali` o rifiuti non
+   classificati diventano `500 non_disponibile`.
+6. **In caso di successo**: il documento unico del profilo (`HomeCompilata`) viene
+   **sovrascritto** con `righe`, `compilataIl`, `durataMs`, `versioni`, `duplicatiRimossi`,
+   `migrazioniRighe` e `ultimoTentativo.esito: 'ok'`. L'indice unico `{ owner, profilo }` è
+   la rete nel database. **Nessuno storico**: ogni compilazione sostituisce la precedente.
 
 ---
 
@@ -1541,25 +1456,25 @@ riga anche per un titolo che l'utente non ha ancora visto
 
 Il ponte unico è [`src/pool/istantanea.js`](../src/pool/istantanea.js).
 
-- **Con `AGENT_API=on` e istantanea viva presente**:
+- **Con `AGENT_API=on` e home corrente compilata presente**:
   - `righeDelGrafo` in [`src/pool/index.js:455-478`](../src/pool/index.js#L455-L478) serve
-    direttamente le righe dell'istantanea: **nessuna chiamata al motore**.
+    direttamente le righe della home: **nessuna chiamata al motore**.
   - `getHeroPool` salta sia la chiamata a `/health` sia `applicaDecadimento`
     ([`src/pool/index.js:900-942`](../src/pool/index.js#L900-L942)): **niente rotazione né
     decadimento giornaliero**.
   - `shelvesResolver` ([`src/stremio/shelvesResolver.js:123-125`](../src/stremio/shelvesResolver.js#L123-L125))
-    restituisce `shelvesDaSnapshot(istantanea)`: il manifest dichiara le righe nell'**ordine**
+    restituisce `shelvesDaSnapshot(home)`: il manifest dichiara le righe nell'**ordine**
     (`slot = ordine`) e con i **nomi** dati dalla cura o dal motore.
   - `catalogHandler` ([`src/stremio/catalogHandler.js:160-173`](../src/stremio/catalogHandler.js#L160-L173))
     e `hybridServing` ([`src/stremio/hybridServing.js:56-57,169`](../src/stremio/hybridServing.js#L56-L57))
-    servono solo i titoli dell'istantanea viva (senza riempimento ulteriore).
+    servono solo i titoli della home corrente (senza riempimento ulteriore).
   - **Righe spente, nascoste o vuote non si dichiarano né si servono** (`righeServibili`,
     [`src/pool/istantanea.js:58-72`](../src/pool/istantanea.js#L58-L72), filtra
     `riga.stato !== 'spenta' && !riga.nascosta`).
-  - **Cache**: l'id dell'istantanea entra nella chiave solo quando esiste
+  - **Cache**: il token della home (`compilataIl` in ISO) entra nella chiave solo quando esiste
     ([`src/cache/shelfKey.js:87-105,123-127`](../src/cache/shelfKey.js#L87-L105)), evitando
     invalidazioni globali per gli altri profili.
-- **Con `AGENT_API` spento oppure senza istantanea viva**: tutto funziona esattamente come
+- **Con `AGENT_API` spento oppure senza home compilata**: tutto funziona esattamente come
   prima (nessuna lettura a Mongo, nessuna variazione alle chiavi di cache, rotazione normale).
 
 ### 8.1 Scheda meta Tier 1 e cache `meta_v3`
@@ -1588,7 +1503,7 @@ definizione invece di restituire silenziosamente `total: 0`:
 
 - **Riga spenta o catalogo manuale disattivato** (`rispondiAnteprimaSpenta`,
   [`src/api/configurazione.js:72-135`](../src/api/configurazione.js#L72-L135)): se `id`/`rowId`
-  corrisponde a una riga dell'istantanea viva (non nel manifest perché `spenta`) o a un
+  corrisponde a una riga della home corrente (non nel manifest perché `spenta`) o a un
   catalogo manuale disattivato (`enabled: false` / `disabled: true` / `attivo: false`):
   - valida `type` come oggi (`400 richiesta_non_valida` se incoerente);
   - **con titoli salvati**: risponde `200` con **`spenta: true`** al top level e card dai
@@ -1596,7 +1511,7 @@ definizione invece di restituire silenziosamente `total: 0`:
     (zero chiamate TMDB);
   - **senza titoli salvati**: risponde **`409`** con errore strutturato
     `{ error: { code: 'riga_spenta', message } }` (non più `404 catalogo_sconosciuto`).
-- **Id sconosciuto** (non preset, non nel manifest, non nell'istantanea viva, non catalogo
+- **Id sconosciuto** (non preset, non nel manifest, non nella home corrente, non catalogo
   manuale disattivato) ⇒ **`404 non_trovato`** (`«Catalogo sconosciuto: <id>.»`).
 - **`type` invalido o incoerente**: diverso da `"movie"` / `"series"` oppure incoerente con la
   definizione risolta ⇒ **`400 richiesta_non_valida`** (`«Tipo incoerente per il catalogo <id>: ...»`).
@@ -1622,7 +1537,6 @@ nel router HTTP [`src/api/agent/index.js`](../src/api/agent/index.js).
 | Operazioni per richiesta | **60** | `LIMITI.OPERAZIONI_PER_RICHIESTA_MAX` | Alzato da 30 (handoff v4 §6) per dare margine a cure curate | `400 richiesta_non_valida` |
 | Chiavi in `POST /semi/dettagli` | **100** | `BATCH_DETTAGLI_MAX` ([`src/cura/letture.js:23`](../src/cura/letture.js#L23)) | Lookup batch metadati Tier 1 con cache in memoria | `400 richiesta_non_valida` |
 | Voci in `GET /cure/storico` | **50** (default `20`) | `STORICO_MAX_VOCI` ([`src/cura/cura.js:47`](../src/cura/cura.js#L47)) | Storico breve dentro il documento `Cura` | Cappato a 50 |
-| Istantanee conservate | **10** | `LIMITI.ISTANTANEE_CONSERVATE` | Cronologia per rollback (più l'eventuale viva) | Potatura automatica |
 | Tempo max compilazione | **20 000 ms** | `LIMITI.TEMPO_MASSIMO_COMPILAZIONE_MS` | Oltre, il motore è considerato non raggiungibile | `503 motore_giu` |
 | `k` di `GET /neighbors` | **1–100** (default `20`) | `NEIGHBORS_K_MAX` ([`src/api/agent/index.js:446`](../src/api/agent/index.js#L446)) | Coerente con la matrice precalcolata `vicini-top100.npz` | `400 richiesta_non_valida` |
 | `stremioAuthKey` | **1024** caratteri | `CHIAVE_STREMIO_MAX` ([`src/api/agent/index.js:36`](../src/api/agent/index.js#L36)) | Evita di inoltrare payload enormi verso Stremio | `400 richiesta_non_valida` |
@@ -1652,11 +1566,11 @@ la mappa di dominio `STATI` in [`src/cura/errori.js:8-16`](../src/cura/errori.js
 
 | `code` | HTTP | Quando capita |
 |---|---|---|
-| `richiesta_non_valida` | `400` | Corpo malformato, campo/operazione sconosciuta, `rowId` non valido, seme o titolo fuori indice, limite superato, `cura.svuota` non esclusiva, `expectedVersion` invalida, attivazione di un'istantanea `errore`, `k` fuori `[1, 100]`, 400 dal motore |
+| `richiesta_non_valida` | `400` | Corpo malformato, campo/operazione sconosciuta, `rowId` non valido, seme o titolo fuori indice, limite superato, `cura.svuota` non esclusiva, `expectedVersion` invalida, `k` fuori `[1, 100]`, 400 dal motore |
 | `non_autenticato` | `401` | Cookie/Bearer assenti, token invalido o revocato, `/auth/revoke` chiamato col solo cookie, chiave Stremio rifiutata o priva di account YACA |
-| `non_trovato` | `404` | `AGENT_API` spento, profilo o istantanea inesistenti o di altro account, nessuna istantanea viva o `rowId` inesistente in `/explain` |
+| `non_trovato` | `404` | `AGENT_API` spento, profilo inesistente o di altro account, nessuna home compilata o `rowId` inesistente in `/explain`, rotte rimosse (`/istantanee*`) |
 | `conflitto_versione` | `409` | `expectedVersion` diversa dalla versione corrente della cura, o due `PUT`/`PATCH /cure` concorrenti; include `versioneAttuale`, `origine`, `aggiornataIl`, `soloId`, `operazioniCambiate` |
-| `compilazione_in_corso` | `409` | Un'altra compilazione o attivazione d'istantanea è già attiva per quel profilo |
+| `compilazione_in_corso` | `409` | Un'altra compilazione è già attiva per quel profilo |
 | `riga_spenta` | `409` | In `POST /api/configurazione/anteprima` ([`src/api/configurazione.js:90-98`](../src/api/configurazione.js#L90-L98)): riga spenta o catalogo manuale disattivato privo di titoli salvati |
 | `non_disponibile` | `429` | Superato il rate limit su `POST /auth` o `POST /auth/revoke` (20 richieste / 15 min) |
 | `motore_giu` | `503` | Motore Python irraggiungibile/timeout (> 20 s)/5xx, oppure Stremio irraggiungibile durante `POST /auth` |
@@ -1764,7 +1678,7 @@ Nessun artefatto nuovo, nessun sidecar di canali.
 | Operazioni (lista chiusa, 12 op incl. `riga.nascondi`) | [`src/cura/operazioni.js`](../src/cura/operazioni.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Risoluzione in `gruppi` | [`src/cura/risoluzione.js`](../src/cura/risoluzione.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Lettura/scrittura/delta cura, storico | [`src/cura/cura.js`](../src/cura/cura.js), [`src/cura/models/Cura.js`](../src/cura/models/Cura.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/versioneECuraDeltaV4.test.js`](../tests/versioneECuraDeltaV4.test.js) |
-| Compilazione, lock, rollback, `stato`/`origine` in `/istantanee` | [`src/cura/compila.js`](../src/cura/compila.js), [`src/cura/models/Istantanea.js`](../src/cura/models/Istantanea.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
+| Compilazione, lock, home corrente (sovrascrittura, nessuno storico) e migrazione `istantanee`→`homecompilate` | [`src/cura/compila.js`](../src/cura/compila.js), [`src/cura/models/HomeCompilata.js`](../src/cura/models/HomeCompilata.js), [`scripts/migra-home-compilata.js`](../scripts/migra-home-compilata.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js), [`tests/migraHomeCompilata.test.js`](../tests/migraHomeCompilata.test.js) |
 | Costruzione righe, dedup, metriche, lineage | [`src/cura/istantanea.js`](../src/cura/istantanea.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js) |
 | Cataloghi manuali («creazioni») | [`src/profile/cataloghiManuali.js`](../src/profile/cataloghiManuali.js), [`src/stremio/CatalogRouter.js`](../src/stremio/CatalogRouter.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js) |
 | Letture (`/state`, `/seeds`, `/rows`, `/semi/dettagli`, `titoliDettagli`, `anteprimabile`) | [`src/cura/letture.js`](../src/cura/letture.js), [`src/cura/semi.js`](../src/cura/semi.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/semiMedium.test.js`](../tests/semiMedium.test.js), [`tests/v4MetadatiSemiLetture.test.js`](../tests/v4MetadatiSemiLetture.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
@@ -1776,8 +1690,8 @@ Nessun artefatto nuovo, nessun sidecar di canali.
 | Account Stremio: libreria Datastore (§2) | [`src/stremio/libreriaStremio.js`](../src/stremio/libreriaStremio.js), [`src/api/agent/stremio.js`](../src/api/agent/stremio.js) | [`tests/stremioV6Libreria.test.js`](../tests/stremioV6Libreria.test.js) |
 | Account Stremio: sotto-profili (§3) | [`src/stremio/profiliStremio.js`](../src/stremio/profiliStremio.js), [`src/profile/anagrafica.js`](../src/profile/anagrafica.js) (`impostaProfiloStremio`) | [`tests/stremioV6Profili.test.js`](../tests/stremioV6Profili.test.js) |
 | Anteprima cataloghi (anche spente) e `anime` nelle card | [`src/api/configurazione.js`](../src/api/configurazione.js), [`src/catalog/previewContract.js`](../src/catalog/previewContract.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js), [`tests/shelfLivePreview.test.js`](../tests/shelfLivePreview.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
-| Istantanea servita a Stremio | [`src/pool/istantanea.js`](../src/pool/istantanea.js), [`src/pool/index.js`](../src/pool/index.js), [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js), [`src/stremio/catalogHandler.js`](../src/stremio/catalogHandler.js), [`src/stremio/hybridServing.js`](../src/stremio/hybridServing.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js), [`tests/istantaneaManifestCatalogo.test.js`](../tests/istantaneaManifestCatalogo.test.js) |
-| Chiave cache con istantanea | [`src/cache/shelfKey.js`](../src/cache/shelfKey.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js) |
+| Home corrente servita a Stremio | [`src/pool/istantanea.js`](../src/pool/istantanea.js), [`src/pool/index.js`](../src/pool/index.js), [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js), [`src/stremio/catalogHandler.js`](../src/stremio/catalogHandler.js), [`src/stremio/hybridServing.js`](../src/stremio/hybridServing.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js), [`tests/istantaneaManifestCatalogo.test.js`](../tests/istantaneaManifestCatalogo.test.js) |
+| Chiave cache con token della home | [`src/cache/shelfKey.js`](../src/cache/shelfKey.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js) |
 | Client HTTP grafo | [`src/clients/graphClient.js`](../src/clients/graphClient.js) | [`tests/graphClientGruppi.test.js`](../tests/graphClientGruppi.test.js), [`tests/graphClientSpiegazione.test.js`](../tests/graphClientSpiegazione.test.js) |
 | Motore Python (`gruppi`, `/spiegazione`, `catalog_id` stabili) | [`services/graph/servizio.py`](../services/graph/servizio.py), [`services/graph/interessi.py`](../services/graph/interessi.py), [`services/graph/parametri.py`](../services/graph/parametri.py) | [`services/graph/tests/test_gruppi_dichiarati.py`](../services/graph/tests/test_gruppi_dichiarati.py), [`services/graph/tests/test_spiegazione.py`](../services/graph/tests/test_spiegazione.py), [`services/graph/tests/test_servizio_scaffali.py`](../services/graph/tests/test_servizio_scaffali.py), [`services/graph/tests/test_vicini.py`](../services/graph/tests/test_vicini.py), [`services/graph/tests/test_rowid_stabili.py`](../services/graph/tests/test_rowid_stabili.py) |
 

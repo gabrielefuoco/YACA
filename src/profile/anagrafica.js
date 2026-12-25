@@ -10,9 +10,9 @@
  * Invarianti:
  * - almeno un profilo per account: un account nuovo nasce con «Generale» (door.js);
  * - l'ultimo profilo non si elimina;
- * - il tipo si può cambiare (ticket 01 §2): cambiarlo butta l'istantanea viva, la cura
- *   resta. Qui l'istantanea non esiste ancora (ticket 12–16): la regola è scritta qui
- *   perché quando arriverà sia già in questo posto e non in tre;
+ * - il tipo si può cambiare (ticket 01 §2): cambiarlo **svuota la home corrente** del
+ *   profilo (le righe erano nate con altre leve), la cura resta e il successivo
+ *   `POST /compile` la ricostruisce col nuovo tipo (handoff v7: nessuna istantanea);
  * - ogni scrittura che cambia il manifest ricalcola l'impronta, alza `configVersion`
  *   e `pendingStremioResync` (stessa catena dell'attivazione).
  */
@@ -196,7 +196,7 @@ async function creaProfilo({ userId, nome, emoji, tipo } = {}) {
 
 /**
  * Rinomina un profilo (nome ed emoji). Il tipo non si tocca qui: ha la sua porta,
- * perché cambiarlo butta l'istantanea viva e la regola sta in un posto solo.
+ * perché cambiarlo svuota la home corrente e la regola sta in un posto solo.
  */
 async function rinominaProfilo({ userId, profileId, nome, emoji } = {}) {
     const nomePulito = nome === undefined ? undefined : validaNome(nome);
@@ -225,9 +225,9 @@ async function rinominaProfilo({ userId, profileId, nome, emoji } = {}) {
 }
 
 /**
- * Cambia il tipo del profilo. Il tipo È modificabile (ticket 01 §2): cambiarlo butta
- * l'istantanea viva — quelle righe erano nate con altre leve — mentre la cura resta.
- * Quando le istantanee esisteranno (ticket 12–16) è QUI che si buttano.
+ * Cambia il tipo del profilo. Il tipo È modificabile (ticket 01 §2): cambiarlo svuota la
+ * home corrente — quelle righe erano nate con altre leve — mentre la cura resta (è
+ * un'istruzione, non una riga) e la ricostruisce il prossimo `POST /compile`.
  */
 async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
     const tipoScelto = validaTipo(tipo);
@@ -245,22 +245,22 @@ async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
         profili: profiliDopo,
         activeProfileId: risolviProfiloAttivo({ addonConfig: documento })
     });
-    // Il tipo è cambiato: le istantanee erano nate con altre leve (anime/bambini), e una
-    // istantanea viva di un tipo diverso servirebbe righe sbagliate. Si buttano tutte le
-    // istantanee del profilo; la cura resta (è un'istruzione, non una riga). Senza Mongo
+    // Il tipo è cambiato: la home era nata con altre leve (anime/bambini), e una home di
+    // un tipo diverso servirebbe righe sbagliate. Si svuota la home corrente del profilo
+    // (il documento unico); la cura resta (è un'istruzione, non una riga). Senza Mongo
     // connesso (test, avvio degradato) non si tenta la scrittura: non c'è niente da pulire.
     if (tipoCambiato) {
         try {
             const mongoose = require('mongoose');
             if (mongoose.connection && mongoose.connection.readyState === 1) {
-                const Istantanea = require('../cura/models/Istantanea');
-                await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+                const HomeCompilata = require('../cura/models/HomeCompilata');
+                await HomeCompilata.deleteMany({ owner: userId, profilo: String(esistente.id) });
             }
         } catch (err) {
-            console.warn('[Anagrafica] Pulizia istantanee dopo cambio tipo fallita:', err.message);
+            console.warn('[Anagrafica] Svuotamento della home dopo cambio tipo fallito:', err.message);
         }
     }
-    return { ...esito, profilo: vistaProfilo(aggiornato) };
+    return { ...esito, profilo: vistaProfilo(aggiornato), homeSvuotata: tipoCambiato };
 }
 
 /**
@@ -275,7 +275,7 @@ async function cambiaTipoProfilo({ userId, profileId, tipo } = {}) {
  *   (chiave `addonUuid`) e `semiDi` la legge automaticamente per i profili non-`bambini`
  *   appena il profilo ha almeno una riga in `WatchHistory`. Per i profili `bambini` resta
  *   isolata per sicurezza (`isolaSemi: true`).
- * - Cura (`Cura`), istantanee (`Istantanea`) e profilo di gusto (`TasteProfile`) NON vengono copiati.
+ * - Cura (`Cura`), home compilata (`HomeCompilata`) e profilo di gusto (`TasteProfile`) NON vengono copiati.
  */
 async function duplicaProfilo({ userId, profileId, nome, emoji, tipo, ereditaSemiDa } = {}) {
     const nomePulito = validaNome(nome);
@@ -408,13 +408,13 @@ async function eliminaProfilo({ userId, profileId } = {}) {
         const WatchHistory = require('../library/models/WatchHistory');
         await TasteProfile.deleteMany({ owner: userId, context: String(esistente.id) });
         await WatchHistory.deleteMany({ owner: userId, context: String(esistente.id) });
-        // Cura e istantanee del profilo eliminato sono documenti suoi: nessun orfano.
+        // Cura e home compilata del profilo eliminato sono documenti suoi: nessun orfano.
         const mongoose = require('mongoose');
         if (mongoose.connection && mongoose.connection.readyState === 1) {
             const Cura = require('../cura/models/Cura');
-            const Istantanea = require('../cura/models/Istantanea');
+            const HomeCompilata = require('../cura/models/HomeCompilata');
             await Cura.deleteMany({ owner: userId, profilo: String(esistente.id) });
-            await Istantanea.deleteMany({ owner: userId, profilo: String(esistente.id) });
+            await HomeCompilata.deleteMany({ owner: userId, profilo: String(esistente.id) });
         }
     } catch (err) {
         console.warn('[Anagrafica] Pulizia dati profilo eliminato fallita:', err.message);

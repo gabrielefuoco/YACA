@@ -77,8 +77,8 @@ function normalizzaOpzioni(opzioni) {
 }
 
 /**
- * Normalizza l'id dell'istantanea viva (ticket 16): entra nella chiave solo quando
- * esiste davvero, così i profili senza istantanea restano sulla chiave di sempre.
+ * Normalizza il token della home corrente (ticket 16, handoff v7): entra nella chiave solo
+ * quando esiste davvero, così i profili senza home restano sulla chiave di sempre.
  */
 function istantaneaPerChiave(istantanea) {
     if (istantanea === null || istantanea === undefined || istantanea === '') return null;
@@ -111,18 +111,18 @@ function buildShelfCacheKey({ semi, medium, opzioni, cap, n, versioni, istantane
  * lo stesso `userId`; ora ogni profilo ha il suo id opaco, quindi due profili dello
  * stesso account non si scambiano più le righe per costruzione (ticket 05).
  *
- * Ticket 16: quando esiste un'istantanea viva (e solo con `AGENT_API=on`, decide il
- * chiamante) il suo id entra nella chiave. Così una nuova compilazione non riusa le
- * righe vecchie, e i profili senza istantanea restano sulla chiave di sempre: nessuna
- * invalidazione globale per gli altri.
+ * Ticket 16: quando esiste una home corrente (e solo con `AGENT_API=on`, decide il
+ * chiamante) il suo token (`compilataIl`) entra nella chiave. Così una nuova compilazione
+ * non riusa le righe vecchie, e i profili senza home restano sulla chiave di sempre:
+ * nessuna invalidazione globale per gli altri.
  *
  * @param {string|null} base id del profilo
- * @param {string|{id?: string}|null} [istantanea] id (o documento) dell'istantanea viva
+ * @param {string|{compilataIl?: Date|string}|null} [istantanea] token (o documento) della home corrente
  * @returns {string|null}
  */
 function chiaveCacheScaffali(base, istantanea = null) {
     if (!base) return null;
-    const idIst = istantanea && typeof istantanea === 'object' ? istantanea.id : istantanea;
+    const idIst = istantanea && typeof istantanea === 'object' ? (istantanea.compilataIl ? new Date(istantanea.compilataIl).toISOString() : null) : istantanea;
     return idIst ? `${String(base)}::${String(idIst)}` : String(base);
 }
 

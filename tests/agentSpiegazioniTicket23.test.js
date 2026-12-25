@@ -2,13 +2,13 @@
  * Ticket 23 — le rotte delle spiegazioni dell'agente: `POST /explain` e `GET /neighbors`.
  *
  * Cosa MISURA questo file:
- * - `POST /explain` con `rowId` legge i semi dall'istantanea viva tramite la porta di
+ * - `POST /explain` con `rowId` legge i semi dalla home corrente tramite la porta di
  *   `src/cura`, risolve medium e titoli dall'indice, ordina i contributi per `contributo`
- *   decrescente e include `versioni.istantanea`;
+ *   decrescente;
  * - `POST /explain` con `semi` espliciti risolve medium (senza inventarlo) e chiama
  *   `graphClient.spiegazione`;
  * - senza né `rowId` né `semi`, o con `semi` vuoto, o con seme sconosciuto ⇒ 400;
- * - `rowId` inesistente o nessuna istantanea viva ⇒ 404 `non_trovato`;
+ * - `rowId` inesistente o nessuna home compilata ⇒ 404 `non_trovato`;
  * - motore giù ⇒ 503 `motore_giu`; errore 400 del motore ⇒ 400 `richiesta_non_valida`;
  * - `GET /neighbors` risolve il medium dall'indice se assente, passa `cap: k`, arricchisce
  *   i titoli, e rifiuta `k` oltre il tetto (`NEIGHBORS_K_MAX` = 100) con 400;
@@ -73,7 +73,7 @@ jest.mock('../src/models/AgentToken', () => ({
 jest.mock('../src/api/auth/index', () => ({ getJwtSecret: () => 'segreto-test-spiegazioni' }));
 
 jest.mock('../src/cura', () => ({
-    istantaneaViva: jest.fn(),
+    homeCorrente: jest.fn(),
     leggiCura: jest.fn(),
     scriviCura: jest.fn(),
     compila: jest.fn(),
@@ -166,7 +166,7 @@ beforeEach(() => {
         lean: async () => tokens.get(filtro.tokenHash) || null
     }));
 
-    cura.istantaneaViva.mockResolvedValue({
+    cura.homeCorrente.mockResolvedValue({
         id: 'ist_7',
         versioni: { artefatto: 'art-v1', ricetta: 'ric-v1' },
         righe: [
@@ -199,7 +199,7 @@ beforeEach(() => {
 });
 
 describe('Ticket 23 — POST /api/agent/v1/explain', () => {
-    test('con rowId legge i semi dall\'istantanea viva, risolve il medium e ordina i contributi', async () => {
+    test('con rowId legge i semi dalla home corrente, risolve il medium e ordina i contributi', async () => {
         const res = await postExplain({
             profileId: 'p_a',
             candidato: { tmdbId: 550, medium: 'movie' },
@@ -207,7 +207,7 @@ describe('Ticket 23 — POST /api/agent/v1/explain', () => {
         });
 
         expect(res.status).toBe(200);
-        expect(cura.istantaneaViva).toHaveBeenCalledWith({ userId: 'utente-a', profileId: 'p_a' });
+        expect(cura.homeCorrente).toHaveBeenCalledWith({ userId: 'utente-a', profileId: 'p_a' });
         expect(graphClient.spiegazione).toHaveBeenCalledWith({
             semi: [
                 { key: 'movie:603', tmdbId: 603, medium: 'movie', plays: 1 },
@@ -216,7 +216,7 @@ describe('Ticket 23 — POST /api/agent/v1/explain', () => {
             candidato: { key: 'movie:550', tmdbId: 550, medium: 'movie' }
         });
         expect(res.body).toEqual({
-            versioni: { artefatto: 'art-v1', ricetta: 'ric-v1', istantanea: 'ist_7' },
+            versioni: { artefatto: 'art-v1', ricetta: 'ric-v1' },
             punteggio: 0.75,
             contributi: [
                 { tmdbId: 603, titolo: 'The Matrix', peso: 1.5, attivazione: 0.8, contributo: 0.6 },
@@ -225,14 +225,14 @@ describe('Ticket 23 — POST /api/agent/v1/explain', () => {
         });
     });
 
-    test('con semi espliciti e candidato numerico non legge l\'istantanea', async () => {
+    test('con semi espliciti e candidato numerico non legge la home', async () => {
         const res = await postExplain({
             candidato: 550,
             semi: [603, 1396]
         });
 
         expect(res.status).toBe(200);
-        expect(cura.istantaneaViva).not.toHaveBeenCalled();
+        expect(cura.homeCorrente).not.toHaveBeenCalled();
         expect(res.body.versioni).toEqual({ artefatto: 'art-v1', ricetta: 'ric-v1' });
         expect(res.body.contributi[0].tmdbId).toBe(603);
     });
@@ -255,12 +255,12 @@ describe('Ticket 23 — POST /api/agent/v1/explain', () => {
         expect(senzaCand.body.error.code).toBe('richiesta_non_valida');
     });
 
-    test('rowId inesistente o assenza di istantanea viva ⇒ 404 non_trovato', async () => {
+    test('rowId inesistente o assenza di home compilata ⇒ 404 non_trovato', async () => {
         const ignota = await postExplain({ candidato: 550, rowId: 'r_non_esiste' });
         expect(ignota.status).toBe(404);
         expect(ignota.body.error.code).toBe('non_trovato');
 
-        cura.istantaneaViva.mockResolvedValueOnce(null);
+        cura.homeCorrente.mockResolvedValueOnce(null);
         const nessuna = await postExplain({ candidato: 550, rowId: 'r_1' });
         expect(nessuna.status).toBe(404);
         expect(nessuna.body.error.code).toBe('non_trovato');

@@ -5,7 +5,7 @@
  * e alle modifiche da applicare alle righe che il motore restituisce.
  *
  * Perché una funzione pura: la stessa risoluzione serve a validare un PUT /cure (senza
- * chiamare il motore) e a compilare (con i semi dell'istantanea viva). Se fossero due
+ * chiamare il motore) e a compilare (con i semi della home corrente). Se fossero due
  * implementazioni, la cura accettata in scrittura potrebbe non essere quella compilata.
  *
  * Regola del «modifica, non sostituisce»: le righe del motore restano come sono; la cura
@@ -92,7 +92,7 @@ function idSepara(op, chiaviCanoniche = null) {
 }
 
 /**
- * Risolve le operazioni sulle righe dell'istantanea viva.
+ * Risolve le operazioni sulle righe della home corrente.
  *
  * @param {{operazioni: Array<object>, righeVive: Array<object>,
  *   mappaSemi: Map<string, object>, chiaviNumeriche?: Map<number, string>}} input
@@ -145,7 +145,7 @@ function risolviCura({
         };
     }
 
-    // Base: le righe del MOTORE dell'istantanea viva, più le righe dell'agente che la cura
+    // Base: le righe del MOTORE della home corrente, più le righe dell'agente che la cura
     // corrente nomina (per rinominarle, spegnerle, spostarne i semi o toglierle). Una riga
     // dell'agente che la cura non nomina non fa parte delle istruzioni nuove: PUT /cure
     // sostituisce la cura, e `riga.aggiungi` è il modo per dichiararla di nuovo.

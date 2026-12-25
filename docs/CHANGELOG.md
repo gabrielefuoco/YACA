@@ -4,6 +4,18 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### Handoff v7: rimosse le istantanee di profilo — YACA unica fonte di verità (26/12/2026)
+
+Le istantanee di profilo (storico compilazioni + rollback) non esistono più: la home del profilo è **un solo documento corrente**, sovrascritto a ogni `POST /compile` (`.scratch/film-v7/handoff-yaca-v7.md`).
+
+- **Modello**: nuovo [`src/cura/models/HomeCompilata.js`](../src/cura/models/HomeCompilata.js) (collezione `homecompilate`, indice unico `{ owner, profilo }`): `compilataIl`, `righe`, `duplicatiRimossi`, `migrazioniRighe`, `versioni`, `ultimoTentativo: { il, durataMs, esito, errore }`. Rimossi `src/cura/models/Istantanea.js`, il flag `viva`, l'id opaco `ist_…` e `LIMITI.ISTANTANEE_CONSERVATE`.
+- **Compilazione (`src/cura/compila.js`)**: `POST /compile` sovrascrive la home corrente; in caso di fallimento la home buona resta e si aggiorna solo `ultimoTentativo` (`/state.compilata` riporta `esito: 'errore'` + `errore`). Rimossi `elencaIstantanee`, `tornaAIstantanea`, `mettiViva`, `potaIstantanee`; la risposta non ha più `id` né `creataIl` né `versioni.istantanea` (restano `durataMs`, righe, diff, metriche, migrazioni).
+- **Rotte rimosse**: `GET /api/agent/v1/istantanee` e `POST /api/agent/v1/istantanee/:id/attiva` → `404`. `versioni` in ogni risposta è `{ artefatto, ricetta }` (porta: `homeCorrente`, non più `istantaneaViva`).
+- **Pool/Stremio**: `src/pool/istantanea.js` legge la home corrente (`leggiHomeCorrente`); il token di cache è `compilataIl` in ISO (`tokenHome`), solo nelle chiavi interne, mai nelle risposte. Comportamento di serving invariato.
+- **Profili**: `PATCH /api/profilo/profili/:id { tipo }` svuota la home corrente (documento `HomeCompilata` eliminato) lasciando la cura, e risponde con `homeSvuotata: boolean`; `eliminaProfilo` cancella `HomeCompilata`; `duplicaProfilo` non copia nulla di tutto ci�.
+- **Migrazione** (`scripts/migra-home-compilata.js`, dry-run di default, `--apply` per eseguire): per ogni profilo sceglie la home corrente (la `viva` `ok`, altrimenti la `ok` più recente; `ultimoTentativo` = ultima compilazione in assoluto), scrive un documento in `homecompilate` e **elimina** la collezione `istantanee`. Idempotente (non sovrascrive una home già presente con `compilataIl`).
+- **Test**: `tests/migraHomeCompilata.test.js` nuovo; aggiornati `curaModulo`, `dedupSemiMotore`, `lineageEAddendumV4`, `rowidStabili`, `v4MetadatiSemiLetture`, `v5RigheEAnteprima`, `istantaneaHomePool`, `istantaneaManifestCatalogo`, `agentSpiegazioniTicket23`, `anagraficaProfili` (compile sovrascrive, `/istantanee` 404, cambio tipo svuota la home, migrazione a una sola home per profilo). Documentazione in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md) (§2, §4.8, §4.9–4.10 rimosse, §5, §6, §7, §8, §9, §10, §12).
+
 ### Handoff v6-fix: bug del collaudo FuegoLAB in produzione (26/12/2026)
 
 Corretti i 4 punti del collaudo v6 (`.scratch/film-v6/handoff-yaca-v6-fix.md`) più la nota su `hasStremio`:

@@ -1,25 +1,25 @@
 /**
  * src/cura/compila.js
  *
- * La compilazione (ticket 14): l'unico atto che chiama il motore e mette online una home.
+ * La compilazione (ticket 14, handoff v7): l'unico atto che chiama il motore e scrive la
+ * **home corrente** del profilo, sovrascrivendola.
  *
  * Perché sincrona: l'agente deve sapere subito se la home nuova esiste; una coda
  * asincrona aggiungerebbe uno stato «in attesa» che nessuno sa leggere. Il tetto di tempo
  * è dichiarato in `limiti.js`; oltre, `motore_giu`.
  *
- * Perché una alla volta per profilo: due compilazioni sovrapposte scriverebbero due
- * istantanee e l'ultima vincerebbe per caso. Il lock è in memoria (un processo solo) e
- * risponde `409 compilazione_in_corso`.
+ * Perché una alla volta per profilo: due compilazioni sovrapposte scriverebbero due home
+ * e l'ultima vincerebbe per caso. Il lock è in memoria (un processo solo) e risponde
+ * `409 compilazione_in_corso`.
  *
- * Perché una compilazione fallita scrive comunque un documento `esito: 'errore'`: `/state`
- * deve poter dire che l'ultimo tentativo è fallito (ticket 09 §5). La viva precedente non
- * si tocca: si scrive solo dopo che il motore ha risposto bene, e l'eventuale errore di
- * scrittura compensa ripristinando la precedente.
+ * **Niente storico (handoff v7).** Esiste un solo documento per profilo (`HomeCompilata`):
+ * ogni `POST /compile` lo sovrascrive. Una compilazione fallita non butta la home buona
+ * (Stremio continua a servire quella) ma registra `ultimoTentativo.esito: 'errore'`, così
+ * `/state` può dirlo (ticket 09 §5).
  */
-const { nanoid } = require('nanoid');
 const graphClient = require('../clients/graphClient');
 const Cura = require('./models/Cura');
-const Istantanea = require('./models/Istantanea');
+const HomeCompilata = require('./models/HomeCompilata');
 const { LIMITI } = require('./limiti');
 const { SCAFFALI_PER_MODALITA } = require('../cache/shelfKey');
 const { opzioniGrafo } = require('../profile/door');
@@ -37,7 +37,6 @@ const { risolviCura } = require('./risoluzione');
 const {
     costruisciRighe,
     applicaDedupEMetriche,
-    metricheDiRigaConRipiego,
     riconciliaRigheDettaglio,
     migraOperazioni,
     trovaRigheOrfane,
@@ -45,28 +44,20 @@ const {
     trovaRigheMotoreNonRispettate,
     rigaPubblica
 } = require('./istantanea');
-const { isoData, versioniDi } = require('./versioni');
 const {
     ErroreCura,
-    nonTrovato,
     richiestaNonValida,
-    compilazioneInCorso,
-    nonDisponibile
+    compilazioneInCorso
 } = require('./errori');
 
 // Il lock per profilo: `owner::profilo` → compilazione in corso. In un processo solo è
-// sufficiente; l'indice parziale unico sulla viva resta la rete nel database.
+// sufficiente; l'indice unico su (owner, profilo) resta la rete nel database.
 const compilazioniInCorso = new Set();
 
+/** La home corrente del profilo, oppure `null` se non è mai stata compilata (o è svuotata). */
 async function leggiViva(owner, profilo) {
-    return Istantanea.findOne({ owner, profilo, viva: true }).lean();
-}
-
-async function leggiIstantanee(owner, profilo) {
-    const trovate = await Istantanea.find({ owner, profilo }).lean();
-    return (Array.isArray(trovate) ? trovate : [])
-        .slice()
-        .sort((a, b) => new Date(b.creataIl || 0).getTime() - new Date(a.creataIl || 0).getTime());
+    const doc = await HomeCompilata.findOne({ owner, profilo }).lean();
+    return doc && doc.compilataIl ? doc : null;
 }
 
 function normalizzaVersioni(versioni) {
@@ -105,59 +96,49 @@ function classificaErroreMotore(err) {
     return { code: 'non_disponibile', message: 'Il motore ha rifiutato la compilazione.' };
 }
 
+/**
+ * Scrive (o aggiorna) l'unico documento della home del profilo. Se non esiste ancora si
+ * crea; se esiste si aggiorna tutto in una volta (nessun buco in cui Stremio non trova home).
+ */
+async function salvaHome({ owner, profilo, campi }) {
+    try {
+        const esito = await HomeCompilata.updateOne(
+            { owner, profilo },
+            { $set: campi }
+        );
+        if (esito && esito.modifiedCount === 0) {
+            const esistente = await HomeCompilata.findOne({ owner, profilo }).lean();
+            if (!esistente) {
+                await HomeCompilata.create({ owner, profilo, righe: [], ...campi });
+            }
+        }
+    } catch (err) {
+        // Corsa fra processi sullo stesso profilo: l'indice unico fa fallire la create, si
+        // riprova l'update una volta sola (la home precedente non si perde).
+        if (err && err.code === 11000) {
+            await HomeCompilata.updateOne({ owner, profilo }, { $set: campi });
+            return;
+        }
+        throw err;
+    }
+}
+
+/** Registra il tentativo fallito SENZA toccare la home buona precedente. */
 async function registraFallimento({ userId, profiloId, durataMs, errore }) {
     const vivi = graphClient.getGraphHealthVersionsCached
         ? graphClient.getGraphHealthVersionsCached()
         : null;
     try {
-        await Istantanea.create({
+        await salvaHome({
             owner: userId,
             profilo: profiloId,
-            id: `ist_${nanoid(10)}`,
-            creataIl: new Date(),
-            durataMs,
-            esito: 'errore',
-            errore,
-            versioni: normalizzaVersioni(vivi),
-            righe: [],
-            viva: false
+            campi: {
+                ultimoTentativo: { il: new Date(), durataMs, esito: 'errore', errore },
+                versioni: normalizzaVersioni(vivi)
+            }
         });
     } catch (err) {
         console.warn('[Cura] Impossibile registrare la compilazione fallita:', err.message);
-    }
-}
-
-async function mettiViva({ owner, profilo, nuovaId, vecchiaId }) {
-    try {
-        if (vecchiaId && vecchiaId !== nuovaId) {
-            await Istantanea.updateMany(
-                { owner, profilo, viva: true, id: { $ne: nuovaId } },
-                { $set: { viva: false } }
-            );
-        }
-        await Istantanea.updateOne(
-            { owner, profilo, id: nuovaId },
-            { $set: { viva: true } }
-        );
-    } catch (_err) {
-        // Compensazione: nessuna scrittura a metà. La precedente torna viva, la nuova no.
-        try {
-            await Istantanea.updateOne({ owner, profilo, id: nuovaId }, { $set: { viva: false } });
-            if (vecchiaId) {
-                await Istantanea.updateOne({ owner, profilo, id: vecchiaId }, { $set: { viva: true } });
-            }
-        } catch (_err) { /* la rete resta l'indice parziale unico sulla viva */ }
-        throw nonDisponibile("Impossibile mettere online l'istantanea.");
-    }
-}
-
-async function potaIstantanee({ owner, profilo, vivaId }) {
-    const tutte = await leggiIstantanee(owner, profilo);
-    const tenere = new Set(tutte.slice(0, LIMITI.ISTANTANEE_CONSERVATE).map(s => s.id));
-    if (vivaId) tenere.add(vivaId);
-    const daButtare = tutte.filter(s => !tenere.has(s.id)).map(s => s.id);
-    if (daButtare.length > 0 && typeof Istantanea.deleteMany === 'function') {
-        await Istantanea.deleteMany({ owner, profilo, id: { $in: daButtare } });
     }
 }
 
@@ -444,38 +425,25 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             motiviMigrazione
         );
         const versioni = normalizzaVersioni(risposta.versioni);
-        const id = `ist_${nanoid(10)}`;
-        const creataIl = new Date();
         const durataMs = Date.now() - inizio;
 
-        // Prima il documento (non vivo), poi lo scambio: se lo scambio fallisce la
-        // precedente resta viva e la nuova non viene mai online.
-        await Istantanea.create({
+        // Sovrascrive la home corrente del profilo (un solo documento per profilo).
+        await salvaHome({
             owner: userId,
             profilo: profilo.id,
-            id,
-            creataIl,
-            durataMs,
-            esito: 'ok',
-            errore: null,
-            versioni,
-            righe: righeFinali,
-            duplicatiRimossi,
-            migrazioniRighe: haMigrazioni ? migrazioniRighe : null,
-            viva: false
+            campi: {
+                compilataIl: new Date(),
+                durataMs,
+                versioni,
+                righe: righeFinali,
+                duplicatiRimossi,
+                migrazioniRighe: haMigrazioni ? migrazioniRighe : null,
+                ultimoTentativo: { il: new Date(), durataMs, esito: 'ok', errore: null }
+            }
         });
-        await mettiViva({
-            owner: userId,
-            profilo: profilo.id,
-            nuovaId: id,
-            vecchiaId: viva?.id || null
-        });
-        await potaIstantanee({ owner: userId, profilo: profilo.id, vivaId: id }).catch(() => {});
 
         return {
-            versioni: { ...versioni, istantanea: id },
-            id,
-            creataIl: isoData(creataIl),
+            versioni,
             durataMs,
             duplicatiRimossi,
             righe: righeFinali.filter(r => !r.nascosta).map(rigaPubblica),
@@ -490,107 +458,8 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
     }
 }
 
-/**
- * GET /istantanee — le compilazioni del profilo (data, esito, durata, righe), dalla più
- * recente. Nessuna chiamata al motore: è Mongo.
- */
-async function elencaIstantanee({ userId, profileId } = {}) {
-    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const tutte = await leggiIstantanee(userId, profilo.id);
-    const viva = tutte.find(s => s.viva) || null;
-    return {
-        versioni: versioniDi({ living: viva, ultima: tutte[0] || null }),
-        profileId: profilo.id,
-        istantanee: tutte.map(s => {
-            const vistiInPrecedenti = new Set();
-            const righeOrdinate = (Array.isArray(s.righe) ? s.righe : [])
-                .slice()
-                .sort((a, b) => (Number(a?.ordine) || 0) - (Number(b?.ordine) || 0));
-            return {
-                id: s.id,
-                creataIl: isoData(s.creataIl),
-                durataMs: Number(s.durataMs) || 0,
-                esito: s.esito,
-                viva: Boolean(s.viva),
-                duplicatiRimossi: Number(s.duplicatiRimossi) || 0,
-                ...(s.migrazioniRighe && Object.keys(s.migrazioniRighe).length > 0 ? { migrazioniRighe: s.migrazioniRighe } : {}),
-                ...(s.esito === 'errore' && s.errore ? { errore: s.errore } : {}),
-                righe: righeOrdinate.map(r => ({
-                    rowId: r.rowId,
-                    nome: r.nome,
-                    ordine: r.ordine,
-                    origine: r.origine || 'motore',
-                    stato: r.stato === 'spenta' ? 'spenta' : 'accesa',
-                    medium: r.medium,
-                    semi: Array.isArray(r.semi) ? r.semi.length : 0,
-                    titoli: Array.isArray(r.titoli) ? r.titoli.length : 0,
-                    metriche: metricheDiRigaConRipiego(r, vistiInPrecedenti)
-                }))
-            };
-        })
-    };
-}
-
-/**
- * POST /istantanee/:id/attiva — torna a una istantanea precedente eleggendola viva.
- * Una chiamata sola, nessun motore: è uno scambio di bandierina. Una compilazione fallita
- * non ha righe e non può tornare online.
- */
-async function tornaAIstantanea({ userId, profileId, istantaneaId } = {}) {
-    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    if (istantaneaId === undefined || istantaneaId === null || String(istantaneaId).trim() === '') {
-        throw richiestaNonValida("Manca l'id dell'istantanea da attivare.");
-    }
-    const idCercato = String(istantaneaId).trim();
-    const chiaveLock = `${userId}::${profilo.id}`;
-    if (compilazioniInCorso.has(chiaveLock)) {
-        throw compilazioneInCorso();
-    }
-    compilazioniInCorso.add(chiaveLock);
-    try {
-        const target = await Istantanea.findOne({
-            owner: userId,
-            profilo: profilo.id,
-            id: idCercato
-        }).lean();
-        if (!target) {
-            throw nonTrovato(`Istantanea non trovata: ${idCercato}.`);
-        }
-        if (target.esito !== 'ok') {
-            throw richiestaNonValida('Una compilazione fallita non ha righe da mettere online.');
-        }
-        const viva = await leggiViva(userId, profilo.id);
-        if (viva?.id !== target.id) {
-            await mettiViva({
-                owner: userId,
-                profilo: profilo.id,
-                nuovaId: target.id,
-                vecchiaId: viva?.id || null
-            });
-            await potaIstantanee({ owner: userId, profilo: profilo.id, vivaId: target.id }).catch(() => {});
-        }
-        const righe = [...(target.righe || [])]
-            .sort((a, b) => (Number(a.ordine) || 0) - (Number(b.ordine) || 0))
-            .map(rigaPubblica);
-        return {
-            versioni: versioniDi({
-                living: { id: target.id, versioni: target.versioni || null }
-            }),
-            id: target.id,
-            creataIl: isoData(target.creataIl),
-            durataMs: Number(target.durataMs) || 0,
-            duplicatiRimossi: Number(target.duplicatiRimossi) || 0,
-            righe
-        };
-    } finally {
-        compilazioniInCorso.delete(chiaveLock);
-    }
-}
-
 module.exports = {
     compila,
-    elencaIstantanee,
-    tornaAIstantanea,
     classificaErroreMotore,
     compilazioniInCorso
 };

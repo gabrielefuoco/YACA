@@ -5,11 +5,11 @@
  *
  * Perché nessuna chiamata al motore: una volta compilata, la home è un documento fermo.
  * Lo stato si legge da Mongo e dalla porta della libreria; i titoli dei semi si chiedono
- * all'indice esistente (`getById`), non con una query nuova a DuckDB. Senza istantanea
- * viva `/state` lo dice (`compilata: null`, `righe: []`) invece di inventare una home.
+ * all'indice esistente (`getById`), non con una query nuova a DuckDB. Senza home corrente
+ * `/state` lo dice (`compilata: null`, `righe: []`) invece di inventare una home.
  */
 const Cura = require('./models/Cura');
-const Istantanea = require('./models/Istantanea');
+const HomeCompilata = require('./models/HomeCompilata');
 const library = require('../library');
 const { risolviProfiloDiAccount } = require('./contesto');
 const { raccoltaSemi, conteggiSemi, chiaveDaMedium, eChiaveTipizzata, mediumDaChiave, tmdbIdDaChiave } = require('./semi');
@@ -222,15 +222,14 @@ async function leggiDettagliSemi({ chiavi } = {}) {
     return { dettagli };
 }
 
-async function leggiViva(owner, profilo) {
-    return Istantanea.findOne({ owner, profilo, viva: true }).lean();
+/** La home corrente del profilo (documento unico), oppure `null` se non esiste. */
+async function leggiHome(owner, profilo) {
+    return HomeCompilata.findOne({ owner, profilo }).lean();
 }
 
-async function leggiTutte(owner, profilo) {
-    const trovate = await Istantanea.find({ owner, profilo }).lean();
-    return (Array.isArray(trovate) ? trovate : [])
-        .slice()
-        .sort((a, b) => new Date(b.creataIl || 0).getTime() - new Date(a.creataIl || 0).getTime());
+/** La home servibile: solo se è stata compilata (`compilataIl` non nullo). */
+function homeViva(doc) {
+    return doc && doc.compilataIl ? doc : null;
 }
 
 /**
@@ -272,16 +271,16 @@ async function contaSegnaliDopo({ userId, profilo, istante }) {
 
 /**
  * GET /state — la forma esatta del ticket 09: profilo, conteggi semi per segnale più
- * forte, righe dell'istantanea viva, cura in atto, ultima compilazione, segnali dopo.
+ * forte, righe della home corrente, cura in atto, ultimo tentativo di compilazione,
+ * segnali dopo. Nessuno storico: la home è un documento solo (handoff v7).
  */
 async function leggiStato({ userId, profileId } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const [curaDoc, viva, tutte] = await Promise.all([
+    const [curaDoc, doc] = await Promise.all([
         Cura.findOne({ owner: userId, profilo: profilo.id }).lean(),
-        leggiViva(userId, profilo.id),
-        leggiTutte(userId, profilo.id)
+        leggiHome(userId, profilo.id)
     ]);
-    const ultima = tutte[0] || null;
+    const viva = homeViva(doc);
 
     const [mappaSemi, ignorati, risoluzioniSospette] = await Promise.all([
         raccoltaSemi({ userId, profilo }),
@@ -308,23 +307,27 @@ async function leggiStato({ userId, profileId } = {}) {
             stato: r.stato === 'spenta' ? 'spenta' : 'accesa'
         }));
 
+    // `compilata` parla dell'ULTIMO TENTATIVO: se è fallito la home corrente resta quella
+    // buona di prima, ma `/state` lo dice (`esito: 'errore'` + `errore`).
     let compilata = null;
-    if (ultima) {
+    if (doc && (doc.compilataIl || doc.ultimoTentativo?.il)) {
+        const tentativo = doc.ultimoTentativo || {};
+        const esitoTentativo = tentativo.esito === 'errore' ? 'errore' : 'ok';
         compilata = {
-            il: isoData(ultima.creataIl),
-            durataMs: Number(ultima.durataMs) || 0,
-            esito: ultima.esito || 'ok'
+            il: isoData(tentativo.il || doc.compilataIl),
+            durataMs: Number(tentativo.durataMs ?? doc.durataMs) || 0,
+            esito: esitoTentativo
         };
-        if (compilata.esito === 'errore' && ultima.errore) {
+        if (esitoTentativo === 'errore' && tentativo.errore) {
             compilata.errore = {
-                code: ultima.errore.code,
-                message: ultima.errore.message
+                code: tentativo.errore.code,
+                message: tentativo.errore.message
             };
         }
     }
 
     return {
-        versioni: versioniDi({ living: viva, ultima }),
+        versioni: versioniDi({ living: doc }),
         profilo: {
             id: profilo.id,
             nome: profilo.nome,
@@ -341,7 +344,7 @@ async function leggiStato({ userId, profileId } = {}) {
             aggiornataIl: isoData(curaDoc?.aggiornataIl)
         },
         compilata,
-        segnaliDopo: viva ? await contaSegnaliDopo({ userId, profilo, istante: viva.creataIl }) : 0
+        segnaliDopo: viva ? await contaSegnaliDopo({ userId, profilo, istante: viva.compilataIl }) : 0
     };
 }
 
@@ -353,8 +356,8 @@ async function leggiStato({ userId, profileId } = {}) {
  */
 async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const [viva, mappaSemi, ignorati] = await Promise.all([
-        leggiViva(userId, profilo.id),
+    const [doc, mappaSemi, ignorati] = await Promise.all([
+        leggiHome(userId, profilo.id),
         raccoltaSemi({ userId, profilo }),
         leggiIgnoratiArricchiti({ userId, profilo })
     ]);
@@ -392,24 +395,25 @@ async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
     });
 
     return {
-        versioni: versioniDi({ living: viva }),
+        versioni: versioniDi({ living: doc }),
         semi,
         ignorati
     };
 }
 
 /**
- * GET /rows — le righe dell'istantanea viva con i titoli dentro, nell'ordine dato.
- * Senza istantanea viva: lista vuota, nessun errore.
+ * GET /rows — le righe della home corrente con i titoli dentro, nell'ordine dato.
+ * Senza home compilata: lista vuota, nessun errore.
  * Con `dettagli=1`, aggiunge `semiDettagli` su ogni riga usando la cache condivisa
  * (così un seme presente in più righe si legge dall'indice una volta sola).
  */
 async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const [curaDoc, viva] = await Promise.all([
+    const [curaDoc, doc] = await Promise.all([
         Cura.findOne({ owner: userId, profilo: profilo.id }).lean(),
-        leggiViva(userId, profilo.id)
+        leggiHome(userId, profilo.id)
     ]);
+    const viva = homeViva(doc);
     const nascosteCura = new Set(Array.isArray(curaDoc?.nascoste) ? curaDoc.nascoste.map(String) : []);
     const haCura = Boolean(curaDoc);
     const righe = (Array.isArray(viva?.righe) ? viva.righe : [])

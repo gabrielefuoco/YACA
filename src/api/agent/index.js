@@ -257,17 +257,8 @@ router.post('/compile', richiedeSessione, eseguiRotta(req => cura.compila({
     opzioni: req.body ? req.body.opzioni : undefined
 })));
 
-router.get('/istantanee', richiedeSessione, eseguiRotta(req => cura.elencaIstantanee({
-    userId: req.utenteId,
-    profileId: profiloDaRichiesta(req)
-})));
-
-router.post('/istantanee/:istantaneaId/attiva', richiedeSessione, eseguiRotta(req => cura.tornaAIstantanea({
-    userId: req.utenteId,
-    profileId: profiloDaRichiesta(req),
-    istantaneaId: req.params.istantaneaId
-})));
-
+// Nessuna rotta `/istantanee*`: le istantanee di profilo non esistono più (handoff v7).
+// La home del profilo è una sola, quella scritta da `POST /compile`.
 router.get('/state', richiedeSessione, eseguiRotta(req => cura.leggiStato({
     userId: req.utenteId,
     profileId: profiloDaRichiesta(req)
@@ -497,13 +488,11 @@ async function cercaInIndice(indice, tmdbId, mediumRichiesto) {
     return null;
 }
 
-function versioniRisposta(versioniMotore, istantaneaId = null) {
-    const versioni = {
+function versioniRisposta(versioniMotore) {
+    return {
         artefatto: versioniMotore?.artefatto ?? null,
         ricetta: versioniMotore?.ricetta ?? null
     };
-    if (istantaneaId) versioni.istantanea = String(istantaneaId);
-    return versioni;
 }
 
 function erroreDalMotore(res, err) {
@@ -546,24 +535,22 @@ async function explainHandler(req, res) {
     }
 
     const haRowId = corpo.rowId !== undefined && corpo.rowId !== null && String(corpo.rowId).trim() !== '';
-    let istantaneaId = null;
     let semiGrezzi = null;
 
     if (haRowId) {
         const rowId = String(corpo.rowId).trim();
-        const istantanea = await cura.istantaneaViva({
+        const home = await cura.homeCorrente({
             userId: req.utenteId,
             profileId: String(profilo.id)
         });
-        if (!istantanea) {
-            return erroreDominio(res, 404, 'non_trovato', 'Nessuna istantanea viva per questo profilo.');
+        if (!home) {
+            return erroreDominio(res, 404, 'non_trovato', 'Nessuna home compilata per questo profilo.');
         }
-        const riga = (Array.isArray(istantanea.righe) ? istantanea.righe : [])
+        const riga = (Array.isArray(home.righe) ? home.righe : [])
             .find(r => r && String(r.rowId) === rowId);
         if (!riga) {
             return erroreDominio(res, 404, 'non_trovato', `Riga non trovata: ${rowId}.`);
         }
-        istantaneaId = istantanea.id;
         semiGrezzi = Array.isArray(riga.semi) ? riga.semi : [];
         if (semiGrezzi.length === 0) {
             return erroreDominio(res, 400, 'richiesta_non_valida', 'La riga non contiene semi.');
@@ -646,7 +633,7 @@ async function explainHandler(req, res) {
     contributi.sort((a, b) => b.contributo - a.contributo);
 
     return res.json({
-        versioni: versioniRisposta(esitoMotore?.versioni, istantaneaId),
+        versioni: versioniRisposta(esitoMotore?.versioni),
         punteggio: Number(esitoMotore?.punteggio) || 0,
         contributi
     });

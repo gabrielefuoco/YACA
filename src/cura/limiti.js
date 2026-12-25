@@ -25,9 +25,8 @@ const LIMITI = Object.freeze({
     // era quasi nullo anche senza riscritture complete.
     OPERAZIONI_PER_RICHIESTA_MAX: 60,
     // Il tetto di tempo della compilazione sincrona (ticket 14): oltre, il motore è giù.
-    TEMPO_MASSIMO_COMPILAZIONE_MS: 20000,
-    // Le compilazioni conservate per tornare indietro (più quella viva).
-    ISTANTANEE_CONSERVATE: 10
+    TEMPO_MASSIMO_COMPILAZIONE_MS: 20000
+    // Nessuno storico di compilazioni (handoff v7): esiste una sola home corrente per profilo.
 });
 
 module.exports = { LIMITI };

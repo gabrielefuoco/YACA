@@ -363,7 +363,7 @@ async function risolviSemiDaIndice(riferimenti, chiaviProfilo = null) {
 }
 
 /**
- * Arricchisce la mappa dei semi con le chiavi già salvate nelle righe dell'istantanea viva,
+ * Arricchisce la mappa dei semi con le chiavi già salvate nelle righe della home corrente,
  * indicizzate per CHIAVE CANONICA (`movie:<id>` / `tv:<id>`) per evitare collisioni quando
  * lo stesso tmdbId esiste sia come film sia come serie.
  */

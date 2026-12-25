@@ -38,19 +38,17 @@ jest.mock('../src/anime', () => {
     return { ...actual, isAnimeContent: jest.fn(() => false) };
 });
 
-jest.mock('../src/cura/models/Istantanea', () => {
-    let viva = null;
+jest.mock('../src/cura/models/HomeCompilata', () => {
+    let doc = null;
     return {
-        __setViva(doc) { viva = doc; },
-        __reset() { viva = null; },
+        __setHome(d) { doc = d; },
+        __reset() { doc = null; },
         findOne: jest.fn((filtro = {}) => ({
             lean: jest.fn(async () => {
-                if (!viva) return null;
-                if (filtro.owner !== undefined && String(filtro.owner) !== String(viva.owner)) return null;
-                if (filtro.profilo !== undefined && String(filtro.profilo) !== String(viva.profilo)) return null;
-                if (filtro.id !== undefined && String(filtro.id) !== String(viva.id)) return null;
-                if (filtro.viva !== undefined && Boolean(viva.viva) !== Boolean(filtro.viva)) return null;
-                return viva;
+                if (!doc) return null;
+                if (filtro.owner !== undefined && String(filtro.owner) !== String(doc.owner)) return null;
+                if (filtro.profilo !== undefined && String(filtro.profilo) !== String(doc.profilo)) return null;
+                return doc;
             })
         }))
     };
@@ -89,7 +87,7 @@ const graphClient = require('../src/clients/graphClient');
 const library = require('../src/library');
 const cache = require('../src/cache');
 const { shelvesCache } = require('../src/cache/cacheInstances');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const { resolveProfileShelves } = require('../src/stremio/shelvesResolver');
 const { buildManifest } = require('../src/stremio/manifest');
 const { catalogHandler } = require('../src/stremio/catalogHandler');
@@ -101,9 +99,7 @@ const VERSIONI = { artefatto: 'art-1', ricetta: 'ric-1' };
 const SNAPSHOT = {
     owner: 'u1',
     profilo: 'p1',
-    id: 'ist_manifest',
-    esito: 'ok',
-    viva: true,
+    compilataIl: new Date('2026-12-01T00:00:00.000Z'),
     versioni: VERSIONI,
     righe: [
         // Documento fuori ordine di proposito: l'ordine è `ordine`.
@@ -182,7 +178,7 @@ describe('Ticket 17 — manifest e cataloghi dall\'istantanea', () => {
         envPrima = process.env.AGENT_API;
         process.env.AGENT_API = 'on';
         jest.clearAllMocks();
-        Istantanea.__reset();
+        HomeCompilata.__reset();
         clearCachedProfileShelves();
         if (typeof shelvesCache?.clear === 'function') shelvesCache.clear();
         jest.spyOn(cache, 'leggi').mockImplementation(async (_desc, fetch) => (
@@ -202,7 +198,7 @@ describe('Ticket 17 — manifest e cataloghi dall\'istantanea', () => {
     });
 
     test('il manifest dichiara le righe dell\'istantanea nell\'ordine dato, coi nomi dati, e omette la riga vuota', async () => {
-        Istantanea.__setViva(SNAPSHOT);
+        HomeCompilata.__setHome(SNAPSHOT);
         const scaffaliSpy = jest.spyOn(graphClient, 'scaffali');
 
         const shelves = await resolveProfileShelves({ userConfig: userConfig(), profileId: 'p1' });
@@ -220,7 +216,7 @@ describe('Ticket 17 — manifest e cataloghi dall\'istantanea', () => {
     });
 
     test('il catalog handler serve i titoli dell\'istantanea (senza riempimento coi popolari)', async () => {
-        Istantanea.__setViva(SNAPSHOT);
+        HomeCompilata.__setHome(SNAPSHOT);
         const scaffaliSpy = jest.spyOn(graphClient, 'scaffali');
 
         const res = await catalogHandler(
@@ -243,7 +239,7 @@ describe('Ticket 17 — manifest e cataloghi dall\'istantanea', () => {
     });
 
     test('senza istantanea viva (o con AGENT_API spento) manifest e cataloghi restano quelli del motore', async () => {
-        Istantanea.__setViva(SNAPSHOT);
+        HomeCompilata.__setHome(SNAPSHOT);
         process.env.AGENT_API = 'off';
         const scaffale = {
             catalog_id: 'yaca_888_movie',

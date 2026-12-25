@@ -13,7 +13,7 @@
 
 const { HERO_CATALOG_IDS_SET } = require('../catalog/registry');
 const { ITEMS_PER_PAGE, RECOMMENDATIONS_CACHE_TTL_MS } = require('../config');
-const { leggiIstantaneaViva } = require('../pool/istantanea');
+const { leggiHomeCorrente } = require('../pool/istantanea');
 const cache = require('../cache');
 
 const TASTE_BASED_IDS = HERO_CATALOG_IDS_SET;
@@ -54,7 +54,7 @@ async function serveHybridCatalog(catalogId, skip, traktToken, tmdbApiKey, userI
     // Ticket 17: su un'istantanea viva i cataloghi servono SOLO i titoli dell'istantanea.
     // Il riempimento con i popolari di oggi aggiungerebbe titoli fuori dalla home curata.
     const istantaneaViva = isHero
-        ? await leggiIstantaneaViva({ userId, profileId: context })
+        ? await leggiHomeCorrente({ userId, profileId: context })
         : null;
     console.log(`[Hybrid Debug] getHybridCatalog called with catalogId=${catalogId}, userId=${userId}, context=${context}`);
     console.log(`[Hybrid Debug] profile loaded: ${!!profile}, isKidsMode=${isKidsMode}`);

@@ -20,7 +20,7 @@ const MAX_PREVIEW_CATALOG_NAME_LENGTH = 50;
 
 /**
  * Ricava una chiave canonica `movie:<id>` / `tv:<id>` da una card/titolo (Stremio meta o
- * voce salvata nell'istantanea), oppure `null` se non ha un tmdbId numerico valido.
+ * voce salvata nella home compilata), oppure `null` se non ha un tmdbId numerico valido.
  */
 function chiaveCanonicoDaItem(item, tipoFallback = 'movie') {
     if (!item || typeof item !== 'object') return null;
@@ -238,13 +238,13 @@ router.post('/anteprima', async (req, res) => {
             }
 
             if (!definizione) {
-                // Prima di rispondere 404, verifica se `id`/`rowId` è una riga spenta dell'istantanea
-                // viva oppure un catalogo manuale disattivato (handoff v5 §1a).
+                // Prima di rispondere 404, verifica se `id`/`rowId` è una riga spenta della home
+                // corrente oppure un catalogo manuale disattivato (handoff v5 §1a).
                 let rigaSpenta = null;
                 try {
                     const cura = require('../cura');
-                    if (cura && typeof cura.istantaneaViva === 'function') {
-                        const viva = await cura.istantaneaViva({
+                    if (cura && typeof cura.homeCorrente === 'function') {
+                        const viva = await cura.homeCorrente({
                             userId: req.utenteId,
                             profileId: activeProfileId
                         });
@@ -257,7 +257,7 @@ router.post('/anteprima', async (req, res) => {
                             )) || null;
                         }
                     }
-                } catch (_err) { /* nessuna istantanea viva disponibile */ }
+                } catch (_err) { /* nessuna home corrente disponibile */ }
 
                 if (rigaSpenta) {
                     const tipoAttesoRiga = (rigaSpenta.medium === 'series' || rigaSpenta.medium === 'tv') ? 'series' : 'movie';

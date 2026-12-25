@@ -4,12 +4,12 @@
  * Leggere e scrivere la cura (ticket 13).
  *
  * Perché scrivere la cura NON tocca la home: la cura sono istruzioni, non un'azione. Qui
- * non si chiama il motore e non si scrive nessuna istantanea; l'unica lettura esterna è
- * l'indice per verificare che i semi nominati esistano (e l'istantanea viva per sapere
+ * non si chiama il motore e non si scrive la home compilata; l'unica lettura esterna è
+ * l'indice per verificare che i semi nominati esistano (e la home corrente per sapere
  * quali righe del motore la cura può nominare). La compilazione è un atto separato.
  */
 const Cura = require('./models/Cura');
-const Istantanea = require('./models/Istantanea');
+const HomeCompilata = require('./models/HomeCompilata');
 const { risolviProfiloDiAccount } = require('./contesto');
 const {
     validaOperazioniStruttura,
@@ -32,16 +32,12 @@ const { conflittoVersione, richiestaNonValida } = require('./errori');
 const { isoData, versioniDi } = require('./versioni');
 
 async function leggiViva(owner, profilo) {
-    return Istantanea.findOne({ owner, profilo, viva: true }).lean();
+    const doc = await HomeCompilata.findOne({ owner, profilo }).lean();
+    return doc && doc.compilataIl ? doc : null;
 }
 
 async function leggiCuraDoc(owner, profilo) {
     return Cura.findOne({ owner, profilo }).lean();
-}
-
-async function leggiUltima(owner, profilo) {
-    const trovate = await Istantanea.find({ owner, profilo }).sort({ creataIl: -1 }).lean();
-    return Array.isArray(trovate) && trovate.length > 0 ? trovate[0] : null;
 }
 
 const STORICO_MAX_VOCI = 50;
@@ -470,6 +466,5 @@ module.exports = {
     scriviCura,
     patchCura,
     leggiViva,
-    leggiCuraDoc,
-    leggiUltima
+    leggiCuraDoc
 };

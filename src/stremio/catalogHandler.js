@@ -35,7 +35,7 @@ const { SORT_ITA } = require('../catalog/catalogSorting');
 const { isDailyWindowCatalog, isHeroCatalogId } = require('../catalog/registry');
 const { applyPostCacheBadges } = require('./badges');
 const { allineaIdFilm } = require('./meta');
-const { leggiIstantaneaViva } = require('../pool/istantanea');
+const { leggiHomeCorrente, tokenHome } = require('../pool/istantanea');
 
 function logCatalogTiming({ id, catalog, cache, ms, titles }) {
     const count = Array.isArray(titles) ? titles.length : (Number(titles) || 0);
@@ -157,7 +157,7 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
     // Ticket 17: l'id dell'istantanea viva entra nella chiave della pagina servita.
     // Senza istantanea (o con `AGENT_API` spento) resta `undefined` e la chiave è quella di oggi.
     const istantaneaViva = isHero
-        ? await leggiIstantaneaViva({
+        ? await leggiHomeCorrente({
             userId: userConfig?.userId,
             profileId: userConfig?.context?.profileId || userConfig?.activeProfileId
         })
@@ -192,7 +192,7 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
         userConfig,
         activeProfileSettings,
         graphVersions,
-        ...(istantaneaViva ? { istantanea: istantaneaViva.id } : {})
+        ...(istantaneaViva ? { istantanea: tokenHome(istantaneaViva) } : {})
     });
 
     const ttl = CACHE_TTL_MS;

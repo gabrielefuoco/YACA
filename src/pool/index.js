@@ -17,10 +17,10 @@ const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
 const {
     flagAgenteAcceso,
-    leggiIstantaneaViva,
+    leggiHomeCorrente,
     righeServibili,
     shelfDaRiga,
-    idIstantanea
+    tokenHome
 } = require('./istantanea');
 const { normalizeContentId } = require('../catalog/contentId');
 const { getHeroPoolSpec, getHeroRuoli } = require('../catalog/registry');
@@ -247,7 +247,7 @@ function slidersDelPool({ userConfig = null, sliders = null, slider = null } = {
 function buildSharedHeroCacheKey({ userId, context, mediaType, kidsMode, typeSelectors, graphVersions, slider, sliders, istantanea }) {
     const versions = graphVersions !== undefined ? graphVersions : graphClient.getGraphHealthVersionsCached();
     const sl = sliders || slider;
-    const idIst = idIstantanea(istantanea);
+    const idIst = tokenHome(istantanea);
     const { chiave } = cache.deriva({
         nome: 'heroes',
         versione: HERO_CACHE_KEY_VERSION,
@@ -448,7 +448,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, istantanea: istantane
         // letta (getHeroPool) si usa quella, altrimenti si legge dalla porta del cura.
         const istantanea = istantaneaPassata !== undefined
             ? istantaneaPassata
-            : await leggiIstantaneaViva({ userId: ctx.userId, profileId: ctx.context });
+            : await leggiHomeCorrente({ userId: ctx.userId, profileId: ctx.context });
         if (istantanea && flagAgenteAcceso()) {
             const righe = righeServibili(istantanea);
             for (const riga of righe) {
@@ -460,15 +460,15 @@ async function righeDelGrafo(ctx, { assigned, sharedState, istantanea: istantane
             const shelfSummary = righe.map((riga, idx) => shelfDaRiga(riga, idx));
             if (sharedState) {
                 sharedState.shelves = shelfSummary;
-                sharedState.istantanea = String(istantanea.id);
+                sharedState.istantanea = tokenHome(istantanea);
             }
             // La cache in RAM è per (profilo, medium) più l'id dell'istantanea: una nuova
             // compilazione cambia chiave, gli altri profili restano sulla chiave di sempre.
-            const chiave = ctx.context ? chiaveCacheScaffali(ctx.context, istantanea.id) : null;
+            const chiave = ctx.context ? chiaveCacheScaffali(ctx.context, tokenHome(istantanea)) : null;
             if (chiave && shelfSummary.length > 0) {
                 setCachedProfileShelves(chiave, shelfSummary, null, undefined);
             }
-            console.log(`[Istantanea] ${ctx.mediaType}: ${righe.length} righe servite dall'istantanea ${istantanea.id} (nessuna chiamata al motore)`);
+            console.log(`[Home] ${ctx.mediaType}: ${righe.length} righe servite dalla home corrente ${tokenHome(istantanea)} (nessuna chiamata al motore)`);
             return;
         }
 
@@ -765,7 +765,7 @@ function toHeroDesc(args, keyOrDesc) {
         || args?.userConfig?.activeProfileSettings?.sliders
         || args?.userConfig?.activeProfileSettings?.slider;
     const shelvesList = args?.shelves || args?.scaffali || (args?.context ? getCachedProfileShelves(args.context, null, args?.graphVersions) : null) || (args?.userId ? getCachedProfileShelves(args.userId, null, args?.graphVersions) : null);
-    const istantaneaId = idIstantanea(args?.istantanea);
+    const istantaneaId = tokenHome(args?.istantanea);
     return {
         nome: 'heroes',
         versione: HERO_CACHE_KEY_VERSION,
@@ -867,7 +867,7 @@ async function getHeroPool(params) {
 
     // Ticket 16: l'istantanea viva si legge UNA volta qui, e viaggia fino alle righe.
     // La lettura è già condizionata a `AGENT_API=on` (altrimenti `null` = home di oggi).
-    const istantanea = await leggiIstantaneaViva({ userId, profileId: context });
+    const istantanea = await leggiHomeCorrente({ userId, profileId: context });
     // Con l'istantanea viva la home è già ferma: le versioni del grafo non servono e
     // non si paga nemmeno il giro di `/health`. Si legge solo la cache RAM, se c'è.
     const graphVersions = istantanea

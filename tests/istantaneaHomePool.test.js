@@ -27,21 +27,19 @@ jest.mock('../src/anime', () => {
     return { ...actual, isAnimeContent: jest.fn(() => false) };
 });
 
-// Negozio in memoria dell'istantanea: il modulo cura parla col modello, qui si misura
+// Negozio in memoria della home corrente: il modulo cura parla col modello, qui si misura
 // il comportamento del pool, non Mongo.
-jest.mock('../src/cura/models/Istantanea', () => {
-    let viva = null;
+jest.mock('../src/cura/models/HomeCompilata', () => {
+    let doc = null;
     return {
-        __setViva(doc) { viva = doc; },
-        __reset() { viva = null; },
+        __setHome(d) { doc = d; },
+        __reset() { doc = null; },
         findOne: jest.fn((filtro = {}) => ({
             lean: jest.fn(async () => {
-                if (!viva) return null;
-                if (filtro.owner !== undefined && String(filtro.owner) !== String(viva.owner)) return null;
-                if (filtro.profilo !== undefined && String(filtro.profilo) !== String(viva.profilo)) return null;
-                if (filtro.id !== undefined && String(filtro.id) !== String(viva.id)) return null;
-                if (filtro.viva !== undefined && Boolean(viva.viva) !== Boolean(filtro.viva)) return null;
-                return viva;
+                if (!doc) return null;
+                if (filtro.owner !== undefined && String(filtro.owner) !== String(doc.owner)) return null;
+                if (filtro.profilo !== undefined && String(filtro.profilo) !== String(doc.profilo)) return null;
+                return doc;
             })
         }))
     };
@@ -52,7 +50,7 @@ const library = require('../src/library');
 const cache = require('../src/cache');
 const { shelvesCache } = require('../src/cache/cacheInstances');
 const impressioni = require('../src/pool/impressioni');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const {
     righeDelGrafo,
     getHeroPool,
@@ -63,13 +61,14 @@ const { chiaveCacheScaffali, buildShelfCacheKey } = require('../src/cache/shelfK
 
 const VERSIONI = { artefatto: 'art-1', ricetta: 'ric-1' };
 
-function istantanea(id = 'ist_uno', righe = null) {
+const TOKEN_UNO = '2026-12-01T00:00:00.000Z';
+const TOKEN_DUE = '2026-12-02T00:00:00.000Z';
+
+function home(quando = TOKEN_UNO, righe = null) {
     return {
         owner: 'u1',
         profilo: 'p1',
-        id,
-        esito: 'ok',
-        viva: true,
+        compilataIl: new Date(quando),
         versioni: VERSIONI,
         righe: righe || [
             {
@@ -146,7 +145,7 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
         envPrima = process.env.AGENT_API;
         process.env.AGENT_API = 'on';
         jest.clearAllMocks();
-        Istantanea.__reset();
+        HomeCompilata.__reset();
         clearCachedProfileShelves();
         if (typeof shelvesCache?.clear === 'function') shelvesCache.clear();
         jest.spyOn(cache, 'leggi').mockResolvedValue({ value: null, status: 'miss' });
@@ -164,7 +163,7 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
     });
 
     test('righeDelGrafo con istantanea viva: nessuna chiamata al motore, righe e medium dell\'istantanea', async () => {
-        Istantanea.__setViva(istantanea());
+        HomeCompilata.__setHome(home());
         const scaffaliSpy = jest.spyOn(graphClient, 'scaffali');
         const semiSpy = jest.spyOn(library, 'semiDi');
 
@@ -194,11 +193,11 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
             ['yaca_r_serata_movie', 'Serata con amici', 1, 'movie'],
             ['yaca_1399_series', 'Serie lunga', 2, 'series']
         ]);
-        expect(sharedState.istantanea).toBe('ist_uno');
+        expect(sharedState.istantanea).toBe(TOKEN_UNO);
     });
 
     test('getHeroPool con istantanea viva: niente motore, niente decadimento/alpha del giorno', async () => {
-        Istantanea.__setViva(istantanea());
+        HomeCompilata.__setHome(home());
         const scaffaliSpy = jest.spyOn(graphClient, 'scaffali');
         impressioni.applicaDecadimento.mockClear();
 
@@ -246,13 +245,13 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
 
         // Flag acceso ma nessuna istantanea viva.
         process.env.AGENT_API = 'on';
-        Istantanea.__reset();
+        HomeCompilata.__reset();
         const senzaIstantanea = await esegui();
         expect(graphClient.scaffali).toHaveBeenCalledTimes(1);
 
         // Flag spento, anche se in Mongo ci fosse un'istantanea viva: non si guarda proprio.
         process.env.AGENT_API = 'off';
-        Istantanea.__setViva(istantanea());
+        HomeCompilata.__setHome(home());
         const flagSpento = await esegui();
         expect(graphClient.scaffali).toHaveBeenCalledTimes(1);
 
@@ -264,19 +263,19 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
     });
 
     test('una nuova istantanea cambia la chiave di cache e la voce in RAM', async () => {
-        Istantanea.__setViva(istantanea('ist_uno'));
+        HomeCompilata.__setHome(home(TOKEN_UNO));
         const assignedA = {};
         await righeDelGrafo(
             { userId: 'u1', context: 'p1', mediaType: 'movie', userConfig: {} },
             { assigned: assignedA, sharedState: { graphCallFailed: false, shelves: [] } }
         );
 
-        const chiaveUno = chiaveCacheScaffali('p1', 'ist_uno');
-        const chiaveDue = chiaveCacheScaffali('p1', 'ist_due');
+        const chiaveUno = chiaveCacheScaffali('p1', TOKEN_UNO);
+        const chiaveDue = chiaveCacheScaffali('p1', TOKEN_DUE);
         expect(chiaveUno).not.toBe(chiaveDue);
         expect(chiaveUno).not.toBe(chiaveCacheScaffali('p1'));
-        expect(buildShelfCacheKey({ semi: [], medium: 'movie', cap: 60, n: 16, versioni: VERSIONI, istantanea: 'ist_uno' }))
-            .not.toBe(buildShelfCacheKey({ semi: [], medium: 'movie', cap: 60, n: 16, versioni: VERSIONI, istantanea: 'ist_due' }));
+        expect(buildShelfCacheKey({ semi: [], medium: 'movie', cap: 60, n: 16, versioni: VERSIONI, istantanea: TOKEN_UNO }))
+            .not.toBe(buildShelfCacheKey({ semi: [], medium: 'movie', cap: 60, n: 16, versioni: VERSIONI, istantanea: TOKEN_DUE }));
 
         expect(getCachedProfileShelves(chiaveUno, 'movie', VERSIONI).map(s => s.catalog_id))
             .toEqual(['yaca_r_serata_movie']);
@@ -285,7 +284,7 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
         // La chiave del profilo senza istantanea non viene toccata da chi ha l'istantanea.
         expect(getCachedProfileShelves('p1', 'movie', VERSIONI)).toBeNull();
 
-        const nuova = istantanea('ist_due', [{
+        const nuova = home(TOKEN_DUE, [{
             rowId: 'r_nuova',
             catalog_id: 'yaca_r_nuova_movie',
             nome: 'Nuova',
@@ -296,7 +295,7 @@ describe('Ticket 16 — il pool serve l\'istantanea viva', () => {
             semi: [42],
             titoli: [{ key: 'movie:42', tmdbId: 42, medium: 'movie', punteggio: 0.99 }]
         }]);
-        Istantanea.__setViva(nuova);
+        HomeCompilata.__setHome(nuova);
         const assignedB = {};
         await righeDelGrafo(
             { userId: 'u1', context: 'p1', mediaType: 'movie', userConfig: {} },

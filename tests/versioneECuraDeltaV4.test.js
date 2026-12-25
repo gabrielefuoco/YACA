@@ -131,7 +131,7 @@ jest.mock('../src/cura/models/Cura', () => {
     };
 });
 
-jest.mock('../src/cura/models/Istantanea', () => {
+jest.mock('../src/cura/models/HomeCompilata', () => {
     const store = [];
     const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
     function match(doc, filter = {}) {
@@ -187,7 +187,7 @@ const library = require('../src/library');
 const indice = require('../src/indice');
 const graphClient = require('../src/clients/graphClient');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const AgentToken = require('../src/models/AgentToken');
 const agenteRouter = require('../src/api/agent');
 
@@ -242,7 +242,7 @@ afterAll(async () => {
 beforeEach(() => {
     jest.clearAllMocks();
     Cura.__reset();
-    Istantanea.__reset();
+    HomeCompilata.__reset();
 
     const tokens = new Map([
         [sha256(TOKEN_A), { tokenHash: sha256(TOKEN_A), userId: 'utente-a', revokedAt: null, lastUsedAt: new Date() }]

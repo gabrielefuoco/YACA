@@ -138,7 +138,7 @@ router.post('/profili', async (req, res) => {
 /**
  * PATCH /api/profilo/profili/:profileId
  * Body: { nome?, emoji?, tipo? } — rinomina e/o cambia il tipo.
- * Il tipo è modificabile (ticket 01 §2): cambiarlo butta l'istantanea viva, la cura resta.
+ * Il tipo è modificabile (ticket 01 §2): cambiarlo svuota la home corrente, la cura resta.
  */
 router.patch('/profili/:profileId', async (req, res) => {
     try {
@@ -186,7 +186,7 @@ router.delete('/profili/:profileId', async (req, res) => {
  * POST /api/profilo/profili/:profileId/duplica
  * Body: { nome, ereditaSemiDa?: profileId, tipo?, emoji? } — crea un profilo nuovo
  * (non lo attiva; tipo `generale` salvo richiesta) e, se `ereditaSemiDa` è indicato,
- * copia i semi `WatchHistory` dal profilo sorgente senza toccarlo né copiare cura/istantanee.
+ * copia i semi `WatchHistory` dal profilo sorgente senza toccarlo né copiare cura/home compilata.
  */
 router.post('/profili/:profileId/duplica', async (req, res) => {
     try {

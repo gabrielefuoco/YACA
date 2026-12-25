@@ -49,7 +49,7 @@ jest.mock('../src/library', () => ({
     LibrarySyncService: { normalizeSyncItemId: jest.fn(id => id) }
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     deleteMany: jest.fn().mockResolvedValue({ deletedCount: 0 }),
     insertMany: jest.fn()
 }));
@@ -72,7 +72,7 @@ jest.mock('../src/stremio', () => ({
 const UserAccount = require('../src/models/UserAccount');
 const AddonConfig = require('../src/models/AddonConfig');
 const TasteProfile = require('../src/models/TasteProfile');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const Cura = require('../src/cura/models/Cura');
 const library = require('../src/library');
 const mongoose = require('mongoose');
@@ -400,8 +400,8 @@ describe('POST /api/profilo/profili/:profileId/duplica', () => {
         expect(sorgenteDocs[0].context).toBe('pA1');
         expect(sorgenteDocs[1].context).toBe('pA1');
         // Cura, istantanee e TasteProfile non sono copiati né toccati.
-        expect(Istantanea.deleteMany).not.toHaveBeenCalled();
-        expect(Istantanea.insertMany).not.toHaveBeenCalled();
+        expect(HomeCompilata.deleteMany).not.toHaveBeenCalled();
+        expect(HomeCompilata.insertMany).not.toHaveBeenCalled();
         expect(Cura.updateOne).not.toHaveBeenCalled();
         expect(TasteProfile.updateOne).not.toHaveBeenCalled();
     });
@@ -465,7 +465,7 @@ describe('PATCH /api/profilo/profili/:profileId { tipo } sul profilo attivo (§8
         });
     });
 
-    it('cambia tipo sul profilo attivo, bumpa il manifest, elimina le istantanee e lascia la cura', async () => {
+    it('cambia tipo sul profilo attivo, bumpa il manifest, svuota la home corrente e lascia la cura', async () => {
         Object.defineProperty(mongoose.connection, 'readyState', {
             value: 1,
             configurable: true
@@ -479,11 +479,12 @@ describe('PATCH /api/profilo/profili/:profileId { tipo } sul profilo attivo (§8
         expect(docs.A.profiles.find(p => p.id === 'pA1').tipo).toBe('anime');
         expect(res.body.manifestChanged).toBe(true);
         expect(docs.A.config.configVersion).not.toBe('v1');
-        expect(Istantanea.deleteMany).toHaveBeenCalledWith({ owner: 'utente-A', profilo: 'pA1' });
+        expect(res.body.homeSvuotata).toBe(true);
+        expect(HomeCompilata.deleteMany).toHaveBeenCalledWith({ owner: 'utente-A', profilo: 'pA1' });
         expect(Cura.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('impostare lo stesso tipo sul profilo attivo non cancella le istantanee', async () => {
+    it('impostare lo stesso tipo sul profilo attivo non tocca la home corrente', async () => {
         Object.defineProperty(mongoose.connection, 'readyState', {
             value: 1,
             configurable: true
@@ -493,6 +494,7 @@ describe('PATCH /api/profilo/profili/:profileId { tipo } sul profilo attivo (§8
 
         expect(res.status).toBe(200);
         expect(res.body.profilo).toMatchObject({ id: 'pA1', tipo: 'generale' });
-        expect(Istantanea.deleteMany).not.toHaveBeenCalled();
+        expect(res.body.homeSvuotata).toBe(false);
+        expect(HomeCompilata.deleteMany).not.toHaveBeenCalled();
     });
 });

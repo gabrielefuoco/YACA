@@ -100,7 +100,7 @@ jest.mock('../src/cura/models/Cura', () => {
     };
 });
 
-jest.mock('../src/cura/models/Istantanea', () => {
+jest.mock('../src/cura/models/HomeCompilata', () => {
     const store = [];
     const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
     function match(doc, filter = {}) {
@@ -156,7 +156,7 @@ const library = require('../src/library');
 const indice = require('../src/indice');
 const graphClient = require('../src/clients/graphClient');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const AgentToken = require('../src/models/AgentToken');
 const agenteRouter = require('../src/api/agent');
 const {
@@ -216,7 +216,7 @@ afterAll(async () => {
 beforeEach(() => {
     jest.clearAllMocks();
     Cura.__reset();
-    Istantanea.__reset();
+    HomeCompilata.__reset();
 
     const tokens = new Map([
         [sha256(TOKEN_A), { tokenHash: sha256(TOKEN_A), userId: 'utente-a', revokedAt: null, lastUsedAt: new Date() }]
@@ -277,7 +277,7 @@ describe('Ticket 01 — lineage del cluster motore e diff righeMotore', () => {
         });
     });
 
-    test('riga motore spenta resta spenta anche quando rigenera sotto Jaccard 0.5; GET /istantanee espone migrazioniRighe', async () => {
+    test('riga motore spenta resta spenta anche quando rigenera sotto Jaccard 0.5; migrazioniRighe nella home corrente', async () => {
         // Compilazione 1: nascono due righe motore
         graphClient.scaffali.mockResolvedValueOnce({
             versioni: { artefatto: 'art-1', ricetta: 'ric-1' },
@@ -382,15 +382,15 @@ describe('Ticket 01 — lineage del cluster motore e diff righeMotore', () => {
         expect(comp2.body.righeMotore.rimosse).toEqual([]);
         expect(comp2.body.righeMotoreNonRispettate).toBeUndefined();
 
-        // GET /istantanee espone `migrazioniRighe` solo sulle istantanee migrate
-        const elenco = await richiesta('GET', '/api/agent/v1/istantanee');
-        expect(elenco.status).toBe(200);
-        const istNuova = elenco.body.istantanee.find(s => s.id === comp2.body.id);
-        const istVecchia = elenco.body.istantanee.find(s => s.id === comp1.body.id);
-        expect(istNuova.migrazioniRighe).toEqual({
+        // Un solo documento di home per profilo: la seconda compilazione ha sovrascritto la
+        // prima e porta `migrazioniRighe`; nessuna rotta `/istantanee` (handoff v7).
+        expect(HomeCompilata.__store).toHaveLength(1);
+        expect(HomeCompilata.__store[0].migrazioniRighe).toEqual({
             yaca_anime00001_series: 'yaca_anime99999_series'
         });
-        expect(istVecchia.migrazioniRighe).toBeUndefined();
+        expect(HomeCompilata.__store[0].righe.map(r => r.rowId)).toEqual(expect.arrayContaining(['yaca_anime99999_series']));
+        const elenco = await richiesta('GET', '/api/agent/v1/istantanee');
+        expect(elenco.status).toBe(404);
     });
 
     test('riga motore spenta che sparisce senza riconciliazione compare in righeMotoreNonRispettate; riga.togli è idempotente', async () => {

@@ -61,12 +61,10 @@ jest.mock('../src/cura/models/Cura', () => ({
     findOne: jest.fn(() => ({ lean: async () => null }))
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     findOne: jest.fn(() => ({
         lean: async () => ({
-            id: 'ist_test',
-            viva: true,
-            esito: 'ok',
+            compilataIl: new Date('2026-12-01T00:00:00.000Z'),
             versioni: { artefatto: 'a1', ricetta: 'r1' },
             righe: [
                 {

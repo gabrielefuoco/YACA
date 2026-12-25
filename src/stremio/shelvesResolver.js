@@ -23,7 +23,7 @@ const library = require('../library');
 const { graphClient } = require('../clients');
 const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
-const { leggiIstantaneaViva, shelvesDaSnapshot } = require('../pool/istantanea');
+const { leggiHomeCorrente, shelvesDaSnapshot } = require('../pool/istantanea');
 const { risolviProfiloAttivo } = require('../profile');
 const { leveDiProfilo } = require('../profile/tipo');
 
@@ -120,7 +120,7 @@ async function resolveProfileShelves({ userConfig = {}, profileId = null } = {})
     // Ticket 16–17: con un'istantanea viva (e AGENT_API=on) il manifest dichiara le righe
     // dell'istantanea, nell'ordine dato e con i nomi dati. Nessuna chiamata al motore,
     // nessuna fusione per medium: le righe portano già il proprio medium.
-    const istantanea = await leggiIstantaneaViva({ userId, profileId: idProfilo });
+    const istantanea = await leggiHomeCorrente({ userId, profileId: idProfilo });
     if (istantanea) {
         return shelvesDaSnapshot(istantanea);
     }

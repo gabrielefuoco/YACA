@@ -11,7 +11,7 @@
  * non lo nominava).
  *
  * Le macro (`riga.sposta`, `riga.unisci`, `riga.separa`) non chiedono niente di nuovo al
- * motore: si risolvono in gruppi dichiarati (ticket 10) usando i semi dell'istantanea viva.
+ * motore: si risolvono in gruppi dichiarati (ticket 10) usando i semi della home corrente.
  */
 const { nanoid } = require('nanoid');
 const { LIMITI } = require('./limiti');

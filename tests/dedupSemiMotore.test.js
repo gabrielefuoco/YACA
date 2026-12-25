@@ -9,8 +9,8 @@
  *   - con `opzioni: { dedupRighe: true }`, un titolo presente in due righe compare solo nella
  *     riga più prioritaria (`ordine` dichiarato), senza buchi; una riga svuotata viene omessa
  *     e `ordine` è rinumerato 1..k;
- *   - `GET /istantanee` espone `duplicatiRimossi` e `metriche` per riga, con ripiego dichiarato
- *     per le istantanee vecchie prive di `metriche` (`giaVisti: 0`);
+ *   - la home corrente (documento unico, handoff v7) persiste `duplicatiRimossi` e `metriche`
+ *     per riga; `GET /istantanee` non esiste più (`404`);
  *   - `opzioni` malformate o sconosciute su `POST /compile` → `400 richiesta_non_valida`.
  * - Ticket 04:
  *   - `riga.semiMotore` modifica i semi di una riga del motore usando SOLO chiavi tipizzate;
@@ -118,7 +118,7 @@ jest.mock('../src/cura/models/Cura', () => {
     };
 });
 
-jest.mock('../src/cura/models/Istantanea', () => {
+jest.mock('../src/cura/models/HomeCompilata', () => {
     const store = [];
     const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
     function match(doc, filter = {}) {
@@ -174,7 +174,7 @@ const library = require('../src/library');
 const indice = require('../src/indice');
 const graphClient = require('../src/clients/graphClient');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const AgentToken = require('../src/models/AgentToken');
 const agenteRouter = require('../src/api/agent');
 const { isHeroCatalogId } = require('../src/catalog/registry');
@@ -270,7 +270,7 @@ afterAll(async () => {
 beforeEach(() => {
     jest.clearAllMocks();
     Cura.__reset();
-    Istantanea.__reset();
+    HomeCompilata.__reset();
 
     const tokens = new Map([
         [sha256(TOKEN_A), { tokenHash: sha256(TOKEN_A), userId: 'utente-a', revokedAt: null, lastUsedAt: new Date() }]
@@ -379,7 +379,7 @@ describe('Ticket 03 — dedup tra righe e metriche per riga', () => {
         });
     });
 
-    test('POST /compile con opzioni.dedupRighe: true rimuove i duplicati e persiste metriche in GET /istantanee e /attiva', async () => {
+    test('POST /compile con opzioni.dedupRighe: true rimuove i duplicati e persiste metriche nella home corrente (un documento)', async () => {
         const comp = await richiesta('POST', '/api/agent/v1/compile', { opzioni: { dedupRighe: true } });
         expect(comp.status).toBe(200);
         expect(comp.body.duplicatiRimossi).toBe(2);
@@ -393,10 +393,12 @@ describe('Ticket 03 — dedup tra righe e metriche per riga', () => {
             punteggioMax: 0.4
         });
 
-        const elenco = await richiesta('GET', '/api/agent/v1/istantanee');
-        expect(elenco.status).toBe(200);
-        expect(elenco.body.istantanee[0].duplicatiRimossi).toBe(2);
-        expect(elenco.body.istantanee[0].righe[1].metriche).toEqual({
+        // Un solo documento di home per profilo, con le metriche dell'ultima compilazione.
+        expect(HomeCompilata.__store).toHaveLength(1);
+        const doc = HomeCompilata.__store[0];
+        expect(doc.duplicatiRimossi).toBe(2);
+        const seconda = doc.righe.find(r => r.rowId === comp.body.righe[1].rowId);
+        expect(seconda.metriche).toEqual({
             titoli: 1,
             giaVisti: 0,
             duplicatiConRighePrecedenti: 2,
@@ -404,65 +406,11 @@ describe('Ticket 03 — dedup tra righe e metriche per riga', () => {
             punteggioMax: 0.4
         });
 
-        const attiva = await richiesta('POST', `/api/agent/v1/istantanee/${comp.body.id}/attiva`, {});
-        expect(attiva.status).toBe(200);
-        expect(attiva.body.duplicatiRimossi).toBe(2);
-        expect(attiva.body.righe[1].metriche.titoli).toBe(1);
-    });
-
-    test('GET /istantanee calcola un ripiego dichiarato per istantanee vecchie senza metriche', async () => {
-        await Istantanea.create({
-            owner: 'utente-a',
-            profilo: 'p_a',
-            id: 'ist_vecchia',
-            creataIl: new Date('2026-12-01T00:00:00.000Z'),
-            durataMs: 120,
-            esito: 'ok',
-            viva: true,
-            versioni: { artefatto: 'art-0', ricetta: 'ric-0' },
-            righe: [
-                {
-                    rowId: ROW_ANIME_1,
-                    ordine: 1,
-                    origine: 'motore',
-                    stato: 'accesa',
-                    medium: 'series',
-                    semi: [1399],
-                    titoli: [{ key: 'tv:500', tmdbId: 500, medium: 'series', punteggio: 0.8 }]
-                },
-                {
-                    rowId: ROW_ANIME_2,
-                    ordine: 2,
-                    origine: 'motore',
-                    stato: 'accesa',
-                    medium: 'series',
-                    semi: [1420],
-                    titoli: [
-                        { key: 'tv:500', tmdbId: 500, medium: 'series', punteggio: 0.7 },
-                        { key: 'tv:501', tmdbId: 501, medium: 'series', punteggio: 0.3 }
-                    ]
-                }
-            ]
-        });
-
+        // Le rotte delle istantanee non esistono più (handoff v7).
         const elenco = await richiesta('GET', '/api/agent/v1/istantanee');
-        expect(elenco.status).toBe(200);
-        const vecchia = elenco.body.istantanee[0];
-        expect(vecchia.duplicatiRimossi).toBe(0);
-        expect(vecchia.righe[0].metriche).toEqual({
-            titoli: 1,
-            giaVisti: 0,
-            duplicatiConRighePrecedenti: 0,
-            punteggioMin: 0.8,
-            punteggioMax: 0.8
-        });
-        expect(vecchia.righe[1].metriche).toEqual({
-            titoli: 2,
-            giaVisti: 0,
-            duplicatiConRighePrecedenti: 1,
-            punteggioMin: 0.3,
-            punteggioMax: 0.7
-        });
+        expect(elenco.status).toBe(404);
+        const attiva = await richiesta('POST', '/api/agent/v1/istantanee/ist_x/attiva', {});
+        expect(attiva.status).toBe(404);
     });
 
     test('POST /compile rifiuta opzioni non valide con 400 richiesta_non_valida', async () => {

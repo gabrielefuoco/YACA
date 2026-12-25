@@ -1,10 +1,10 @@
 /**
  * src/cura/versioni.js
  *
- * Le versioni in testa a ogni risposta dell'agente (spec §5): i nomi veri del `/health`
- * del grafo (`artefatto`, `ricetta`) più l'id dell'istantanea viva, presente solo quando
- * esiste (ticket 09). Si leggono da Mongo (le istantanee le hanno salvate), mai dal motore:
- * il percorso di lettura non lo chiama.
+ * Le versioni in testa a ogni risposta dell'agente: i nomi veri del `/health` del grafo
+ * (`artefatto`, `ricetta`) salvati con la home corrente. Si leggono da Mongo, mai dal
+ * motore: il percorso di lettura non lo chiama. Nessun id opaco di compilazione: le
+ * istantanee di profilo non esistono più (handoff v7).
  */
 function isoData(valore) {
     if (!valore) return null;
@@ -14,12 +14,10 @@ function isoData(valore) {
 
 function versioniDi({ living = null, ultima = null, forzata = null } = {}) {
     const base = forzata || living?.versioni || ultima?.versioni || null;
-    const versioni = {
+    return {
         artefatto: base?.artefatto ?? null,
         ricetta: base?.ricetta ?? null
     };
-    if (living?.id) versioni.istantanea = String(living.id);
-    return versioni;
 }
 
 module.exports = { isoData, versioniDi };

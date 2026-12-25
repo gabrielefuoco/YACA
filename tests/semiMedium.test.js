@@ -37,7 +37,7 @@ jest.mock('../src/cura/models/Cura', () => ({
     findOne: jest.fn()
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     findOne: jest.fn(),
     find: jest.fn(),
     create: jest.fn(),
@@ -53,7 +53,7 @@ jest.mock('../src/clients/graphClient', () => ({
 
 const library = require('../src/library');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const graphClient = require('../src/clients/graphClient');
 const {
     raccoltaSemi,
@@ -74,12 +74,12 @@ function chainLean(valore) {
 beforeEach(() => {
     jest.clearAllMocks();
     Cura.findOne.mockReturnValue(chainLean({ operazioni: [], versione: 0 }));
-    Istantanea.findOne.mockReturnValue(chainLean(null));
-    Istantanea.find.mockReturnValue(chainLean([]));
-    Istantanea.create.mockResolvedValue({});
-    Istantanea.updateOne.mockResolvedValue({});
-    Istantanea.updateMany.mockResolvedValue({});
-    Istantanea.deleteMany.mockResolvedValue({});
+    HomeCompilata.findOne.mockReturnValue(chainLean(null));
+    HomeCompilata.find.mockReturnValue(chainLean([]));
+    HomeCompilata.create.mockResolvedValue({});
+    HomeCompilata.updateOne.mockResolvedValue({});
+    HomeCompilata.updateMany.mockResolvedValue({});
+    HomeCompilata.deleteMany.mockResolvedValue({});
     graphClient.scaffali.mockResolvedValue({ scaffali: [], versioni: { artefatto: 'art-1', ricetta: 'ric-1' } });
 });
 

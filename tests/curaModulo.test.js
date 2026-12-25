@@ -4,8 +4,9 @@
  * - scrivere la cura NON chiama il motore e NON cambia la home (/rows e /state);
  * - la validazione (lista chiusa, indice, limiti 24/32/20/30) rifiuta senza scrivere;
  * - expectedVersion fa vincere un solo PUT (l'altro 409 conflitto_versione);
- * - la compilazione è sincrona, una alla volta, e un fallimento lascia viva la precedente;
- * - tornare a una istantanea precedente cambia la home senza motore;
+ * - la compilazione è sincrona, una alla volta, e un fallimento lascia intatta la home corrente;
+ * - `POST /compile` sovrascrive la home corrente (un solo documento per profilo): niente
+ *   istantanee né rollback (`/istantanee*` ⇒ 404, handoff v7);
  * - /state ha la forma esatta del ticket 09; /seeds e /rows leggono senza motore;
  * - isolamento A/B: un profilo di un altro account è 404 non_trovato.
  */
@@ -144,7 +145,7 @@ jest.mock('../src/cura/models/Cura', () => {
     };
 });
 
-jest.mock('../src/cura/models/Istantanea', () => {
+jest.mock('../src/cura/models/HomeCompilata', () => {
     const store = [];
     const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
     function match(doc, filter = {}) {
@@ -202,7 +203,7 @@ const library = require('../src/library');
 const indice = require('../src/indice');
 const graphClient = require('../src/clients/graphClient');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const AgentToken = require('../src/models/AgentToken');
 const agenteRouter = require('../src/api/agent');
 
@@ -336,7 +337,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     process.env.AGENT_API = 'on';
     Cura.__reset();
-    Istantanea.__reset();
+    HomeCompilata.__reset();
 
     const tokens = new Map([
         [sha256(TOKEN_A), { tokenHash: sha256(TOKEN_A), userId: 'utente-a', revokedAt: null, lastUsedAt: new Date() }],
@@ -527,8 +528,9 @@ describe('Ticket 14 — compilazione sincrona, fallita, concorrente e ritorno in
         });
         const res = await compilaPer();
         expect(res.status).toBe(200);
-        expect(res.body.id).toMatch(/^ist_/);
-        expect(res.body.versioni).toMatchObject({ artefatto: 'art-1', ricetta: 'ric-1', istantanea: res.body.id });
+        expect(res.body.versioni).toEqual({ artefatto: 'art-1', ricetta: 'ric-1' });
+        expect(res.body).not.toHaveProperty('id');
+        expect(res.body).not.toHaveProperty('creataIl');
         expect(res.body.righe.some(r => r.rowId === 'r_serata' && r.origine === 'agente')).toBe(true);
 
         const chiamata = graphClient.scaffali.mock.calls[0];
@@ -555,10 +557,11 @@ describe('Ticket 14 — compilazione sincrona, fallita, concorrente e ritorno in
         expect(payload.semi.map(s => s.key)).toEqual(expect.arrayContaining(['movie:603', 'movie:13', 'tv:1399']));
     });
 
-    test('compile fallita (motore giù): 503 motore_giu, la viva precedente resta e /state dice esito errore', async () => {
+    test('compile fallita (motore giù): 503 motore_giu, la home precedente resta e /state dice esito errore', async () => {
         const prima = await compilaPer();
         expect(prima.status).toBe(200);
-        const primaViva = Istantanea.__store.find(s => s.viva);
+        expect(HomeCompilata.__store).toHaveLength(1);
+        const homePrima = HomeCompilata.__store[0];
         const rowsPrima = await richiesta('GET', '/api/agent/v1/rows');
 
         graphClient.scaffali.mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), {
@@ -568,10 +571,13 @@ describe('Ticket 14 — compilazione sincrona, fallita, concorrente e ritorno in
         expect(fallita.status).toBe(503);
         expect(fallita.body.error.code).toBe('motore_giu');
 
+        // Un solo documento: la home buona resta, cambia solo `ultimoTentativo`.
+        expect(HomeCompilata.__store).toHaveLength(1);
+        expect(HomeCompilata.__store[0].compilataIl).toEqual(homePrima.compilataIl);
+        expect(HomeCompilata.__store[0].ultimoTentativo.esito).toBe('errore');
+
         const rowsDopo = await richiesta('GET', '/api/agent/v1/rows');
         expect(rowsDopo.body.righe).toEqual(rowsPrima.body.righe);
-        const vivaDopo = Istantanea.__store.find(s => s.viva);
-        expect(vivaDopo.id).toBe(primaViva.id);
 
         const stato = await richiesta('GET', '/api/agent/v1/state');
         expect(stato.body.compilata.esito).toBe('errore');
@@ -601,7 +607,7 @@ describe('Ticket 14 — compilazione sincrona, fallita, concorrente e ritorno in
         expect(esitoPrima.status).toBe(200);
     });
 
-    test('tornare a una istantanea precedente cambia la home senza chiamare il motore; una fallita non torna online', async () => {
+    test('due compile: la seconda sovrascrive la home (un solo documento, righe dell\'ultima); /istantanee non esistono più', async () => {
         const prima = await compilaPer();
         expect(prima.status).toBe(200);
 
@@ -610,40 +616,30 @@ describe('Ticket 14 — compilazione sincrona, fallita, concorrente e ritorno in
         });
         const seconda = await compilaPer();
         expect(seconda.status).toBe(200);
-        expect(seconda.body.id).not.toBe(prima.body.id);
+        expect(seconda.body.righe.some(r => r.rowId === 'r_nuova')).toBe(true);
 
-        const chiamate = graphClient.scaffali.mock.calls.length;
-        const ritorno = await richiesta('POST', `/api/agent/v1/istantanee/${prima.body.id}/attiva`, {});
-        expect(ritorno.status).toBe(200);
-        expect(ritorno.body.id).toBe(prima.body.id);
-        expect(graphClient.scaffali).toHaveBeenCalledTimes(chiamate);
-
+        // Un solo documento per profilo: la home precedente è stata sovrascritta, non conservata.
+        expect(HomeCompilata.__store).toHaveLength(1);
         const rows = await richiesta('GET', '/api/agent/v1/rows');
-        expect(rows.body.righe.some(r => r.rowId === 'r_nuova')).toBe(false);
+        expect(rows.body.righe.some(r => r.rowId === 'r_nuova')).toBe(true);
 
-        // Una compilazione fallita non ha righe e non si elegge a viva.
-        graphClient.scaffali.mockRejectedValueOnce(new Error('timeout'));
-        const fallita = await compilaPer();
-        expect(fallita.status).toBe(503);
-        const errorSnap = Istantanea.__store.find(s => s.esito === 'errore');
-        const tentativo = await richiesta('POST', `/api/agent/v1/istantanee/${errorSnap.id}/attiva`, {});
-        expect(tentativo.status).toBe(400);
-        expect(tentativo.body.error.code).toBe('richiesta_non_valida');
-
+        // Le rotte delle istantanee non esistono più.
         const elenco = await richiesta('GET', '/api/agent/v1/istantanee');
-        expect(elenco.status).toBe(200);
-        expect(elenco.body.istantanee.length).toBeGreaterThanOrEqual(2);
-        expect(elenco.body.istantanee[0]).toHaveProperty('viva');
+        expect(elenco.status).toBe(404);
+        const attiva = await richiesta('POST', '/api/agent/v1/istantanee/ist_qualsiasi/attiva', {});
+        expect(attiva.status).toBe(404);
+        expect(graphClient.scaffali).toHaveBeenCalledTimes(2);
     });
 });
 
 describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata al motore', () => {
-    test('senza istantanea viva /state dice compilata: null, righe: [] e non chiama il motore', async () => {
+    test('senza home compilata /state dice compilata: null, righe: [] e non chiama il motore', async () => {
         const res = await richiesta('GET', '/api/agent/v1/state?profileId=p_a');
         expect(res.status).toBe(200);
         expect(res.body.compilata).toBeNull();
         expect(res.body.righe).toEqual([]);
-        expect(res.body.versioni.istantanea).toBeUndefined();
+        expect(res.body.versioni).toEqual({ artefatto: null, ricetta: null });
+        expect(res.body.versioni).not.toHaveProperty('istantanea');
         expect(graphClient.scaffali).not.toHaveBeenCalled();
 
         const rows = await richiesta('GET', '/api/agent/v1/rows?profileId=p_a');
@@ -657,14 +653,14 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
             operazioni: [{ op: 'riga.aggiungi', rowId: 'r_serata', nome: 'Serata con amici', semi: [550] }]
         });
         const comp = await compilaPer();
-        const idSnap = comp.body.id;
+        expect(comp.status).toBe(200);
 
         const stato = await richiesta('GET', '/api/agent/v1/state');
         expect(stato.status).toBe(200);
         expect(Object.keys(stato.body).sort()).toEqual([
             'compilata', 'cura', 'ignorati', 'profilo', 'righe', 'risoluzioniSospette', 'segnaliDopo', 'semi', 'versioni'
         ]);
-        expect(stato.body.versioni).toEqual({ artefatto: 'art-1', ricetta: 'ric-1', istantanea: idSnap });
+        expect(stato.body.versioni).toEqual({ artefatto: 'art-1', ricetta: 'ric-1' });
         expect(stato.body.profilo).toEqual({ id: 'p_a', nome: 'Casa', tipo: 'generale', attivo: true });
         // I semi per segnale più forte: 603 loved, 13 liked, 1399 watched.
         expect(stato.body.semi).toEqual({ totale: 3, loved: 1, liked: 1, watched: 1, libreria: 0 });
@@ -725,7 +721,7 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
         expect(graphClient.scaffali).not.toHaveBeenCalled();
     });
 
-    test('/rows porta le righe dell\'istantanea viva con i titoli dentro, nell\'ordine dato', async () => {
+    test('/rows porta le righe della home corrente con i titoli dentro, nell\'ordine dato', async () => {
         await compilaPer();
         const res = await richiesta('GET', '/api/agent/v1/rows');
         expect(res.status).toBe(200);
@@ -831,10 +827,10 @@ describe('Le macro della cura si risolvono in gruppi dichiarati (ticket 12)', ()
         expect(graphClient.scaffali.mock.calls[0][0]).not.toHaveProperty('gruppi');
     });
 
-    test('rowId del motore scomparso dall\'istantanea viva ⇒ 400 dichiarato e istantanea intatta', async () => {
+    test('rowId del motore scomparso dalla home corrente ⇒ 400 dichiarato e home intatta', async () => {
         const comp = await compilaPer();
         expect(comp.status).toBe(200);
-        const vivaPrima = Istantanea.__store.find(s => s.viva);
+        const homePrima = HomeCompilata.__store[0];
         const rowsPrima = await richiesta('GET', '/api/agent/v1/rows');
 
         const res = await richiesta('PUT', '/api/agent/v1/cure', {
@@ -845,10 +841,10 @@ describe('Le macro della cura si risolvono in gruppi dichiarati (ticket 12)', ()
         expect(res.body.error.code).toBe('richiesta_non_valida');
         expect(res.body.error.message).toContain('yaca_999999_movie');
 
-        // Nessuna cura scritta e l'istantanea viva precedente resta identica.
+        // Nessuna cura scritta e la home corrente resta identica.
         expect(Cura.__store).toHaveLength(0);
-        const vivaDopo = Istantanea.__store.find(s => s.viva);
-        expect(vivaDopo.id).toBe(vivaPrima.id);
+        expect(HomeCompilata.__store).toHaveLength(1);
+        expect(HomeCompilata.__store[0].compilataIl).toEqual(homePrima.compilataIl);
         const rowsDopo = await richiesta('GET', '/api/agent/v1/rows');
         expect(rowsDopo.body.righe).toEqual(rowsPrima.body.righe);
     });
@@ -858,7 +854,7 @@ describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticke
     const { idSepara } = require('../src/cura/risoluzione');
     const { tmdbIdDaChiave } = require('../src/cura/semi');
 
-    test('riga.aggiungi tipizzata: PUT/GET conservano la forma, compile e attiva pubblicano semiChiavi allineate', async () => {
+    test('riga.aggiungi tipizzata: PUT/GET conservano la forma, compile pubblica semiChiavi allineate', async () => {
         const put = await richiesta('PUT', '/api/agent/v1/cure', {
             operazioni: [{
                 op: 'riga.aggiungi',
@@ -892,10 +888,7 @@ describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticke
         }
         const rigaRows = rows.body.righe.find(r => r.rowId === 'r_mista01');
         expect(rigaRows.semiChiavi).toEqual(['tv:1420', 'movie:603']);
-
-        const attiva = await richiesta('POST', `/api/agent/v1/istantanee/${comp.body.id}/attiva`, {});
-        expect(attiva.status).toBe(200);
-        expect(attiva.body.righe.find(r => r.rowId === 'r_mista01').semiChiavi).toEqual(['tv:1420', 'movie:603']);
+        expect(rows.body.righe.find(r => r.rowId === 'r_serata')).toBeUndefined();
     });
 
     test('movie:1420 e tv:1420 convivono nella stessa riga e in righe diverse senza collisioni', async () => {
@@ -945,15 +938,13 @@ describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticke
         expect(dup.body.error.code).toBe('richiesta_non_valida');
         expect(dup.body.error.message).toContain('Il campo semi contiene il seme duplicato tv:1420.');
 
-        // Caso 2: istantanea viva contiene sia movie:1420 sia tv:1420 ⇒ numerico 1420 è ambiguo.
-        Istantanea.__reset();
-        await Istantanea.create({
+        // Caso 2: la home corrente contiene sia movie:1420 sia tv:1420 ⇒ numerico 1420 è ambiguo.
+        HomeCompilata.__reset();
+        await HomeCompilata.create({
             owner: 'utente-a',
             profilo: 'p_a',
-            id: 'ist_amb',
-            creataIl: new Date(),
+            compilataIl: new Date(),
             durataMs: 1,
-            esito: 'ok',
             versioni: { artefatto: 'a', ricetta: 'r' },
             righe: [{
                 rowId: 'yaca_1420_movie',
@@ -966,8 +957,7 @@ describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticke
                 semi: [1420, 1420],
                 semiChiavi: ['movie:1420', 'tv:1420'],
                 titoli: [{ key: 'movie:1420', tmdbId: 1420, medium: 'movie', punteggio: 1 }]
-            }],
-            viva: true
+            }]
         });
         const amb = await richiesta('PUT', '/api/agent/v1/cure', {
             operazioni: [{ op: 'riga.aggiungi', rowId: 'r_amb', nome: 'Ambiguo', semi: [1420] }]
@@ -980,7 +970,7 @@ describe('Medium esplicito — /rows semiChiavi e cure con semi tipizzati (ticke
 
         // Caso 3: profilo senza 1420 → numerico 1420 interroga l'indice (movie prima),
         // quindi ['tv:1420', 1420] sono due semi distinti.
-        Istantanea.__reset();
+        HomeCompilata.__reset();
         library.semiDi.mockImplementation(async () => ({ seeds: new Map(), tipi: new Map() }));
         const distinti = await richiesta('PUT', '/api/agent/v1/cure', {
             operazioni: [{ op: 'riga.aggiungi', rowId: 'r_dist', nome: 'Distinti', semi: ['tv:1420', 1420] }]

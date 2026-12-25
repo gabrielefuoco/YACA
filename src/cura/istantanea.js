@@ -1,5 +1,5 @@
 /**
- * src/cura/istantanea.js
+ * src/cura/istantanea.js (costruzione righe della home)
  *
  * Dalla risposta del motore alle RIGHE DELL'ISTANTANEA.
  *
@@ -41,7 +41,7 @@ function chiaviDaShelf(shelf) {
 }
 
 /**
- * Costruisce le righe dell'istantanea dalla risposta del motore.
+ * Costruisce le righe della home dalla risposta del motore.
  *
  * @param {Array<object>} scaffali le righe di `POST /scaffali`
  * @param {object} risolto l'uscita di `risolviCura`
@@ -358,7 +358,7 @@ function trovaRigheOrfane(operazioni, righe) {
 }
 
 /**
- * Calcola il diff delle righe del motore fra l'istantanea precedente e quella nuova,
+ * Calcola il diff delle righe del motore fra la home precedente e quella nuova,
  * più le voci `righeCambiate` con `azione: "rigenerata"` per i cluster riconciliati.
  */
 function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, motivi = {}) {
@@ -604,7 +604,7 @@ function applicaDedupEMetriche(righe, { dedupRighe = false, chiaviVisteProfilo =
 }
 
 /**
- * Normalizza le metriche di una riga per le letture: se l'istantanea è vecchia e non ha
+ * Normalizza le metriche di una riga per le letture: se la home è vecchia e non ha
  * `metriche` salvate, le ricalcola sui titoli presenti (`giaVisti: 0` come ripiego dichiarato,
  * perché la cronologia del profilo al momento della vecchia compilazione non è storicizzata).
  */

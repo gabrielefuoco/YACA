@@ -82,13 +82,11 @@ jest.mock('../src/cura/models/Cura', () => ({
     })
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     findOne: jest.fn((filter) => {
         const match = mockIstantaneeStore.find(s => {
             if (filter.owner && s.owner !== filter.owner) return false;
             if (filter.profilo && s.profilo !== filter.profilo) return false;
-            if (filter.viva !== undefined && Boolean(s.viva) !== Boolean(filter.viva)) return false;
-            if (filter.id && s.id !== filter.id) return false;
             return true;
         }) || null;
         return mockQueryResult(match);
@@ -119,9 +117,10 @@ jest.mock('../src/cura/models/Istantanea', () => ({
         const s = mockIstantaneeStore.find(x => (
             (!filter.owner || x.owner === filter.owner)
             && (!filter.profilo || x.profilo === filter.profilo)
-            && (!filter.id || x.id === filter.id)
         ));
-        if (s && update.$set) Object.assign(s, mockClone(update.$set));
+        if (!s) return { modifiedCount: 0 };
+        if (update.$set) Object.assign(s, mockClone(update.$set));
+        return { modifiedCount: 1 };
     }),
     deleteMany: jest.fn(async () => ({ deletedCount: 0 }))
 }));
@@ -253,7 +252,7 @@ function request(method, path, body = null) {
             let data = '';
             res.on('data', chunk => { data += chunk; });
             res.on('end', () => {
-                let parsed = null;
+                let parsed;
                 try { parsed = JSON.parse(data); } catch (_e) { parsed = data; }
                 resolve({ status: res.statusCode, body: parsed });
             });
@@ -273,13 +272,10 @@ function seedBase({ customCatalogs = [], extraRighe = [] } = {}) {
     mockIstantaneeStore.push({
         owner: 'utente-v5',
         profilo: 'p_main',
-        id: 'ist_viva',
-        creataIl: new Date('2026-12-25T10:00:00.000Z'),
+        compilataIl: new Date('2026-12-25T10:00:00.000Z'),
         durataMs: 120,
-        esito: 'ok',
-        errore: null,
         versioni: { artefatto: 'a-v5', ricetta: 'r-v5' },
-        viva: true,
+        ultimoTentativo: { il: new Date('2026-12-25T10:00:00.000Z'), durataMs: 120, esito: 'ok', errore: null },
         righe: [
             {
                 rowId: 'yaca_5ce9573d88_series',
@@ -581,7 +577,7 @@ describe('Ticket 02 — riga.nascondi (12ª op della cura)', () => {
         expect(compile.body.righeMotore.nascoste.map(r => r.rowId)).toContain('yaca_5ce9573d88_series');
         expect(compile.body.righeMotore.aggiunte.map(r => r.rowId)).not.toContain('yaca_5ce9573d88_series');
 
-        const nuovaViva = mockIstantaneeStore.find(s => s.viva);
+        const nuovaViva = mockIstantaneeStore[0];
         expect(righeServibili(nuovaViva).map(r => r.rowId)).not.toContain('yaca_5ce9573d88_series');
 
         // Reversibilità con nascosto: false
@@ -741,7 +737,7 @@ describe('Ticket 04 — titoliDettagli in /rows?dettagli=1 e anime nel contratto
     });
 });
 
-describe('Ticket 05 — Minori: /rows spenta con titoli e /istantanee con stato/origine', () => {
+describe('Ticket 05 — Minori: /rows spenta con titoli; /istantanee non esiste più', () => {
     test('/rows di una riga spenta espone comunque titoli e semiChiavi', async () => {
         seedBase();
         const res = await request('GET', '/api/agent/v1/rows?profileId=p_main');
@@ -752,35 +748,9 @@ describe('Ticket 05 — Minori: /rows spenta con titoli e /istantanee con stato/
         expect(spenta.titoli).toHaveLength(2);
     });
 
-    test('/istantanee espone stato e origine per ogni riga (con fallback se mancanti)', async () => {
+    test('la rotta /istantanee non esiste più: 404 non_trovato (handoff v7)', async () => {
         seedBase();
-        mockIstantaneeStore.push({
-            owner: 'utente-v5',
-            profilo: 'p_main',
-            id: 'ist_vecchia',
-            creataIl: new Date('2026-12-24T10:00:00.000Z'),
-            durataMs: 90,
-            esito: 'ok',
-            viva: false,
-            righe: [{
-                rowId: 'yaca_old_movie',
-                nome: 'Vecchia',
-                ordine: 1,
-                medium: 'movie',
-                semi: [603],
-                titoli: [{ key: 'movie:603', tmdbId: 603, medium: 'movie' }]
-            }]
-        });
-
         const res = await request('GET', '/api/agent/v1/istantanee?profileId=p_main');
-        expect(res.status).toBe(200);
-        const viva = res.body.istantanee.find(i => i.id === 'ist_viva');
-        const spenta = viva.righe.find(r => r.rowId === 'yaca_5ce9573d88_series');
-        expect(spenta.stato).toBe('spenta');
-        expect(spenta.origine).toBe('motore');
-
-        const vecchia = res.body.istantanee.find(i => i.id === 'ist_vecchia');
-        expect(vecchia.righe[0].stato).toBe('accesa');
-        expect(vecchia.righe[0].origine).toBe('motore');
+        expect(res.status).toBe(404);
     });
 });

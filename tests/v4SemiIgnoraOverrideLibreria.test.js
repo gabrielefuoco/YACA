@@ -153,7 +153,7 @@ jest.mock('../src/cura/models/Cura', () => ({
     findOne: jest.fn(() => ({ lean: async () => null }))
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     findOne: jest.fn(() => ({ lean: async () => null })),
     find: jest.fn(() => ({ lean: async () => [] }))
 }));

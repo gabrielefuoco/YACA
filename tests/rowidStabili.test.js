@@ -43,7 +43,7 @@ jest.mock('../src/cura/models/Cura', () => ({
     findOneAndUpdate: jest.fn()
 }));
 
-jest.mock('../src/cura/models/Istantanea', () => ({
+jest.mock('../src/cura/models/HomeCompilata', () => ({
     findOne: jest.fn(),
     find: jest.fn(),
     create: jest.fn(),
@@ -62,7 +62,7 @@ const {
 } = require('../src/cura/istantanea');
 const graphClient = require('../src/clients/graphClient');
 const Cura = require('../src/cura/models/Cura');
-const Istantanea = require('../src/cura/models/Istantanea');
+const HomeCompilata = require('../src/cura/models/HomeCompilata');
 const { compila } = require('../src/cura/compila');
 
 const HASH_SITCOM = 'yaca_c8b205cdc2_series';
@@ -177,10 +177,9 @@ describe('rowId stabili — riconciliazione e migrazione operazioni', () => {
     test('compila migra la cura salvata con il vecchio id e restituisce migrazioniRighe', async () => {
         jest.clearAllMocks();
         const vivaVecchia = {
-            id: 'ist_old',
             owner: 'u1',
             profilo: 'p1',
-            viva: true,
+            compilataIl: new Date('2026-12-01T00:00:00.000Z'),
             righe: [
                 {
                     rowId: 'yaca_1668_series',
@@ -208,11 +207,9 @@ describe('rowId stabili — riconciliazione e migrazione operazioni', () => {
             }))
         });
         Cura.findOneAndUpdate.mockResolvedValue({ versione: 2 });
-        Istantanea.findOne.mockReturnValue({ lean: jest.fn(async () => vivaVecchia) });
-        Istantanea.find.mockReturnValue({ lean: jest.fn(async () => []) });
-        Istantanea.create.mockResolvedValue({});
-        Istantanea.updateOne.mockResolvedValue({});
-        Istantanea.updateMany.mockResolvedValue({});
+        HomeCompilata.findOne.mockReturnValue({ lean: jest.fn(async () => vivaVecchia) });
+        HomeCompilata.create.mockResolvedValue({});
+        HomeCompilata.updateOne.mockResolvedValue({ modifiedCount: 1 });
         graphClient.scaffali.mockResolvedValue({
             versioni: { artefatto: 'art-1', ricetta: 'ric-1' },
             scaffali: [
