@@ -789,6 +789,10 @@ router.delete('/cataloghi-manuali/:id', richiedeSessione, eseguiRottaCatalogoMan
     })
 ));
 
+// Handoff v6: rotte dell'account Stremio (addon, libreria Datastore, sotto-profili).
+// Registrate qui perché condividono `richiedeSessione` e la verifica di proprietà del profilo.
+require('./stremio').registraRotteStremio(router, { profiloDiAccount });
+
 module.exports = router;
 module.exports.agenteAbilitato = agenteAbilitato;
 module.exports.authHandler = authHandler;

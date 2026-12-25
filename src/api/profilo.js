@@ -199,8 +199,9 @@ router.post('/profili/:profileId/duplica', async (req, res) => {
             tipo: req.body?.tipo,
             ereditaSemiDa: req.body?.ereditaSemiDa
         });
+        const cloneStremio = await clonaAddonSulSottoProfiloStremio(req, risultato);
         await propagaAStremio(req, risultato);
-        return res.json(risultato);
+        return res.json(cloneStremio ? { ...risultato, stremioAddon: cloneStremio } : risultato);
     } catch (err) {
         return rispostaErroreDominio(res, err, 'Impossibile duplicare il profilo');
     }
@@ -220,6 +221,55 @@ router.post('/profili/:profileId/attiva', async (req, res) => {
         return rispostaErroreDominio(res, err, 'Impossibile attivare il profilo');
     }
 });
+
+/**
+ * Estensione `duplica` (handoff v6 §3): se `stremioProfiloDestinazione` è indicato e
+ * l'account è Supporters, copia gli addon del sotto-profilo Stremio sorgente (quello
+ * collegato al profilo duplicato, altrimenti il Master) in quello di destinazione e
+ * collega il nuovo profilo YACA a quel sotto-profilo. Su account free o API assente:
+ * `{ supportati: false }`, nessun errore (`stremioAddon` nella risposta).
+ */
+async function clonaAddonSulSottoProfiloStremio(req, risultato) {
+    const destinazione = req.body?.stremioProfiloDestinazione;
+    if (destinazione === undefined || destinazione === null || String(destinazione).trim() === '') return null;
+    try {
+        const account = await accountDi(req.utenteId).catch(() => null);
+        const authKey = account?.apiKeys?.stremio;
+        if (!authKey) return { supportati: false, copiati: 0, motivo: 'nessuna chiave Stremio' };
+
+        const profiliStremio = require('../stremio/profiliStremio');
+        let sorgenteId = null;
+        if (account.addonUuid) {
+            const documento = await documentoAddon(account.addonUuid).catch(() => null);
+            const sorgente = (documento?.profiles || []).find(p => String(p.id) === String(req.params.profileId));
+            sorgenteId = sorgente?.stremioProfiloId ? String(sorgente.stremioProfiloId) : null;
+        }
+        if (!sorgenteId) {
+            const elenco = await profiliStremio.elencaProfili({ userId: req.utenteId, authKey });
+            sorgenteId = elenco.profiloCorrente?.id ? String(elenco.profiloCorrente.id) : null;
+        }
+        if (!sorgenteId) return { supportati: false, copiati: 0, motivo: 'nessun sotto-profilo Stremio sorgente' };
+
+        const esito = await profiliStremio.clonaAddonTraProfili({
+            userId: req.utenteId,
+            authKey,
+            sorgenteStremioProfiloId: sorgenteId,
+            destinazioneStremioProfiloId: String(destinazione).trim(),
+            modalita: req.body?.stremioModalita
+        });
+        if (esito?.supportati) {
+            const { impostaProfiloStremio } = require('../profile/anagrafica');
+            await impostaProfiloStremio({
+                userId: req.utenteId,
+                profileId: risultato.profilo.id,
+                stremioProfiloId: String(destinazione).trim()
+            });
+        }
+        return esito;
+    } catch (err) {
+        return { supportati: false, copiati: 0, motivo: err?.message || 'clone addon non riuscito' };
+    }
+}
 
 /**
  * Propagazione a Stremio (ticket 04): un cambio di manifest scrive la nuova

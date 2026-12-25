@@ -352,6 +352,31 @@ async function duplicaProfilo({ userId, profileId, nome, emoji, tipo, ereditaSem
 }
 
 /**
+ * Collega (o sgancia) un profilo YACA a un sotto-profilo Stremio (handoff v6 §3).
+ * Il valore è un id opaco del sotto-profilo (`null`/vuoto = sgancio, si torna al Master).
+ * Non cambia il manifest: `stremioProfiloId` non entra nell'impronta.
+ */
+async function impostaProfiloStremio({ userId, profileId, stremioProfiloId } = {}) {
+    const { uuid, documento, profili } = await documentoDi(userId);
+    const esistente = profiloDellAccount(profili, profileId);
+    const valore = stremioProfiloId === undefined || stremioProfiloId === null || String(stremioProfiloId).trim() === ''
+        ? null
+        : String(stremioProfiloId).trim().slice(0, 64);
+
+    const profiliDopo = profili.map(p => (
+        String(p.id) === String(esistente.id) ? { ...p, stremioProfiloId: valore } : p
+    ));
+    const esito = await salvaProfili({
+        uuid,
+        documento,
+        profili: profiliDopo,
+        activeProfileId: risolviProfiloAttivo({ addonConfig: documento })
+    });
+    const aggiornato = profiliDopo.find(p => String(p.id) === String(esistente.id));
+    return { ...esito, profilo: vistaProfilo(aggiornato) };
+}
+
+/**
  * Elimina un profilo. L'ultimo non si elimina (400 dichiarato). Se si elimina quello
  * attivo, l'attivo passa al primo rimasto. La storia e il gusto di quel profilo se ne
  * vanno con lui: un profilo che non esiste più non deve lasciare documenti orfani.
@@ -427,5 +452,6 @@ module.exports = {
     rinominaProfilo,
     cambiaTipoProfilo,
     eliminaProfilo,
-    attivaProfilo
+    attivaProfilo,
+    impostaProfiloStremio
 };

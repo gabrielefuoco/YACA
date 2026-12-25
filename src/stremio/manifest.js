@@ -231,6 +231,7 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
 
 module.exports = {
     WATCHLIST_CATALOGS,
+    VERSIONE_MANIFEST,
     buildManifest,
     buildRootManifest,
     resolveCatalogType,

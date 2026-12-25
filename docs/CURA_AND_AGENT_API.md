@@ -1211,6 +1211,86 @@ L'ingest Stremio include inoltre le correzioni:
 
 ---
 
+### 4.17 Account Stremio: addon, libreria Datastore e sotto-profili (handoff v6)
+
+Rotte sotto `/api/agent/v1/stremio/*` (più `PUT /api/agent/v1/profilo/profili/:profileId/stremio`).
+Passano da `richiedeSessione` (Bearer o cookie) e leggono la chiave Stremio **solo**
+dall'account autenticato (`req.utenteId`): nessuna rotta accetta né restituisce `authKey`
+(assente ⇒ `409 stremio_non_collegato`). Parlano con le API non ufficiali di
+`api.strem.io` attraverso un'unica porta ([`src/stremio/accountApi.js`](../src/stremio/accountApi.js)):
+timeout 30 s, retry **solo** su richieste idempotenti (letture), errori di dominio leggibili
+(`502 stremio_credenziale_rifiutata` su 400/401/403 di Stremio, `502 stremio_non_disponibile`
+per rete/timeout, mai con la chiave nel testo).
+
+**Regole comuni ai tre blocchi**
+
+- **Segreti**: `transportUrl`/install URL (token Debrid/Trakt/config) non escono mai dalle
+  risposte; gli addon si espongono come `{ id, nome, versione, host, haConfig, abilitato,
+  ordine, flags }` e le mutazioni si fanno per `id` (`manifest.id`).
+- **Snapshot prima di ogni scrittura**: modello
+  [`StremioSnapshot`](../src/models/StremioSnapshot.js) (`stremiosnapshots`, `tipo` `addon` |
+  `addon-profilo` | `libreria`, `causa`, `creatoIl`, `riepilogo` sanificato, `dati` grezzi
+  ripristinabili mai esposti). Se lo snapshot non si salva, la scrittura non parte.
+- **Shrink guard**: `409 addon_collezione_sospetta` se la nuova collezione azzera gli addon o
+  ne lascia meno di metà (`violaShrinkGuard`); si supera solo con `allowCollectionShrink` /
+  `force: true`. Anche una lettura vuota/corrotta (`addons: null`, 403 transitorio) blocca le
+  scritture (`409 addon_collezione_sospetta`) e fa tornare l'**ultima collezione buona** tenuta
+  in memoria, riprovando a riscriverla su Stremio.
+- **Errori**: formato unico `{ error: { code, message } }`; `404 non_trovato` per id/chiave
+  assenti, `400 richiesta_non_valida` per input non validi, `409` per shrink guard/collezione
+  sospetta/`stremio_non_collegato`, `502` per Stremio.
+
+#### §1 Addon
+
+| Rotta | Effetto |
+|---|---|
+| `GET /stremio/addon` | `{ addon: [sanificati], yaca: { installato, versioneInstallata, versioneUltima, aggiornabile }, collezioneCorrotta?, avviso? }`. Lettura con `update: false`; `addons: null` ⇒ `collezioneCorrotta: true` e lista vuota |
+| `POST /stremio/addon/yaca/installa` e `.../yaca/aggiorna` | installa YACA (manifest costruito **in-process** con `buildManifest`, non scaricato dall'hostname pubblico) o aggiorna il manifest preservando posizione e URL installata → `{ azione: 'installato'\|'aggiornato', versionePrecedente, versione, snapshot }` |
+| `POST /stremio/addon/installa` `{ url?, id?, dryRun? }` | con `url`: valida l'URL (solo http/https, no localhost/IP private, deve finire in `/manifest.json`), scarica e **sanifica** il manifest (campi noti: `id/name/version/types/resources/…`), dedupe per `transportUrl`, `dryRun` ⇒ `{ dryRun: true, anteprima: { id, nome, versione, giaInstallato, azione, host } }`; senza `url` (o `id` di YACA) equivale a installa/aggiorna YACA |
+| `POST /stremio/addon/:id/aggiorna` | ri-scarica il manifest dall'URL installata e aggiorna i metadati preservando posizione/URL → `{ daVersione, aVersione, snapshot }` |
+| `PATCH /stremio/addon/:id` `{ abilitato?, ordine? }` | abilita/disabilita (`flags.disabled`, convenzione non ufficiale: gli altri flag restano) e riordina (intero `0..n-1`) |
+| `DELETE /stremio/addon/:id` `{ force? }` | rimozione con shrink guard e snapshot → `{ rimosso, totalePrima, totaleDopo, snapshot }` |
+| `POST /stremio/addon/collezione-ripara` `{ conferma: true }` | ripara una collezione corrotta (`addons: null`) scrivendo `[]` **solo** se richiesto esplicitamente |
+| `GET /stremio/addon/salute` | per ogni addon: manifest raggiungibile, JSON valido, `versioneRemota`, `aggiornabile` (URL validate contro SSRF) |
+| `POST /stremio/addon/snapshot` `{ causa? }` · `GET /stremio/addon/snapshot?limit=` · `POST /stremio/addon/snapshot/:id/ripristina` | snapshot manuale, elenco sanificato (`dati` assente), ripristino (prima uno snapshot `pre-ripristino:<id>`) |
+
+#### §2 Libreria Stremio (Datastore `libraryItem`)
+
+| Rotta | Effetto |
+|---|---|
+| `GET /stremio/libreria?soloSospetti=1&limit=&offset=&profileId=` | elenco sanificato: `{ totale, totaleAccount, limit, offset, items: [{ _id, chiave, idStremio, type, name, year, state, removed, _ctime, _mtime, tmdbId, medium, fonte, risoluzione, ignorato, visione }] }`. `state`: `removed` \| `watched` (visione completata/marcata) \| `inLibrary`. `risoluzione` riusa [`src/library/diagnostica.js`](../src/library/diagnostica.js) (`doppio-prefisso`, `tipo-incoerente` con `chiaveSuggerita`, `titolo-ambiguo`, `id-non-risolto`, …) più override/ignorati del profilo |
+| `GET /stremio/libreria/diagnostica` | `{ totale, attivi, tombstones, sospetti, orfani, perMotivo }` (`orfani` = item senza identità TMDB risolta) |
+| `GET /stremio/libreria/meta` | `{ mtime, ultimoSync, cambiata }` da `datastoreMeta` + `lastStremioSync` (per evitare riletture complete) |
+| `POST /stremio/libreria/:chiave/correggi` `{ medium?, tmdbId?, profileId?, motivo? }` | scrive l'item corretto con `DatastorePut` (`_id` `tmdb:<id>` coerente, `type`, date ISO valide); se l'id cambia, il vecchio `_id` diventa tombstone con date valide. Aggiorna la mappatura locale (`UserLibraryItem`) se esiste → `{ da, a, stremio: { daId, aId }, snapshot }`. Caso di riferimento: `tv:12477` (*Fourth Reading*) → `movie:12477` (*La tomba delle lucciole*) |
+| `DELETE /stremio/libreria/:chiave` `{ dryRun?, profileId? }` | tombstone `removed: true` con `_ctime`/`_mtime` validi (**mai** delete fisico), soft-delete locale + `ignoraSeme` (`motivo: 'rimosso-da-libreria-stremio'`); `dryRun` ⇒ `{ dryRun: true, anteprima }` senza scritture |
+| `POST /stremio/libreria/ripara` `{ dryRun? }` | ripara date mancanti/corrotte, tombstone senza date, `duration` non valida, `state.season/episode/timeOffset/timeAsPercentage` fuori range; report `{ riparabili, modifiche: [{ id, campi }], nonRiparabili }`, scrittura solo degli item riparati, nessuno snapshot se non c'è nulla da riparare |
+| `POST /stremio/libreria/snapshot` `{ causa? }` · `GET /stremio/libreria/snapshot?limit=` · `POST /stremio/libreria/snapshot/:id/ripristina` | snapshot dell'intera libreria (mai esposto in `dati`), elenco, ripristino (rimette gli item dello snapshot e mette a tombstone quelli aggiunti dopo) |
+
+#### §3 Sotto-profili Stremio (Stremio Supporters, feature-detect)
+
+I sotto-profili server-side sono una feature **Stremio Supporters** (`premium_expire` attivo,
+`premiumPrefs.userProfiles` con più profili): su account free o con il solo «Master Profile» le
+risposte sono `{ supportati: false, profili: [master] }` senza errori e YACA resta sul modello a
+profili YACA. I profili **locali** di Stremio Windows non passano dall'API account e non sono
+raggiungibili. `pin` è solo booleano (`hasPin`): il valore del PIN non esce mai.
+
+| Rotta | Effetto |
+|---|---|
+| `GET /stremio/profili` | `{ supportati, premium, profiloCorrente, profili: [{ id, nome, avatar, pin, èMaster }], collegamenti: [{ profileId, stremioProfiloId }] }` |
+| `GET /stremio/profili/:id/addon` | addon sanificati del sotto-profilo; endpoint non ufficiale assente/forma inattesa ⇒ `{ supportati: false, addon: [], motivo }` (credenziale rifiutata ⇒ `502`) |
+| `PUT /stremio/profili/:id/addon` `{ azione: 'installa'\|'aggiorna'\|'modifica'\|'rimuovi', id?, url?, abilitato?, ordine?, force?, dryRun? }` | stessi guardrail del §1 (manifest validato/sanificato, dedupe, shrink guard, snapshot `addon-profilo` con `scope`) |
+| `PUT /profilo/profili/:profileId/stremio` `{ stremioProfiloId: string \| null }` | collega/sgancia un profilo YACA a un sotto-profilo Stremio (salvato su `AddonConfig.profiles[].stremioProfiloId`, non entra nell'impronta del manifest); id inesistente tra i profili Stremio ⇒ `404 non_trovato` |
+| `POST /api/profilo/profili/:profileId/duplica` `{ …, stremioProfiloDestinazione?, stremioModalita? }` | oltre a `WatchHistory`, se il sotto-profilo di destinazione è indicato e l'account è Supporters copia gli addon del sotto-profilo sorgente (collegato al profilo duplicato o Master; `append` con dedupe, default, o `overwrite`) e collega il nuovo profilo YACA a quel sotto-profilo. Risposta con `stremioAddon: { supportati, copiati, totale, … }` (su account free: `{ supportati: false }`) |
+
+**Da verificare (non inventato)**: `premiumPrefs/getProfilesAddons` e `premiumPrefs/setProfileAddons`
+non sono stati osservati su un account Supporters reale (25/12/2026: account utente non
+Supporters). Il codice li tratta come opzionali: qualunque forma inattesa ricade su
+`supportati: false`. Non è noto nemmeno se `datastoreGet/Put` (`libraryItem`) accetti uno scope
+per sotto-profilo: **non** viene passato alcun parametro non verificato, quindi cronologia e
+libreria Stremio restano a livello account e la separazione per profilo resta quella YACA.
+
+---
+
 ## 5. La forma di `/state`
 
 Forma chiusa dal ticket 09 e implementata in
@@ -1681,6 +1761,9 @@ Nessun artefatto nuovo, nessun sidecar di canali.
 | Scheda meta Tier 1 e cache | [`src/indice/duckDbProvider.js`](../src/indice/duckDbProvider.js), [`src/stremio/meta.js`](../src/stremio/meta.js), [`src/cache/index.js`](../src/cache/index.js) | [`tests/metaTier1Campi.test.js`](../tests/metaTier1Campi.test.js), [`tests/metaCacheNome.test.js`](../tests/metaCacheNome.test.js) |
 | Segnali agente, ignorati/override, libreria, diagnostica, ingest | [`src/library/signals.js`](../src/library/signals.js), [`src/library/diagnostica.js`](../src/library/diagnostica.js), [`src/library/models/ProfileSeedRule.js`](../src/library/models/ProfileSeedRule.js), [`src/library/models/UserLibraryItem.js`](../src/library/models/UserLibraryItem.js), [`src/library/seeds.js`](../src/library/seeds.js), [`src/library/identity.js`](../src/library/identity.js), [`src/library/ingestion/LibrarySyncService.js`](../src/library/ingestion/LibrarySyncService.js), [`src/library/models/WatchHistory.js`](../src/library/models/WatchHistory.js), [`src/library/reader.js`](../src/library/reader.js) | [`tests/agentSegnaliTicket18.test.js`](../tests/agentSegnaliTicket18.test.js), [`tests/tipoDelSemeDichiarato.test.js`](../tests/tipoDelSemeDichiarato.test.js), [`tests/watchHistoryPerMedium.test.js`](../tests/watchHistoryPerMedium.test.js), [`tests/v4SemiIgnoraOverrideLibreria.test.js`](../tests/v4SemiIgnoraOverrideLibreria.test.js), [`tests/v5LibreriaOverrideSospette.test.js`](../tests/v5LibreriaOverrideSospette.test.js) |
 | Profili-persone, duplica, leve | [`src/profile/tipo.js`](../src/profile/tipo.js), [`src/profile/anagrafica.js`](../src/profile/anagrafica.js), [`src/api/profilo.js`](../src/api/profilo.js) | [`tests/anagraficaProfili.test.js`](../tests/anagraficaProfili.test.js), [`tests/v5LibreriaOverrideSospette.test.js`](../tests/v5LibreriaOverrideSospette.test.js) |
+| Account Stremio: addon (§1) | [`src/stremio/accountApi.js`](../src/stremio/accountApi.js), [`src/stremio/gestioneAddon.js`](../src/stremio/gestioneAddon.js), [`src/stremio/snapshotStremio.js`](../src/stremio/snapshotStremio.js), [`src/models/StremioSnapshot.js`](../src/models/StremioSnapshot.js), [`src/api/agent/stremio.js`](../src/api/agent/stremio.js) | [`tests/stremioV6Addon.test.js`](../tests/stremioV6Addon.test.js) |
+| Account Stremio: libreria Datastore (§2) | [`src/stremio/libreriaStremio.js`](../src/stremio/libreriaStremio.js), [`src/api/agent/stremio.js`](../src/api/agent/stremio.js) | [`tests/stremioV6Libreria.test.js`](../tests/stremioV6Libreria.test.js) |
+| Account Stremio: sotto-profili (§3) | [`src/stremio/profiliStremio.js`](../src/stremio/profiliStremio.js), [`src/profile/anagrafica.js`](../src/profile/anagrafica.js) (`impostaProfiloStremio`) | [`tests/stremioV6Profili.test.js`](../tests/stremioV6Profili.test.js) |
 | Anteprima cataloghi (anche spente) e `anime` nelle card | [`src/api/configurazione.js`](../src/api/configurazione.js), [`src/catalog/previewContract.js`](../src/catalog/previewContract.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js), [`tests/shelfLivePreview.test.js`](../tests/shelfLivePreview.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Istantanea servita a Stremio | [`src/pool/istantanea.js`](../src/pool/istantanea.js), [`src/pool/index.js`](../src/pool/index.js), [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js), [`src/stremio/catalogHandler.js`](../src/stremio/catalogHandler.js), [`src/stremio/hybridServing.js`](../src/stremio/hybridServing.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js), [`tests/istantaneaManifestCatalogo.test.js`](../tests/istantaneaManifestCatalogo.test.js) |
 | Chiave cache con istantanea | [`src/cache/shelfKey.js`](../src/cache/shelfKey.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js) |
