@@ -11,6 +11,13 @@ const {
 const { rateLimitedMap } = require('../infra/rateLimiter');
 const { logError } = require('../infra/logger');
 const { tmdbBudget, TMDB_CATEGORIES, MOVIE_DETAILS_TTL_MS, SERIES_FINISHED_TTL_MS, SERIES_ONGOING_TTL_MS } = require('./tmdbBudget');
+const {
+    extractYear,
+    computeSeriesReleaseInfo,
+    computeHasScheduledVideos,
+    computeMetaReleased,
+    computeEpisodeReleased
+} = require('../infra/metaFields');
 
 
 const CacheManager = require('../cache/CacheManager');
@@ -199,12 +206,15 @@ function toStremioMetaItem(tmdbItem, type) {
     const imdbId = (tmdbItem.external_ids && tmdbItem.external_ids.imdb_id) ? tmdbItem.external_ids.imdb_id : null;
     const id = imdbId || `tmdb:${tmdbItem.id}`;
 
-    // Anno e Range Anni per Serie
-    let year = tmdbItem.release_date ? tmdbItem.release_date.split('-')[0] : (tmdbItem.first_air_date ? tmdbItem.first_air_date.split('-')[0] : '');
-    if (type === 'tv' && tmdbItem.status === 'Ended' && tmdbItem.last_air_date) {
-        const endYear = tmdbItem.last_air_date.split('-')[0];
-        if (endYear && endYear !== year) year = `${year}-${endYear}`;
-    }
+    const isSeries = type === 'tv' || type === 'series';
+
+    // Anno e Range Anni per Serie (Q1)
+    const year = isSeries
+        ? computeSeriesReleaseInfo(tmdbItem)
+        : extractYear(tmdbItem.release_date || tmdbItem.first_air_date);
+
+    // Data di prima uscita top-level ISO (Q2)
+    const released = computeMetaReleased(tmdbItem, !isSeries);
 
     // Rilevamento "Al Cinema" (Theatrical)
     let isTheatrical = false;
@@ -231,11 +241,12 @@ function toStremioMetaItem(tmdbItem, type) {
         posterShape: 'poster',
         description: tmdbItem.overview,
         releaseInfo: year,
+        ...(released ? { released } : {}),
         imdbRating: tmdbItem.vote_average ? parseFloat(tmdbItem.vote_average).toFixed(1) : null,
         genre_ids: tmdbItem.genre_ids || (tmdbItem.genres ? tmdbItem.genres.map(g => g.id) : []),
         behaviorHints: type === 'movie'
             ? { defaultVideoId: id }
-            : { hasScheduledVideos: true }
+            : { hasScheduledVideos: computeHasScheduledVideos(tmdbItem) }
     };
 
     // Sintetizza l'ultimo episodio per i badge se disponibile (Series)
@@ -245,7 +256,7 @@ function toStremioMetaItem(tmdbItem, type) {
             id: imdbId ? `${imdbId}:${last.season_number}:${last.episode_number}` : `tmdb:${tmdbItem.id}:${last.season_number}:${last.episode_number}`,
             season: last.season_number,
             episode: last.episode_number,
-            released: last.air_date ? new Date(last.air_date).toISOString() : null
+            released: last.air_date ? computeEpisodeReleased(last.air_date, tmdbItem.origin_country || tmdbItem.production_countries) : null
         }];
     }
 
@@ -268,12 +279,14 @@ function toStremioMetaItem(tmdbItem, type) {
     // Deep Links nativi
     meta.links = [];
 
-    // Trailer e Stream info nativa
+    // Trailer e Stream info nativa (Q7)
     if (tmdbItem.videos?.results) {
-        const trailers = tmdbItem.videos.results
-            .filter(v => v.site === 'YouTube' && v.type === 'Trailer')
-            .map(v => ({ source: v.key, type: 'Trailer' }));
-        if (trailers.length > 0) meta.trailers = trailers;
+        const ytTrailers = tmdbItem.videos.results
+            .filter(v => v.site === 'YouTube' && v.type === 'Trailer' && v.key);
+        if (ytTrailers.length > 0) {
+            meta.trailers = ytTrailers.map(v => ({ source: v.key, type: 'Trailer' }));
+            meta.trailerStreams = ytTrailers.map(v => ({ name: v.name || 'Trailer', ytId: v.key }));
+        }
     }
 
     // Generi
@@ -357,7 +370,7 @@ function toStremioMetaItem(tmdbItem, type) {
  * Usa append_to_response per raggruppare fino a 20 stagioni per chiamata HTTP,
  * riducendo drasticamente il numero di richieste (es. 30 stagioni → 2 chiamate).
  */
-async function fetchTmdbEpisodes(client, tmdbId, totalSeasons, imdbId, originalLanguage = null) {
+async function fetchTmdbEpisodes(client, tmdbId, totalSeasons, imdbId, originalLanguage = null, originCountries = null) {
     // Difesa in profondità: un BigInt (le colonne BIGINT di DuckDB arrivano così in JS)
     // fa esplodere ogni aritmetica con "Cannot convert a BigInt value to a number" e la
     // serie perderebbe tutti gli episodi. Meglio convertirli qui, una volta sola.
@@ -435,7 +448,7 @@ async function fetchTmdbEpisodes(client, tmdbId, totalSeasons, imdbId, originalL
                 return {
                     id: imdbId ? `${imdbId}:${ep.season_number}:${ep.episode_number}` : `tmdb:${tmdbId}:${ep.season_number}:${ep.episode_number}`,
                     title: ep.name || `Episodio ${ep.episode_number}`,
-                    released: ep.air_date ? new Date(ep.air_date).toISOString() : null,
+                    released: ep.air_date ? computeEpisodeReleased(ep.air_date, originCountries) : null,
                     season: ep.season_number,
                     episode: ep.episode_number,
                     overview,
@@ -763,7 +776,8 @@ async function getTmdbMetaDetails(apiKey, id, type, externalRatings = {}, option
             tmdbId,
             data.number_of_seasons,
             meta.id.startsWith('tt') ? meta.id : null,
-            data.original_language || null
+            data.original_language || null,
+            data.origin_country || data.production_countries || null
         );
     }
 

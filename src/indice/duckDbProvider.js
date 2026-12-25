@@ -7,6 +7,14 @@
 
 const { F, S } = require('./filters');
 const { animeMappingStore, normalizeAnimeMarker } = require('../anime');
+const {
+    extractYear,
+    computeSeriesReleaseInfo,
+    computeHasScheduledVideos,
+    computeMetaReleased,
+    buildMetaLinks,
+    deriveTrailerStreams
+} = require('../infra/metaFields');
 // Vocabolario del catalogo, letto pigramente (ciclo indice <-> catalog: vedi decisione 29).
 const kidsVocab = () => require('../catalog/kidsModeFilters');
 
@@ -344,6 +352,10 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
 
     const d = item.release_date || item.first_air_date || item.last_air_date || '';
     const dateStr = d instanceof Date ? d.toISOString() : String(d);
+    const releaseInfo = isMovie
+        ? (extractYear(item.release_date) || (dateStr ? dateStr.substring(0, 4) : null))
+        : (computeSeriesReleaseInfo(item) || (dateStr ? dateStr.substring(0, 4) : null));
+    const released = computeMetaReleased(item, isMovie);
 
     const meta = {
         id: `tmdb:${item.id}`,
@@ -359,7 +371,8 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
         posterShape: 'poster',
         background,
         description: item.overview || '',
-        releaseInfo: dateStr ? dateStr.substring(0, 4) : null,
+        releaseInfo,
+        ...(released ? { released } : {}),
         imdbRating: voteAverage ? voteAverage.toFixed(1) : undefined,
         popularity: sanitizeBigInt(item.popularity) || 0,
         genres: parsedGenres.map(g => g.name || g),
@@ -368,6 +381,27 @@ function mapDuckDbRowToMeta(item, isMovie = true) {
         keywords: parsedKeywords,
         rawTMDB
     };
+
+    // Deep link Tier-1 calcolati in modo pigro: evita JSON.parse extra sulle card di catalogo
+    // (`sanitizeCatalogMeta` legge `item.links` solo quando `isMetaDetail` è attivo).
+    defineLazyProp(meta, 'links', () => {
+        const cast = parseJsonField(item.cast, []);
+        const directors = parseJsonField(item.directors, []);
+        const writers = parseJsonField(item.writers, []);
+        const createdBy = parseJsonField(item.created_by, []);
+        const networks = parseJsonField(item.networks, []);
+        return buildMetaLinks({
+            genres: parsedGenres,
+            cast,
+            directors,
+            writers,
+            created_by: createdBy,
+            keywords: parsedKeywords,
+            networks,
+            collection_name: item.collection_name,
+            imdb_id: item.imdb_id
+        }, isMovie);
+    });
 
     // Ticket 13: inoltriamo il tipo ('movie' o 'tv') per isolare il namespace dello store anime
     normalizeAnimeMarker(meta, {
@@ -428,7 +462,11 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
         let parsedProvidersUS = null;
         let parsedCast = [];
         let parsedCrew = [];
+        let parsedDirectors = [];
+        let parsedWriters = [];
         let parsedKeywords = [];
+        let parsedCreatedBy = [];
+        let parsedNetworks = [];
         
         try { if (item.genres) parsedGenres = typeof item.genres === 'string' ? JSON.parse(item.genres) : item.genres; } catch(e){}
         try { if (item.watch_providers_it) parsedProvidersIT = typeof item.watch_providers_it === 'string' ? JSON.parse(item.watch_providers_it) : item.watch_providers_it; } catch(e){}
@@ -437,16 +475,20 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
         try { 
             if (item.directors) {
                 const dirs = typeof item.directors === 'string' ? JSON.parse(item.directors) : item.directors;
-                parsedCrew.push(...dirs.map(d => ({ ...d, job: d.job || 'Director' })));
+                parsedDirectors = Array.isArray(dirs) ? dirs : [];
+                parsedCrew.push(...parsedDirectors.map(d => ({ ...d, job: d.job || 'Director' })));
             }
         } catch(e){}
         try { 
             if (item.writers) {
                 const wrs = typeof item.writers === 'string' ? JSON.parse(item.writers) : item.writers;
-                parsedCrew.push(...wrs.map(w => ({ ...w, job: w.job || 'Writer' })));
+                parsedWriters = Array.isArray(wrs) ? wrs : [];
+                parsedCrew.push(...parsedWriters.map(w => ({ ...w, job: w.job || 'Writer' })));
             }
         } catch(e){}
         try { if (item.keywords) parsedKeywords = typeof item.keywords === 'string' ? JSON.parse(item.keywords) : item.keywords; } catch(e){}
+        try { if (item.created_by) parsedCreatedBy = typeof item.created_by === 'string' ? JSON.parse(item.created_by) : item.created_by; } catch (_e) {}
+        try { if (item.networks) parsedNetworks = typeof item.networks === 'string' ? JSON.parse(item.networks) : item.networks; } catch (_e) {}
 
         const voteCount = sanitizeBigInt(item.vote_count) || 0;
         const voteAverage = item.vote_average !== null && item.vote_average !== undefined ? Number(item.vote_average) : undefined;
@@ -480,18 +522,33 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
 
         const d = item.release_date || item.first_air_date || item.last_air_date || '';
         const dateStr = d instanceof Date ? d.toISOString() : String(d || '');
+        const releaseInfo = isMovie
+            ? dateStr.substring(0, 4)
+            : (computeSeriesReleaseInfo(item) || dateStr.substring(0, 4));
+        const released = computeMetaReleased(item, isMovie);
 
         const genres = parsedGenres
             .map(g => (g && typeof g === 'object' ? (g.name || g.id) : g))
             .filter(Boolean);
         // DuckDB restituisce le colonne numeriche come BigInt: normalizziamo prima del confronto.
         const runtimeMin = sanitizeBigInt(item.runtime);
-        // Per le serie `runtime` è omesso (nel parquet è la durata singolo episodio/film);
-        // per i film usiamo la stessa forma `${min}m` del ramo TMDB API (`metaRuntime`).
-        const runtime = isMovie && runtimeMin > 0 ? `${runtimeMin}m` : undefined;
+        // Nel parquet `runtime` esiste anche per le serie (durata episodio, Q6).
+        const runtime = runtimeMin > 0 ? `${runtimeMin}m` : undefined;
         const trailers = item.trailer_key
             ? [{ source: item.trailer_key, type: 'Trailer' }]
             : undefined;
+        const trailerStreams = deriveTrailerStreams(trailers);
+        const links = buildMetaLinks({
+            genres: parsedGenres,
+            cast: parsedCast,
+            directors: parsedDirectors,
+            writers: parsedWriters,
+            created_by: parsedCreatedBy,
+            keywords: parsedKeywords,
+            networks: parsedNetworks,
+            collection_name: item.collection_name,
+            imdb_id: item.imdb_id
+        }, isMovie);
 
         const metaObj = {
             id: `tmdb:${item.id}`,
@@ -503,14 +560,19 @@ async function getDuckDbMetaDetails(tmdbId, type = 'movie') {
             posterShape: 'poster',
             background,
             description: item.overview || '',
-            releaseInfo: dateStr.substring(0, 4),
+            releaseInfo,
+            ...(released ? { released } : {}),
             imdbRating: item.vote_average ? Number(item.vote_average).toFixed(1) : undefined,
             popularity: sanitizeBigInt(item.popularity) || 0,
             genre_ids: parsedGenres.map(g => (g && typeof g === 'object' ? g.id : g)),
             genres,
             ...(runtime ? { runtime } : {}),
             ...(trailers ? { trailers } : {}),
-            behaviorHints: isMovie ? { defaultVideoId: item.imdb_id || `tmdb:${item.id}` } : { hasScheduledVideos: true },
+            ...(trailerStreams ? { trailerStreams } : {}),
+            ...(links ? { links } : {}),
+            behaviorHints: isMovie
+                ? { defaultVideoId: item.imdb_id || `tmdb:${item.id}` }
+                : { hasScheduledVideos: computeHasScheduledVideos(item) },
             rawTMDB
         };
 
