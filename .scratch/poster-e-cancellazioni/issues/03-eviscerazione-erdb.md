@@ -24,7 +24,8 @@ script. Decisione Q14 in [`../decisioni.md`](../decisioni.md).
    (il font aveva quell'unico uso).
 4. **`src/api/stremio.js`**: rotta legacy `/images/poster/:type/:id/:episode[/:cacheBuster]` e
    `urlPosterDaRottaLegacy`.
-5. **`scripts/erdb-builder/`** e **`scripts/push-diff-in-coda.js`**.
+5. **`scripts/erdb-builder/`**. *Attenzione: `scripts/push-diff-in-coda.js` **resta** — dal ticket 02 è stato riconvertito a invalidare la cache Redis dei cataloghi al posto della coda poster (non dipende più da `src/posters`).*
+5b. **Export legacy in `src/stremio/formatters/StremioFormatter.js`** (lasciati dal ticket 01 per questo ticket): `getErdbId`, `urlPosterComposto`, `urlPosterDaRottaLegacy`, gli import `posterFileName` (da `../../posters/erdb/build`) e `BADGE_IMG_VERSION` (da `./posterBadgeVersion`).
 6. **`ops/yaca-poster-eventi.{service,timer}`** e **`ops/yaca-poster-gc.{service,timer}`**;
    in `ops/server.env.example` via `ERDB_CONFIG`, `ERDB_LOCAL_BASE`, `ERDB_CACHE_DIR`; via il
    flag legacy `hasGlobalErdb` da `index.js`, `src/api/profilo.js`, `src/api/configurazione.js`.
