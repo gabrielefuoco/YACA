@@ -276,8 +276,9 @@ function deriva(descrizione) {
  * Legge una risorsa dalla cache a partire dalla sua descrizione.
  * 
  * Se viene fornito `costruttore`, in caso di miss lo esegue per calcolare il valore fresco e
- * memorizzarlo. Non c'è stale-while-revalidate: una voce scaduta è un miss.
- * Se `costruttore` non è una funzione, restituisce l'oggetto { value, status, chiave, ttl }.
+ * memorizzarlo (in caso di errore del costruttore, serve l'eventuale copia stale se ancora in finestra).
+ * Se `costruttore` non è una funzione, restituisce l'oggetto { value, status, chiave, ttl }
+ * (e `staleValue` quando `options.includeStale` è true ed esiste una copia scaduta valida).
  *
  * @param {object} descrizione
  * @param {Function} [costruttore]
@@ -291,8 +292,14 @@ async function leggi(descrizione, costruttore, options = {}) {
 
     // Se non è fornito un costruttore, restituisce lo stato della cache { value, status }
     if (typeof costruttore !== 'function') {
-        const { value, status } = await instance.getWithStatus(chiave);
-        return { value, status, chiave, ttl };
+        const res = options.includeStale
+            ? await instance.getWithStatus(chiave, { includeStale: true })
+            : await instance.getWithStatus(chiave);
+        const out = { value: res.value, status: res.status, chiave, ttl };
+        if (options.includeStale && res.staleValue !== undefined) {
+            out.staleValue = res.staleValue;
+        }
+        return out;
     }
 
     // Se è fornito un costruttore, delega a getOrFetch dell'istanza
@@ -331,11 +338,29 @@ async function cancella(descrizione, options = {}) {
     return { chiave: derived.chiave };
 }
 
+/**
+ * Associa una chiave di catalogo cacheata all'account per permettere invalidazione mirata (Q24).
+ */
+async function registraChiaveCatalogoUtente(userId, chiave, ttlMs = null) {
+    if (!userId || !chiave) return;
+    await cacheInstances.catalogRequestCache.trackKeyForUser(userId, chiave, ttlMs);
+}
+
+/**
+ * Invalida tutte le pagine di catalogo in cache associate all'account (Q24).
+ */
+async function invalidaCataloghiUtente(userId) {
+    if (!userId) return 0;
+    return cacheInstances.catalogRequestCache.invalidateUserKeys(userId);
+}
+
 module.exports = {
     leggi,
     scrivi,
     cancella,
     deriva,
+    registraChiaveCatalogoUtente,
+    invalidaCataloghiUtente,
     finalMetaCache,
     CacheManager,
     cacheInstances,

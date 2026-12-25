@@ -1,6 +1,7 @@
 const UserConfig = require('../../models/UserConfig');
 const { validateAuth, validateKeys, sanitizeCustomCatalogs } = require('./validators');
 const { normalizeArtConfig } = require('../../stremio/artPatterns');
+const cache = require('../../cache');
 // La validazione di DOMINIO delle definizioni di catalogo (decisione 23: il catalogo possiede
 // tipo + validazione + derivazioni). Fino al 18/10/2026 esisteva e non la chiamava nessuno: una
 // definizione con un filtro che la fonte non sa servire veniva accettata e falliva DOPO, al
@@ -154,6 +155,20 @@ module.exports = async (req, res) => {
 
         // saveUser now handles both UserAccount + AddonConfig (Two-Table Split)
         const userDoc = await UserConfig.saveUser(updateData);
+
+        // Q24: salvare una config arte diversa invalida le pagine di catalogo in cache dell'account
+        // senza inserire hash dei pattern nella chiave di cache.
+        if (updateData.artConfig !== undefined) {
+            const prevArt = JSON.stringify(normalizeArtConfig(existingUser?.artConfig));
+            const nextArt = JSON.stringify(normalizeArtConfig(userDoc?.artConfig || updateData.artConfig));
+            if (prevArt !== nextArt && typeof cache.invalidaCataloghiUtente === 'function') {
+                try {
+                    await cache.invalidaCataloghiUtente(userDoc.userId);
+                } catch (invErr) {
+                    console.error('[Configure] Errore invalidazione cache cataloghi utente:', invErr.message);
+                }
+            }
+        }
 
         // UserList cleanup removed because UserList model is deleted
 
