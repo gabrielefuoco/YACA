@@ -69,24 +69,26 @@ const esegui = (metas, itaSnapshot, { baseId, catalogMeta = {}, type = 'movie' }
     });
 
 describe('badge ITA sui titoli non-anime (ticket 15)', () => {
-    test('un FILM doppiato in un catalogo normale esce col poster _ITA', async () => {
+    test('un FILM doppiato in un catalogo normale esce col nome · ITA e poster TMDB', async () => {
         const out = await esegui(
             [card('tmdb:238', 'movie', 'Il Padrino')],
             snapshot([['movie:238', true]]),
             { baseId: 'preset_top_rated_movies' }
         );
         expect(out.metas[0]._itaBadge).toBe(true);
-        expect(out.metas[0].poster).toBe(`${HOST_URL}/erdb-poster/tmdb-movie-238-e5611aea_ITA.jpg`);
+        expect(out.metas[0].name).toBe('Il Padrino · ITA');
+        expect(out.metas[0].poster).toBe('https://image.tmdb.org/t/p/w500/238.jpg');
     });
 
-    test('una SERIE doppiata in un catalogo normale esce col poster _ITA', async () => {
+    test('una SERIE doppiata in un catalogo normale esce col nome · ITA e poster TMDB', async () => {
         const out = await esegui(
             [card('tmdb:1396', 'series', 'Breaking Bad')],
             snapshot([['tv:1396', true]]),
             { baseId: 'preset_top_rated_series', type: 'series' }
         );
         expect(out.metas[0]._itaBadge).toBe(true);
-        expect(out.metas[0].poster).toBe(`${HOST_URL}/erdb-poster/tmdb-tv-1396-fbbcf456_ITA.jpg`);
+        expect(out.metas[0].name).toBe('Breaking Bad · ITA');
+        expect(out.metas[0].poster).toBe('https://image.tmdb.org/t/p/w500/1396.jpg');
     });
 
     test('un titolo NON doppiato resta col poster di TMDB (nessun badge)', async () => {
@@ -108,7 +110,8 @@ describe('badge ITA sui titoli non-anime (ticket 15)', () => {
             { baseId: 'preset_new_series_eps', type: 'series' }
         );
         expect(out.metas[0]._itaBadge).toBe(true);
-        expect(out.metas[0].poster).toMatch(/_ITA\.jpg$|\/images\/poster\//);
+        expect(out.metas[0].name).toBe('Breaking Bad · ITA');
+        expect(out.metas[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('la card non doppiata non viene toccata nemmeno se la cache ha il file _ITA', async () => {

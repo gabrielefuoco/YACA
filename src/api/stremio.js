@@ -164,19 +164,17 @@ router.get(['/:userHandle/meta/:type/:id.json', '/:userHandle/:configVersion/met
             const { sanitizeCatalogMeta } = require('../stremio/formatters/StremioFormatter');
             const hostUrl = req.context?.hostUrl || `${req.protocol}://${req.get('host')}`;
             
-            // Apply ERDB styling to meta response
-            response.meta = sanitizeCatalogMeta(response.meta, {
-                shouldApplyEpisodeBadge: false, // Do not badge the poster in detail view
-                isLandscapeEnabled: false, // Poster remains portrait
-                userConfig,
-                hostUrl,
-                isMetaDetail: true,
-                // SOLO per il poster: i file in cache dei titoli doppiati hanno il suffisso `_ITA`
-                // e senza questo la scheda li cercerebbe senza suffisso, non li troverebbe e
-                // resterebbe sul poster di TMDB. Non imposta alcun badge: sulla scheda non
-                // compare niente di nuovo, cambia solo il poster. Stessa lettura dei cataloghi.
-                itaCacheBadge: await isMetaDubbed(response.meta, type)
-            });
+            // Risolvi arte via URL pattern globale (Q15) e marca eventuale doppiaggio ITA nel nome (Q19).
+            const dubbed = await isMetaDubbed(response.meta, type);
+            response.meta = sanitizeCatalogMeta(
+                { ...response.meta, _itaBadge: dubbed },
+                {
+                    isLandscapeEnabled: false,
+                    userConfig,
+                    hostUrl,
+                    isMetaDetail: true
+                }
+            );
         }
 
         const serieSenzaMetaOEpisodi = type === 'series'

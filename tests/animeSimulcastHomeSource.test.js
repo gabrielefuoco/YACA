@@ -155,7 +155,8 @@ describe('La fonte è la home: dentro le due settimane entra, con EP n', () => {
         const { cards } = await catalogoDa(items);
 
         expect(cards).toHaveLength(1);
-        expect(cards[0].poster).toContain('EP%205');
+        // Decisione aperta EP 12 / ITA 8: nessun badge disegnato sul poster con ERDB spento.
+        expect(cards[0].poster).not.toContain('/erdb-poster/');
         // Nessun clone ITA: la home non ha visto un doppiaggio per quell'anime.
         expect(cards.filter((c) => String(c.id).endsWith('_ita_offset'))).toHaveLength(0);
     });
@@ -169,12 +170,9 @@ describe('La fonte è la home: dentro le due settimane entra, con EP n', () => {
 
         expect(cards).toHaveLength(3);
         const perId = new Map(cards.map((c) => [c.id, c]));
-        // Il titolo con il sub in finestra: EP dalla home.
-        expect(perId.get('tmdb:901001').poster).toContain('EP%207');
-        // Il titolo doppiato: la card base resta nuda (la home non ha visto un sub per lui)
-        // e il clone porta l'ITA. Sparire del tutto sarebbe un titolo perso.
+        expect(perId.get('tmdb:901001').poster).not.toContain('/erdb-poster/');
         expect(perId.get('tmdb:901002').poster).not.toContain('EP%20');
-        expect(perId.get('tmdb:901002_ita_offset').poster).toContain('ITA%203');
+        expect(perId.get('tmdb:901002_ita_offset').poster).not.toContain('/erdb-poster/');
     });
 
     test('solo doppiato in finestra -> card nuda + clone ITA', async () => {
@@ -185,7 +183,7 @@ describe('La fonte è la home: dentro le due settimane entra, con EP n', () => {
         expect(cards[0].id).toBe('tmdb:901003');
         expect(cards[0].poster).not.toContain('EP%20');
         expect(cards[1].id).toBe('tmdb:901003_ita_offset');
-        expect(cards[1].poster).toContain('ITA%204');
+        expect(cards[1].poster).not.toContain('/erdb-poster/');
     });
 
     test('item fuori finestra -> non entra', async () => {
@@ -199,7 +197,7 @@ describe('La fonte è la home: dentro le due settimane entra, con EP n', () => {
         // Non è nemmeno un documento: la fonte non lo dichiara, quindi non lo scriviamo.
         expect(documenti.map((d) => d._id)).toEqual(['901012']);
         expect(cards.map((c) => c.id)).toEqual(['tmdb:901012']);
-        expect(cards[0].poster).toContain('EP%209');
+        expect(cards[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('lo stesso anime con due episodi in finestra -> UNA card, la più recente', async () => {
@@ -214,7 +212,7 @@ describe('La fonte è la home: dentro le due settimane entra, con EP n', () => {
         expect(documenti[0].homeReleases.sub.episode).toBe(5);
         expect(cards).toHaveLength(1);
         expect(cards[0].id).toBe('tmdb:901020');
-        expect(cards[0].poster).toContain('EP%205');
+        expect(cards[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('sub e doppiato dello stesso titolo restano due canali sulla stessa card', async () => {
@@ -327,7 +325,7 @@ describe('Il documento viaggia con la card (il meccanimo del ticket precedente r
 
         expect(cards.map((c) => c.id)).toEqual(['tmdb:901070', 'tmdb:901070_ita_offset']);
         expect(JSON.stringify(cards)).not.toContain('_airingDocTmdbId');
-        expect(cards[0].poster).toContain('EP%208');
-        expect(cards[1].poster).toContain('ITA%203');
+        expect(cards[0].poster).not.toContain('/erdb-poster/');
+        expect(cards[1].poster).not.toContain('/erdb-poster/');
     });
 });

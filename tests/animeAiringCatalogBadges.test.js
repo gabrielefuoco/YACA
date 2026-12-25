@@ -380,12 +380,11 @@ describe('Badge sub/ITA dal documento di stato', () => {
         const [sub, dub] = result.metas;
 
         expect(sub.id).toBe('kitsu:48269');
-        expect(sub.poster).toContain('EP%2012');
-        expect(sub.poster).not.toContain('ITA');
+        // Decisione aperta EP 12 / ITA 8: nessun badge disegnato sul poster con ERDB spento.
+        expect(sub.poster).not.toContain('/erdb-poster/');
 
         expect(dub.id).toBe('kitsu:48269_ita_offset');
-        expect(dub.poster).toContain('ITA%208');
-        expect(dub.poster).not.toContain('EP%20');
+        expect(dub.poster).not.toContain('/erdb-poster/');
 
         // Entrambe le card puntano allo stesso `kitsu:{id}` sotto il suffisso di presentazione.
         expect(dub.id.replace('_ita_offset', '')).toBe(sub.id);
@@ -440,9 +439,9 @@ describe('Badge sub/ITA dal documento di stato', () => {
 
         expect(result.metas).toHaveLength(2);
         expect(result.metas[0].id).toBe('kitsu:11209');
-        expect(result.metas[0].poster).toContain('EP%2018');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
         expect(result.metas[1].id).toBe('kitsu:50427');
-        expect(result.metas[1].poster).toContain('EP%2012');
+        expect(result.metas[1].poster).not.toContain('/erdb-poster/');
         expect(mappingStore.resolveTmdbFromKitsu).toHaveBeenCalledWith('11209');
         expect(mappingStore.resolveTmdbFromKitsu).toHaveBeenCalledWith('50427');
     });
@@ -461,8 +460,8 @@ describe('Badge sub/ITA dal documento di stato', () => {
         // dichiarato", è "la home ha visto un doppiato uscito nelle ultime due settimane".
         expect(result.metas).toHaveLength(1);
         expect(result.metas[0].id).toBe('kitsu:222');
-        expect(result.metas[0].poster).toContain('EP%2020');
-        expect(result.metas[0].poster).not.toContain('ITA');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
+        expect(result.metas[0].name).not.toContain('· ITA');
     });
 
     test('la home ha visto solo il doppiato: card base nuda + clone ITA 3', async () => {
@@ -481,7 +480,7 @@ describe('Badge sub/ITA dal documento di stato', () => {
         expect(result.metas[0].id).toBe('kitsu:444');
         expect(result.metas[0].poster).toBe(metas[0].poster);
         expect(result.metas[1].id).toBe('kitsu:444_ita_offset');
-        expect(result.metas[1].poster).toContain('ITA%203');
+        expect(result.metas[1].poster).not.toContain('/erdb-poster/');
     });
 
     test('serie senza stato: card servita senza badge, nessuna eccezione', async () => {
@@ -550,25 +549,24 @@ describe('Badge sub/ITA dal documento di stato', () => {
 
         const sub = pass2.metas.find((m) => m.id === 'kitsu:48269');
         const dub = pass2.metas.find((m) => m.id === 'kitsu:48269_ita_offset');
-        expect(sub.poster).toContain('EP%2012');
-        // Un solo livello di proxy immagine erdb-poster, non due annidati.
-        expect(sub.poster.match(/\/erdb-poster\//g)).toHaveLength(1);
-        expect(dub.poster.match(/\/erdb-poster\//g)).toHaveLength(1);
+        // Decisione aperta EP 12 / ITA 8: nessun proxy /erdb-poster/ né /images/poster/.
+        expect(sub.poster).not.toContain('/erdb-poster/');
+        expect(dub.poster).not.toContain('/erdb-poster/');
         expect(sub.poster).not.toContain('/images/poster/');
         expect(dub.poster).not.toContain('/images/poster/');
     });
 
-    test('per gli altri cataloghi il badge TMDB resta invariato', () => {
+    test('per gli altri cataloghi nessun badge TMDB viene disegnato sul poster', () => {
         const tmdbItem = {
             ...item('tmdb:123', 'Serie Normale'),
             rawTMDB: { next_episode_to_air: { season_number: 2, episode_number: 5 } }
         };
         const formatted = sanitizeCatalogMeta(tmdbItem, {
-            shouldApplyEpisodeBadge: true,
             isLandscapeEnabled: false,
             userConfig: USER_CONFIG,
             hostUrl: HOST
         });
-        expect(formatted.poster).toContain('S2%20E5');
+        expect(formatted.poster).toBe(tmdbItem.poster);
+        expect(formatted.poster).not.toContain('S2%20E5');
     });
 });

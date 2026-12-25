@@ -175,8 +175,9 @@ describe('Identità anime e badge fuori dal catalogo novità', () => {
 
             expect(sub).toBeDefined();
             expect(dub).toBeDefined();
-            expect(sub.poster).toContain('EP%2012');
-            expect(dub.poster).toContain('ITA%208');
+            // Decisione aperta sul badge EP 12 / ITA 8: nessun badge disegnato sul poster con ERDB spento.
+            expect(sub.poster).not.toContain('/erdb-poster/');
+            expect(dub.poster).not.toContain('/erdb-poster/');
         });
     });
 });

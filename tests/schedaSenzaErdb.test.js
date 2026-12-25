@@ -116,16 +116,17 @@ function senzaErdbESenzaChiave(meta) {
     expect(json).not.toContain('tmdbKey');
 }
 
-describe('Scheda: il poster viene dalla cache locale quando il file c\'è', () => {
-    test('titolo in cache: URL statico col nome esatto, niente ERDB', () => {
+describe('Scheda: senza pattern configurato il poster resta TMDB (niente /erdb-poster)', () => {
+    test('titolo senza pattern: poster TMDB, niente ERDB', () => {
         const meta = sanitizeCatalogMeta(schedaSerie(), OPZIONI_SCHEDA);
-        expect(meta.poster).toBe(`${HOST}/erdb-poster/${FILE_IN_CACHE}`);
+        expect(meta.poster).toBe(RAW_POSTER);
+        expect(meta.poster).not.toContain('/erdb-poster/');
         senzaErdbESenzaChiave(meta);
     });
 
-    test('la cache è nostra: serve il file anche senza ERDB configurato', () => {
+    test('senza userConfig: poster TMDB', () => {
         const meta = sanitizeCatalogMeta(schedaSerie(), { ...OPZIONI_SCHEDA, userConfig: undefined });
-        expect(meta.poster).toBe(`${HOST}/erdb-poster/${FILE_IN_CACHE}`);
+        expect(meta.poster).toBe(RAW_POSTER);
     });
 
     test('titolo NON in cache: poster di TMDB, nessuna hop, nessuna chiave', () => {

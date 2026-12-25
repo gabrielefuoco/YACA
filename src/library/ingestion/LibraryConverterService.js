@@ -221,14 +221,12 @@ class LibraryConverterService {
                             posterShape: 'poster',
                             background: tmdbData?.backdrop_path ? `https://image.tmdb.org/t/p/original${tmdbData.backdrop_path}` : item.background,
                             releaseInfo: (tmdbData?.release_date || tmdbData?.first_air_date || item.year || '').split('-')[0],
-                            _itaBadge: true, // Force Italian badge
                             rawTMDB: tmdbData // Pass to formatter
                         };
 
                         const sanitizeOptions = {
                             userConfig,
-                            hostUrl: hostUrl || process.env.BASE_URL || 'http://localhost:7000',
-                            shouldApplyEpisodeBadge: false
+                            hostUrl: hostUrl || process.env.BASE_URL || 'http://localhost:7000'
                         };
 
                         meta = sanitizeCatalogMeta(meta, sanitizeOptions);
