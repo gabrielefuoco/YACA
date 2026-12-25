@@ -22,6 +22,7 @@ const rigaSchema = new mongoose.Schema({
     ordine: { type: Number, default: 0 },
     origine: { type: String, enum: ['motore', 'agente'], default: 'motore' },
     stato: { type: String, enum: ['accesa', 'spenta'], default: 'accesa' },
+    nascosta: { type: Boolean, default: false },
     medium: { type: String, default: 'movie' },
     semi: { type: [Number], default: [] },
     // Chiavi di canone (`movie:603`, `tv:1399`) allineate a `semi`: servizio interno delle macro.

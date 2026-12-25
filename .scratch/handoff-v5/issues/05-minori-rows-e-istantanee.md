@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by:
 
@@ -22,3 +22,9 @@ Servono al client per il fallback senza poster e per ripristini mirati. Specific
 ## Cosa NON deve uscire
 
 - Nessun `docs/` (ticket 06). Non toccare `src/library/`, `services/graph/`.
+
+## Esito
+
+- Confermato con test che `GET /api/agent/v1/rows` di una riga con `stato: 'spenta'` espone comunque `titoli` e `semiChiavi` (e `semiDettagli`/`titoliDettagli` con `dettagli=1`).
+- `GET /api/agent/v1/istantanee` (`elencaIstantanee` in `src/cura/compila.js`): ogni riga porta `stato` (`'spenta' | 'accesa'`, default `'accesa'`) e `origine` (default `'motore'`).
+- Test in `tests/v5RigheEAnteprima.test.js`.

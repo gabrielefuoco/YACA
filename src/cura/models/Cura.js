@@ -28,6 +28,9 @@ const curaSchema = new mongoose.Schema({
     storico: { type: [mongoose.Schema.Types.Mixed], default: [] },
     // La lista chiusa di operazioni (ticket 12), già validata e normalizzata.
     operazioni: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    // Righe del motore nascoste dall'utente (handoff v5, `riga.nascondi`): persistite per
+    // sopravvivere a ricompilazioni, riavvii e PATCH; reversibili con `nascosto: false` o `cura.svuota`.
+    nascoste: { type: [String], default: [] },
     aggiornataIl: { type: Date, default: null }
 }, {
     collection: 'cure',

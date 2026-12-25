@@ -60,7 +60,7 @@ function righeServibili(istantanea) {
     return righe
         .map((riga, idx) => ({ riga, idx }))
         .filter(({ riga }) => riga && typeof riga === 'object')
-        .filter(({ riga }) => riga.stato !== 'spenta')
+        .filter(({ riga }) => riga.stato !== 'spenta' && !riga.nascosta)
         .filter(({ riga }) => Array.isArray(riga.titoli) && riga.titoli.length > 0)
         .sort((a, b) => {
             const oa = Number(a.riga.ordine);

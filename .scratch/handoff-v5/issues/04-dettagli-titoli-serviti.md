@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by:
 
@@ -31,3 +31,11 @@ controllare solo i semi. Specifica: [`../handoff-v5.md`](../handoff-v5.md) §3.
 
 - Nessun `docs/` (ticket 06). Non toccare `src/library/`, `services/graph/`.
 - Non aggiungere chiamate TMDB: solo indice/cache esistenti.
+
+## Esito
+
+- `GET /api/agent/v1/rows?dettagli=1` (`src/cura/letture.js`): raccoglie in un'unica passata le chiavi di `semiChiavi` e dei `titoli` (tramite `chiaveTitolo` in `src/cura/istantanea.js`) e chiama `leggiMetaSemiBatch` una sola volta per tutte le righe.
+- Ogni riga espone `titoliTotale` e `titoliDettagli: [{ chiave, tmdbId, medium, titolo, anno, generi, voto, anime }]` per tutti i titoli salvati nella riga dell'istantanea (già capped dal limite di compilazione). Un titolo senza chiave valida produce una voce con campi `null`, `generi: []`, `anime: false` e `titolo` preso dal titolo stesso, senza errori.
+- Senza `dettagli=1`: `semiDettagli`, `titoliDettagli` e `titoliTotale` non vengono aggiunti.
+- `POST /api/configurazione/anteprima` e `formatPreviewResponse` (`src/catalog/previewContract.js`): tutte le card espongono `anime: boolean` (ricavato da `leggiMetaSemiBatch` / flag `anime`/`is_anime`).
+- Test in `tests/v5RigheEAnteprima.test.js`.

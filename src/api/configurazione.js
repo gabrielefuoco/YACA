@@ -10,7 +10,7 @@ const configureRoute = require('./configure/index');
 const { getPresets } = require('../catalog/presets');
 const { getCatalogKind } = require('../catalog/catalogKind');
 const { getHeroUiGroups } = require('../catalog/registry');
-const { formatPreviewResponse } = require('../catalog/previewContract');
+const { formatPreviewResponse, PREVIEW_CAP } = require('../catalog/previewContract');
 const { catalogHandler } = require('../stremio');
 const { createTmdbClient } = require('../clients/tmdb');
 const { sanitizeString } = require('../infra/helpers');
@@ -18,6 +18,120 @@ const { sanitizeString } = require('../infra/helpers');
 
 const MAX_PROMPT_LENGTH = 500;
 const MAX_PREVIEW_CATALOG_NAME_LENGTH = 50;
+
+/**
+ * Ricava una chiave canonica `movie:<id>` / `tv:<id>` da una card/titolo (Stremio meta o
+ * voce salvata nell'istantanea), oppure `null` se non ha un tmdbId numerico valido.
+ */
+function chiaveCanonicoDaItem(item, tipoFallback = 'movie') {
+    if (!item || typeof item !== 'object') return null;
+    if (typeof item.key === 'string' && /^(movie|tv):\d+$/.test(item.key)) return item.key;
+    const rawId = item.tmdbId ?? item.tmdb_id ?? item.id;
+    if (typeof rawId === 'string') {
+        const mTip = /^(movie|tv):(\d+)$/.exec(rawId);
+        if (mTip) return `${mTip[1]}:${Number(mTip[2])}`;
+        const mTmdb = /^tmdb:(\d+)$/.exec(rawId);
+        if (mTmdb) {
+            const pref = (item.type === 'series' || item.type === 'tv' || item.medium === 'series' || item.medium === 'tv' || tipoFallback === 'series' || tipoFallback === 'tv') ? 'tv' : 'movie';
+            return `${pref}:${Number(mTmdb[1])}`;
+        }
+        return null;
+    }
+    const n = Number(rawId);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const pref = (item.type === 'series' || item.type === 'tv' || item.medium === 'series' || item.medium === 'tv' || tipoFallback === 'series' || tipoFallback === 'tv') ? 'tv' : 'movie';
+    return `${pref}:${Math.trunc(n)}`;
+}
+
+async function leggiMetaPerAnteprima(chiavi) {
+    const valide = [...new Set((chiavi || []).filter(Boolean))];
+    if (valide.length === 0) return new Map();
+    try {
+        const { leggiMetaSemiBatch } = require('../cura/letture');
+        if (typeof leggiMetaSemiBatch === 'function') {
+            return await leggiMetaSemiBatch(valide);
+        }
+    } catch (_err) { /* indice/cache non disponibile: fallback ai flag già presenti */ }
+    return new Map();
+}
+
+function eCatalogoManualeSpento(def) {
+    if (!def || typeof def !== 'object') return false;
+    return def.enabled === false || def.disabled === true || def.attivo === false;
+}
+
+function titoliDaCatalogoManuale(def) {
+    if (!def || typeof def !== 'object') return [];
+    if (Array.isArray(def.titoli)) return def.titoli;
+    if (Array.isArray(def.items)) return def.items;
+    if (Array.isArray(def.movies)) return def.movies;
+    if (Array.isArray(def.series)) return def.series;
+    return [];
+}
+
+async function rispondiAnteprimaSpenta({ res, nome, tipoAtteso, customType, titoli, id, erroreCodice = 'riga_spenta' }) {
+    const tipoRichiesto = customType || tipoAtteso || 'movie';
+    if (tipoRichiesto !== 'movie' && tipoRichiesto !== 'series') {
+        return erroreDominio(
+            res,
+            400,
+            'richiesta_non_valida',
+            `Tipo non valido per il catalogo ${id}: ricevuto "${tipoRichiesto}". Valori ammessi: "movie", "series".`
+        );
+    }
+    if (tipoAtteso && tipoRichiesto !== tipoAtteso) {
+        return erroreDominio(
+            res,
+            400,
+            'richiesta_non_valida',
+            `Tipo incoerente per il catalogo ${id}: atteso "${tipoAtteso}", ricevuto "${customType || 'movie'}".`
+        );
+    }
+
+    const elencoTitoli = Array.isArray(titoli) ? titoli : [];
+    if (elencoTitoli.length === 0) {
+        return erroreDominio(
+            res,
+            409,
+            erroreCodice,
+            `La riga "${nome || id}" è spenta e non ha titoli salvati per l'anteprima. Riaccendila con riga.stato oppure ricompila il profilo.`
+        );
+    }
+
+    const tagliati = elencoTitoli.slice(0, PREVIEW_CAP);
+    const chiavi = tagliati.map(t => (typeof t === 'string' ? ( /^(movie|tv):\d+$/.test(t) ? t : null ) : chiaveCanonicoDaItem(t, tipoRichiesto)));
+    const metaMappa = await leggiMetaPerAnteprima(chiavi);
+    const cards = tagliati.map((t, idx) => {
+        const chiave = chiavi[idx];
+        const meta = chiave ? metaMappa.get(chiave) : null;
+        const obj = t && typeof t === 'object' ? t : {};
+        const cardId = chiave || String(obj.id ?? obj.tmdbId ?? t ?? '');
+        const titolo = meta?.titolo || obj.titolo || obj.title || obj.name || cardId;
+        const anno = meta?.anno != null
+            ? String(meta.anno)
+            : (obj.anno ? String(obj.anno) : (obj.releaseInfo ? String(obj.releaseInfo).substring(0, 4) : ''));
+        const voto = meta?.voto ?? obj.voto ?? obj.vote_average ?? obj.imdbRating ?? 0;
+        const anime = Boolean(meta?.anime ?? obj.anime ?? obj.is_anime ?? false);
+        return {
+            id: cardId,
+            titolo,
+            anno,
+            poster: obj.poster || null,
+            voto,
+            type: obj.type || (chiave?.startsWith('tv:') ? 'series' : tipoRichiesto),
+            anime
+        };
+    });
+
+    return res.json(formatPreviewResponse({
+        name: nome || null,
+        type: tipoRichiesto,
+        cards,
+        diagnosi: { candidati: elencoTitoli.length, entrati: cards.length, tagliati: {} },
+        total: cards.length,
+        spenta: true
+    }));
+}
 
 /**
  * POST /api/configurazione
@@ -45,7 +159,8 @@ router.post('/', async (req, res) => {
  */
 router.post('/anteprima', async (req, res) => {
     try {
-        const { id, type: customType, filters: customFilters, prompt, testo } = req.body || {};
+        const { id: bodyId, rowId: bodyRowId, type: customType, filters: customFilters, prompt, testo } = req.body || {};
+        const id = bodyId || bodyRowId;
         const user = await UserConfig.resolveUserConfig(req.utenteId);
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Utente non trovato.');
@@ -124,7 +239,71 @@ router.post('/anteprima', async (req, res) => {
             }
 
             if (!definizione) {
+                // Prima di rispondere 404, verifica se `id`/`rowId` è una riga spenta dell'istantanea
+                // viva oppure un catalogo manuale disattivato (handoff v5 §1a).
+                let rigaSpenta = null;
+                try {
+                    const cura = require('../cura');
+                    if (cura && typeof cura.istantaneaViva === 'function') {
+                        const viva = await cura.istantaneaViva({
+                            userId: req.utenteId,
+                            profileId: activeProfileId
+                        });
+                        if (viva && Array.isArray(viva.righe)) {
+                            rigaSpenta = viva.righe.find(r => r && (
+                                String(r.rowId) === String(id)
+                                || String(r.catalog_id) === String(id)
+                                || String(r.rowId) === String(baseId)
+                                || String(r.catalog_id) === String(baseId)
+                            )) || null;
+                        }
+                    }
+                } catch (_err) { /* nessuna istantanea viva disponibile */ }
+
+                if (rigaSpenta) {
+                    const tipoAttesoRiga = (rigaSpenta.medium === 'series' || rigaSpenta.medium === 'tv') ? 'series' : 'movie';
+                    return await rispondiAnteprimaSpenta({
+                        res,
+                        nome: rigaSpenta.nome || null,
+                        tipoAtteso: tipoAttesoRiga,
+                        customType,
+                        titoli: rigaSpenta.titoli,
+                        id
+                    });
+                }
+
+                const manualeSpento = Array.isArray(fullUserConfig.customCatalogs)
+                    ? fullUserConfig.customCatalogs.find(c => c && (c.id === id || c.id === baseId) && eCatalogoManualeSpento(c))
+                    : null;
+                if (manualeSpento) {
+                    const tipoAttesoManuale = (manualeSpento.type === 'movie' || manualeSpento.type === 'series')
+                        ? manualeSpento.type
+                        : null;
+                    return await rispondiAnteprimaSpenta({
+                        res,
+                        nome: manualeSpento.name || manualeSpento.nome || null,
+                        tipoAtteso: tipoAttesoManuale,
+                        customType,
+                        titoli: titoliDaCatalogoManuale(manualeSpento),
+                        id
+                    });
+                }
+
                 return erroreDominio(res, 404, 'non_trovato', `Catalogo sconosciuto: ${id}.`);
+            }
+
+            if (eCatalogoManualeSpento(definizione)) {
+                const tipoAttesoManuale = (definizione.type === 'movie' || definizione.type === 'series')
+                    ? definizione.type
+                    : null;
+                return await rispondiAnteprimaSpenta({
+                    res,
+                    nome: definizione.name || definizione.nome || null,
+                    tipoAtteso: tipoAttesoManuale,
+                    customType,
+                    titoli: titoliDaCatalogoManuale(definizione),
+                    id
+                });
             }
 
             const eManuale = definizione.source === 'manuale';
@@ -157,13 +336,21 @@ router.post('/anteprima', async (req, res) => {
                 hostUrl
             );
             const metas = Array.isArray(esito?.metas) ? esito.metas : [];
-            const cards = metas.map(m => ({
-                id: m.id,
-                titolo: m.name,
-                anno: m.releaseInfo ? String(m.releaseInfo).substring(0, 4) : '',
-                poster: m.poster || null,
-                type: m.type || tipoRichiesto
-            }));
+            const chiaviMeta = metas.slice(0, PREVIEW_CAP).map(m => chiaveCanonicoDaItem(m, tipoRichiesto));
+            const metaMappa = await leggiMetaPerAnteprima(chiaviMeta);
+            const cards = metas.map((m, idx) => {
+                const chiave = chiaviMeta[idx];
+                const metaIndice = chiave ? metaMappa.get(chiave) : null;
+                const anime = Boolean(metaIndice?.anime ?? m.is_anime ?? m.anime ?? false);
+                return {
+                    id: m.id,
+                    titolo: m.name,
+                    anno: m.releaseInfo ? String(m.releaseInfo).substring(0, 4) : '',
+                    poster: m.poster || null,
+                    type: m.type || tipoRichiesto,
+                    anime
+                };
+            });
             return res.json(formatPreviewResponse({
                 name: definizione.name || null,
                 type: tipoRichiesto,
@@ -212,7 +399,8 @@ router.post('/anteprima', async (req, res) => {
                 anno: item.releaseInfo ? String(item.releaseInfo).slice(0, 4) : '',
                 year: item.releaseInfo ? String(item.releaseInfo).slice(0, 4) : '',
                 voto: item.vote_average || item.imdbRating || 0,
-                type: item.type || tipoRichiesta
+                type: item.type || tipoRichiesta,
+                anime: Boolean(item.anime ?? item.is_anime ?? false)
             });
             const cards = esito.items.map(card);
 
@@ -268,12 +456,18 @@ router.post('/anteprima', async (req, res) => {
 
         const rawMetas = previewData.metas || [];
         const cappedMetas = rawMetas.slice(0, 20);
+        const tipoPreview = discoverType === 'tv' ? 'series' : 'movie';
+        const chiaviPreview = cappedMetas.map(item => chiaveCanonicoDaItem(item, tipoPreview));
+        const metaPreviewMappa = await leggiMetaPerAnteprima(chiaviPreview);
 
         // Formatta le card per la presentazione Stremio
-        const items = cappedMetas.map(item => {
+        const items = cappedMetas.map((item, idx) => {
             const anno = item.releaseInfo ? String(item.releaseInfo).substring(0, 4) : '';
             const durata = item.runtime || (item.behaviorHints && item.behaviorHints.defaultVideoDuration) || null;
             const badgeIta = Boolean(item.tlBadge || item.isDubbed || (item.name && item.name.includes('[ITA]')));
+            const chiave = chiaviPreview[idx];
+            const metaIndice = chiave ? metaPreviewMappa.get(chiave) : null;
+            const anime = Boolean(metaIndice?.anime ?? item.is_anime ?? item.anime ?? false);
 
             return {
                 id: item.id,
@@ -286,7 +480,8 @@ router.post('/anteprima', async (req, res) => {
                 durata,
                 duration: durata,
                 voto: item.vote_average || item.imdbRating || 0,
-                type: item.type || (discoverType === 'tv' ? 'series' : 'movie')
+                type: item.type || tipoPreview,
+                anime
             };
         });
 

@@ -34,6 +34,7 @@ const DEFAULT_TAGLIATI_SHAPE = Object.freeze({
  * @param {Array<Object>} [params.cards]
  * @param {Object} [params.diagnosi]
  * @param {number} [params.total]
+ * @param {boolean} [params.spenta]
  * @returns {Object} Risposta conforme al contratto
  */
 function formatPreviewResponse({
@@ -41,7 +42,8 @@ function formatPreviewResponse({
     type = 'movie',
     cards = [],
     diagnosi = {},
-    total = null
+    total = null,
+    spenta = false
 } = {}) {
     const rawCards = Array.isArray(cards) ? cards : [];
     const cappedCards = rawCards.slice(0, PREVIEW_CAP).map(card => {
@@ -53,6 +55,7 @@ function formatPreviewResponse({
         const poster = card.poster || null;
         const voto = Number(card.voto ?? card.vote_average ?? card.imdbRating ?? 0);
         const cardType = card.type || type;
+        const anime = Boolean(card.anime ?? card.is_anime ?? false);
 
         return {
             id,
@@ -65,7 +68,8 @@ function formatPreviewResponse({
             durata,
             duration: durata,
             voto,
-            type: cardType
+            type: cardType,
+            anime
         };
     });
 
@@ -91,7 +95,8 @@ function formatPreviewResponse({
         items: cappedCards,
         cards: cappedCards,
         diagnosi: formattedDiagnosis,
-        total: total !== null && total !== undefined ? total : entrati
+        total: total !== null && total !== undefined ? total : entrati,
+        ...(spenta ? { spenta: true } : {})
     };
 }
 
