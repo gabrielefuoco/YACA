@@ -151,20 +151,31 @@ function setSemiCanonici(riga) {
     return out;
 }
 
+/** Normalizza il nome di una riga per il confronto case/spazi-insensitive nel lineage. */
+function normalizzaNome(nome) {
+    return String(nome || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 /**
- * Riconcilia le righe del motore vecchie con quelle nuove restituendo una mappa
- * `{ [idVecchio]: idNuovo }` per i cluster riconosciuti tramite overlap Jaccard >= soglia.
+ * Riconcilia le righe del motore vecchie con quelle nuove restituendo sia la mappa
+ * `{ [idVecchio]: idNuovo }` sia il motivo del match per ogni id migrato.
  *
- * Perché: se un cluster guadagna o perde un seme (o passa dal vecchio id numerico
- * `yaca_<tmdbId>_<medium>` al nuovo hash `yaca_<sha1[:10]>_<medium>`), la cura salvata
- * può migrare i suoi riferimenti invece di perderli in silenzio.
+ * Ordine di priorità (matching greedy 1-a-1, stesso medium):
+ * 1. `jaccard`: overlap Jaccard >= soglia (default 0.5)
+ * 2. `lineage`: un set di semi è contenuto nell'altro (`setV ⊆ setN` o `setN ⊆ setV`)
+ * 3. `nome`: stesso nome normalizzato (non vuoto)
+ * 4. `seme`: almeno un seme in comune sotto la soglia Jaccard
+ *
+ * Perché anche sotto 0.5: quando il motore rigenera un cluster con un id hash nuovo
+ * (es. dopo nuovi segnali), l'intento dell'utente (`stato`, `nome`, `posizione`) non
+ * deve andare perso silenziosamente.
  *
  * @param {Array<object>} righeVecchie
  * @param {Array<object>} righeNuove
  * @param {number} [soglia=0.5]
- * @returns {Record<string, string>}
+ * @returns {{mappa: Record<string, string>, motivi: Record<string, string>}}
  */
-function riconciliaRighe(righeVecchie, righeNuove, soglia = 0.5) {
+function riconciliaRigheDettaglio(righeVecchie, righeNuove, soglia = 0.5) {
     const vecchie = (Array.isArray(righeVecchie) ? righeVecchie : [])
         .filter(r => r && r.rowId && (r.origine || 'motore') === 'motore');
     const nuove = (Array.isArray(righeNuove) ? righeNuove : [])
@@ -178,54 +189,82 @@ function riconciliaRighe(righeVecchie, righeNuove, soglia = 0.5) {
     const nuoveCandidate = nuove.filter(r => !idsVecchiPresenti.has(String(r.rowId)));
 
     if (vecchieScomparse.length === 0 || nuoveCandidate.length === 0) {
-        return {};
+        return { mappa: {}, motivi: {} };
     }
 
     const coppie = [];
     for (const v of vecchieScomparse) {
         const setV = setSemiCanonici(v);
-        if (setV.size === 0) continue;
+        const nomeV = normalizzaNome(v.nome);
         const medV = v.medium === 'tv' || v.medium === 'series' ? 'series' : 'movie';
         for (const n of nuoveCandidate) {
             const medN = n.medium === 'tv' || n.medium === 'series' ? 'series' : 'movie';
             if (medV !== medN) continue;
             const setN = setSemiCanonici(n);
-            if (setN.size === 0) continue;
+            const nomeN = normalizzaNome(n.nome);
             let intersezione = 0;
             for (const s of setV) {
                 if (setN.has(s)) intersezione += 1;
             }
-            if (intersezione === 0) continue;
             const unione = setV.size + setN.size - intersezione;
             const jaccard = unione > 0 ? intersezione / unione : 0;
-            if (jaccard >= soglia) {
-                coppie.push({
-                    vecchio: String(v.rowId),
-                    nuovo: String(n.rowId),
-                    jaccard,
-                    intersezione
-                });
+            const stessoNome = nomeV !== '' && nomeV === nomeN;
+            const eLineage = intersezione > 0 && intersezione === Math.min(setV.size, setN.size);
+
+            let priorita = 0;
+            let motivo = null;
+            if (jaccard >= soglia && intersezione > 0) {
+                priorita = 1;
+                motivo = 'jaccard';
+            } else if (eLineage) {
+                priorita = 2;
+                motivo = 'lineage';
+            } else if (stessoNome) {
+                priorita = 3;
+                motivo = 'nome';
+            } else if (intersezione > 0) {
+                priorita = 4;
+                motivo = 'seme';
             }
+            if (!motivo) continue;
+
+            coppie.push({
+                vecchio: String(v.rowId),
+                nuovo: String(n.rowId),
+                priorita,
+                jaccard,
+                intersezione,
+                motivo
+            });
         }
     }
 
-    // Matching greedy 1-a-1: prima la similarità Jaccard più alta, poi più semi in comune.
     coppie.sort((a, b) => {
+        if (a.priorita !== b.priorita) return a.priorita - b.priorita;
         if (b.jaccard !== a.jaccard) return b.jaccard - a.jaccard;
         if (b.intersezione !== a.intersezione) return b.intersezione - a.intersezione;
         return a.vecchio.localeCompare(b.vecchio);
     });
 
     const mappa = {};
+    const motivi = {};
     const usatiVecchi = new Set();
     const usatiNuovi = new Set();
     for (const c of coppie) {
         if (usatiVecchi.has(c.vecchio) || usatiNuovi.has(c.nuovo)) continue;
         mappa[c.vecchio] = c.nuovo;
+        motivi[c.vecchio] = c.motivo;
         usatiVecchi.add(c.vecchio);
         usatiNuovi.add(c.nuovo);
     }
-    return mappa;
+    return { mappa, motivi };
+}
+
+/**
+ * Wrapper retrocompatibile che restituisce solo `{ [idVecchio]: idNuovo }`.
+ */
+function riconciliaRighe(righeVecchie, righeNuove, soglia = 0.5) {
+    return riconciliaRigheDettaglio(righeVecchie, righeNuove, soglia).mappa;
 }
 
 /**
@@ -280,23 +319,167 @@ function migraOperazioni(operazioni, mappaId) {
     return { operazioni: uscite, migrate };
 }
 
-/** Trova gli id referenziati dalle operazioni della cura che non compaiono in `righe`. */
+/**
+ * Trova gli id referenziati dalle operazioni della cura che non compaiono in `righe`.
+ * Esclude le righe dell'agente rimosse esplicitamente con `riga.togli` (scelta intenzionale,
+ * non orfana) e `riga.togli` su righe motore già scomparse (idempotente).
+ */
 function trovaRigheOrfane(operazioni, righe) {
+    const ops = Array.isArray(operazioni) ? operazioni : [];
     const presenti = new Set((Array.isArray(righe) ? righe : []).map(r => String(r.rowId)));
+    const rimosseEsplicitamente = new Set();
+    for (const op of ops) {
+        if (op && op.op === 'riga.togli' && typeof op.rowId === 'string') {
+            rimosseEsplicitamente.add(op.rowId);
+        }
+    }
     const orfane = new Set();
-    const controlla = (id) => {
-        if (typeof id === 'string' && !presenti.has(id)) orfane.add(id);
+    const controlla = (id, opType) => {
+        if (typeof id !== 'string' || presenti.has(id)) return;
+        if (id.startsWith('r_') && rimosseEsplicitamente.has(id)) return;
+        if (opType === 'riga.togli') return;
+        orfane.add(id);
     };
-    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+    for (const op of ops) {
         if (!op || typeof op !== 'object') continue;
         if (op.op === 'riga.aggiungi') continue;
-        controlla(op.rowId);
-        controlla(op.da);
-        controlla(op.a);
-        if (Array.isArray(op.righe)) op.righe.forEach(id => controlla(String(id)));
-        if (Array.isArray(op.ids)) op.ids.forEach(id => controlla(String(id)));
+        controlla(op.rowId, op.op);
+        controlla(op.da, op.op);
+        controlla(op.a, op.op);
+        if (Array.isArray(op.righe)) op.righe.forEach(id => controlla(String(id), op.op));
+        if (Array.isArray(op.ids)) op.ids.forEach(id => controlla(String(id), op.op));
     }
     return [...orfane];
+}
+
+/**
+ * Calcola il diff delle righe del motore fra l'istantanea precedente e quella nuova,
+ * più le voci `righeCambiate` con `azione: "rigenerata"` per i cluster riconciliati.
+ */
+function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, motivi = {}) {
+    const vecchie = (Array.isArray(righeVecchie) ? righeVecchie : [])
+        .filter(r => r && r.rowId && (r.origine || 'motore') === 'motore');
+    const nuove = (Array.isArray(righeNuove) ? righeNuove : [])
+        .filter(r => r && r.rowId && (r.origine || 'motore') === 'motore');
+
+    const mapVecchie = new Map(vecchie.map(r => [String(r.rowId), r]));
+    const mapNuove = new Map(nuove.map(r => [String(r.rowId), r]));
+    const migSource = new Set(Object.keys(migrazioniRighe || {}));
+    const migTarget = new Map(Object.entries(migrazioniRighe || {}).map(([oldId, newId]) => [String(newId), String(oldId)]));
+
+    const aggiunte = [];
+    const rimosse = [];
+    const riattivate = [];
+    const spente = [];
+    const righeCambiate = [];
+
+    for (const [oldId, newId] of Object.entries(migrazioniRighe || {})) {
+        const v = mapVecchie.get(String(oldId));
+        const n = mapNuove.get(String(newId));
+        if (!v || !n) continue;
+        const motivo = motivi[oldId] || 'riconciliata';
+        righeCambiate.push({
+            rowId: String(newId),
+            oldRowId: String(oldId),
+            nome: n.nome || v.nome || '',
+            azione: 'rigenerata',
+            motivo
+        });
+        const statoPrima = v.stato === 'spenta' ? 'spenta' : 'accesa';
+        const statoDopo = n.stato === 'spenta' ? 'spenta' : 'accesa';
+        if (statoPrima === 'spenta' && statoDopo === 'accesa') {
+            riattivate.push({ rowId: String(newId), nome: n.nome || v.nome || '', motivo });
+        } else if (statoPrima === 'accesa' && statoDopo === 'spenta') {
+            spente.push({ rowId: String(newId), nome: n.nome || v.nome || '', motivo });
+        }
+    }
+
+    for (const n of nuove) {
+        const id = String(n.rowId);
+        if (migTarget.has(id)) continue;
+        const v = mapVecchie.get(id);
+        if (!v) {
+            aggiunte.push({ rowId: id, nome: n.nome || '' });
+        } else {
+            const statoPrima = v.stato === 'spenta' ? 'spenta' : 'accesa';
+            const statoDopo = n.stato === 'spenta' ? 'spenta' : 'accesa';
+            if (statoPrima === 'spenta' && statoDopo === 'accesa') {
+                riattivate.push({ rowId: id, nome: n.nome || '' });
+            } else if (statoPrima === 'accesa' && statoDopo === 'spenta') {
+                spente.push({ rowId: id, nome: n.nome || '' });
+            }
+        }
+    }
+
+    for (const v of vecchie) {
+        const id = String(v.rowId);
+        if (migSource.has(id) || mapNuove.has(id)) continue;
+        rimosse.push({ rowId: id, nome: v.nome || '' });
+    }
+
+    return {
+        righeMotore: { aggiunte, rimosse, riattivate, spente },
+        righeCambiate
+    };
+}
+
+/**
+ * Rileva le operazioni della cura che citano una riga del motore scomparsa senza
+ * essere riconciliata, così `POST /compile` non le ignora in silenzio.
+ * `riga.togli` su una riga motore scomparsa è idempotente e non viene segnalata come errore.
+ */
+function trovaRigheMotoreNonRispettate(operazioni, righeVecchie, righeNuove, migrazioniRighe = {}) {
+    const mapVecchie = new Map((Array.isArray(righeVecchie) ? righeVecchie : [])
+        .filter(r => r && r.rowId)
+        .map(r => [String(r.rowId), r]));
+    const presentiNuove = new Set((Array.isArray(righeNuove) ? righeNuove : [])
+        .filter(r => r && r.rowId)
+        .map(r => String(r.rowId)));
+    const migrate = new Set(Object.keys(migrazioniRighe || {}));
+
+    const opsPerRiga = new Map();
+    const registra = (id, op) => {
+        if (typeof id !== 'string' || !id) return;
+        if (id.startsWith('r_')) return;
+        const vecchia = mapVecchie.get(id);
+        if (vecchia && vecchia.origine === 'agente') return;
+        if (presentiNuove.has(id) || migrate.has(id)) return;
+        let list = opsPerRiga.get(id);
+        if (!list) { list = []; opsPerRiga.set(id, list); }
+        list.push(op);
+    };
+
+    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+        if (!op || typeof op !== 'object') continue;
+        if (op.op === 'riga.aggiungi' || op.op === 'cura.svuota') continue;
+        registra(op.rowId, op);
+        registra(op.da, op);
+        registra(op.a, op);
+        if (Array.isArray(op.righe)) op.righe.forEach(id => registra(String(id), op));
+        if (Array.isArray(op.ids)) op.ids.forEach(id => registra(String(id), op));
+    }
+
+    const nonRispettate = [];
+    for (const [rowId, ops] of opsPerRiga.entries()) {
+        // Se l'unica operazione è `riga.togli` e la riga è sparita, è già idempotente.
+        if (ops.every(o => o.op === 'riga.togli')) continue;
+        const vecchia = mapVecchie.get(rowId);
+        const opRinomina = ops.find(o => o.op === 'riga.rinomina');
+        const opStato = [...ops].reverse().find(o => o.op === 'riga.stato');
+        let statoRichiesto = null;
+        if (opStato) {
+            statoRichiesto = opStato.acceso ? 'accesa' : 'spenta';
+        } else if (ops.some(o => o.op === 'riga.togli')) {
+            statoRichiesto = 'spenta';
+        }
+        nonRispettate.push({
+            rowId,
+            nome: vecchia?.nome || opRinomina?.nome || null,
+            statoRichiesto,
+            esito: 'scomparsa_non_riconciliata'
+        });
+    }
+    return nonRispettate;
 }
 
 /**
@@ -470,7 +653,10 @@ module.exports = {
     metricheDiRigaConRipiego,
     costruisciRighe,
     riconciliaRighe,
+    riconciliaRigheDettaglio,
     migraOperazioni,
     trovaRigheOrfane,
+    calcolaDiffRigheMotore,
+    trovaRigheMotoreNonRispettate,
     rigaPubblica
 };

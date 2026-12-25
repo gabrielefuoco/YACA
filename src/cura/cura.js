@@ -11,9 +11,23 @@
 const Cura = require('./models/Cura');
 const Istantanea = require('./models/Istantanea');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { validaOperazioniStruttura, raccogliSemiDalleOperazioni } = require('./operazioni');
-const { raccoltaSemi, risolviRiferimentiSemi, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
-const { risolviCura, validaRisultatoRisoluzione } = require('./risoluzione');
+const {
+    validaOperazioniStruttura,
+    raccogliSemiDalleOperazioni,
+    compattaOperazioniInLettura
+} = require('./operazioni');
+const {
+    raccoltaSemi,
+    risolviRiferimentiSemi,
+    mappaSemiDaRighe,
+    chiaveDaMedium,
+    semiRimozioneTollerati
+} = require('./semi');
+const {
+    risolviCura,
+    validaRisultatoRisoluzione,
+    estraiSemiMotoreAccettati
+} = require('./risoluzione');
 const { conflittoVersione, richiestaNonValida } = require('./errori');
 const { isoData, versioniDi } = require('./versioni');
 
@@ -44,7 +58,7 @@ async function leggiCura({ userId, profileId } = {}) {
         versioni: versioniDi({ living: viva }),
         profileId: profilo.id,
         versione: doc ? Number(doc.versione) || 0 : 0,
-        operazioni: doc && Array.isArray(doc.operazioni) ? doc.operazioni : [],
+        operazioni: doc && Array.isArray(doc.operazioni) ? compattaOperazioniInLettura(doc.operazioni) : [],
         aggiornataIl: doc ? isoData(doc.aggiornataIl) : null
     };
 }
@@ -73,6 +87,16 @@ async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {
         leggiViva(userId, profilo.id)
     ]);
 
+    // Controllo di `expectedVersion` PRIMA della risoluzione semantica: se la cura è
+    // cambiata nel frattempo, il client deve ricevere 409 `conflitto_versione` subito
+    // invece di un 400 ingannevole su operazioni già accettate.
+    const versioneAttuale = Number(esistente?.versione) || 0;
+    if (attesa !== null && attesa !== versioneAttuale) {
+        throw conflittoVersione(
+            `La cura è alla versione ${versioneAttuale}, non ${attesa}: rileggila e riprova.`
+        );
+    }
+
     // I semi già noti del profilo (istantanea viva + cronologia) determinano il medium di
     // un tmdbId numerico; quelli espliciti vanno comunque verificati contro l'indice.
     const chiaviProfilo = mappaSemiDaRighe(viva?.righe || []);
@@ -88,25 +112,27 @@ async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {
         }
     }
     const espliciti = raccogliSemiDalleOperazioni(operazioniNormalizzate);
-    const { mappa: daIndice, chiaviNumeriche } = await risolviRiferimentiSemi(espliciti, chiaviProfilo);
+    const semiTollerati = semiRimozioneTollerati(operazioniNormalizzate, viva?.righe || []);
+    const { mappa: daIndice, chiaviNumeriche } = await risolviRiferimentiSemi(
+        espliciti,
+        chiaviProfilo,
+        { semiTollerati }
+    );
     const mappaSemi = new Map(chiaviProfilo);
     for (const [chiave, voce] of daIndice) mappaSemi.set(chiave, voce);
 
     // La stessa risoluzione della compilazione: se qui non regge, la cura non si scrive.
+    // Per `riga.semiMotore`, una voce già accettata nella cura esistente si ri-valida
+    // in modo idempotente (evita falsi 400 dopo che la compilazione ha applicato la modifica).
+    const semiMotoreGiaAccettati = estraiSemiMotoreAccettati(esistente?.operazioni || []);
     const risolto = risolviCura({
         operazioni: operazioniNormalizzate,
         righeVive: viva?.righe || [],
         mappaSemi,
-        chiaviNumeriche
+        chiaviNumeriche,
+        semiMotoreGiaAccettati
     });
     validaRisultatoRisoluzione(risolto);
-
-    const versioneAttuale = Number(esistente?.versione) || 0;
-    if (attesa !== null && attesa !== versioneAttuale) {
-        throw conflittoVersione(
-            `La cura è alla versione ${versioneAttuale}, non ${attesa}: rileggila e riprova.`
-        );
-    }
 
     const aggiornataIl = new Date();
     let doc;

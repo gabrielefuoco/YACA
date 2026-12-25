@@ -24,16 +24,25 @@ const { LIMITI } = require('./limiti');
 const { SCAFFALI_PER_MODALITA } = require('../cache/shelfKey');
 const { opzioniGrafo } = require('../profile/door');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { raccoltaSemi, semiPerMotore, risolviRiferimentiSemi, mappaSemiDaRighe, chiaveDaMedium } = require('./semi');
+const {
+    raccoltaSemi,
+    semiPerMotore,
+    risolviRiferimentiSemi,
+    mappaSemiDaRighe,
+    chiaveDaMedium,
+    semiRimozioneTollerati
+} = require('./semi');
 const { raccogliSemiDalleOperazioni } = require('./operazioni');
 const { risolviCura } = require('./risoluzione');
 const {
     costruisciRighe,
     applicaDedupEMetriche,
     metricheDiRigaConRipiego,
-    riconciliaRighe,
+    riconciliaRigheDettaglio,
     migraOperazioni,
     trovaRigheOrfane,
+    calcolaDiffRigheMotore,
+    trovaRigheMotoreNonRispettate,
     rigaPubblica
 } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
@@ -202,9 +211,11 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
                 });
             }
         }
+        const semiTollerati = semiRimozioneTollerati(operazioni, viva?.righe || []);
         const { mappa: daIndice, chiaviNumeriche } = await risolviRiferimentiSemi(
             raccogliSemiDalleOperazioni(operazioni),
-            chiaviProfilo
+            chiaviProfilo,
+            { semiTollerati }
         );
         const mappaSemi = new Map(chiaviProfilo);
         for (const [chiave, voce] of daIndice.entries()) {
@@ -292,9 +303,13 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
         }
 
         const righe = costruisciRighe(risposta.scaffali, risolto);
-        const migrazioniRighe = riconciliaRighe(viva?.righe || [], righe);
+        const { mappa: migrazioniRighe, motivi: motiviMigrazione } = riconciliaRigheDettaglio(
+            viva?.righe || [],
+            righe
+        );
+        const haMigrazioni = Object.keys(migrazioniRighe).length > 0;
         let operazioniFinali = operazioni;
-        if (Object.keys(migrazioniRighe).length > 0 && operazioni.length > 0) {
+        if (haMigrazioni && operazioni.length > 0) {
             const esitoMigrazione = migraOperazioni(operazioni, migrazioniRighe);
             if (esitoMigrazione.migrate) {
                 operazioniFinali = esitoMigrazione.operazioni;
@@ -312,29 +327,68 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
                         { new: true }
                     );
                 }
-                // Se un id migrato compariva in `riga.ordina`, riallinea subito l'ordine dell'istantanea.
-                const opOrdina = operazioniFinali.find(o => o && o.op === 'riga.ordina' && Array.isArray(o.ids));
-                if (opOrdina && opOrdina.ids.length > 0) {
-                    const perId = new Map(righe.map(r => [r.rowId, r]));
-                    const ordinate = [];
-                    const usate = new Set();
-                    for (const oid of opOrdina.ids) {
-                        const r = perId.get(oid);
-                        if (r && !usate.has(oid)) {
-                            ordinate.push(r);
-                            usate.add(oid);
-                        }
-                    }
-                    for (const r of righe) {
-                        if (!usate.has(r.rowId)) ordinate.push(r);
-                    }
-                    righe.length = 0;
-                    righe.push(...ordinate);
-                    righe.forEach((r, i) => { r.ordine = i + 1; });
-                }
             }
         }
+
+        // Persistenza dell'intento utente sui cluster rigenerati: stato, nome e posizione
+        // vengono ereditati subito in questa stessa compilazione (una riga spenta non torna
+        // accesa da sola anche se l'overlap era sotto la soglia Jaccard 0.5).
+        if (haMigrazioni) {
+            const vecchiePerId = new Map((viva?.righe || []).map(r => [String(r.rowId), r]));
+            const nuovePerId = new Map(righe.map(r => [String(r.rowId), r]));
+            const statoEsplicito = new Map();
+            const nomeEsplicito = new Map();
+            for (const op of operazioniFinali) {
+                if (!op || typeof op !== 'object') continue;
+                if (op.op === 'riga.stato' && typeof op.rowId === 'string') {
+                    statoEsplicito.set(op.rowId, Boolean(op.acceso));
+                } else if (op.op === 'riga.togli' && typeof op.rowId === 'string') {
+                    statoEsplicito.set(op.rowId, false);
+                } else if (op.op === 'riga.rinomina' && typeof op.rowId === 'string' && typeof op.nome === 'string') {
+                    nomeEsplicito.set(op.rowId, op.nome);
+                }
+            }
+            for (const [oldId, newId] of Object.entries(migrazioniRighe)) {
+                const vecchia = vecchiePerId.get(String(oldId));
+                const nuova = nuovePerId.get(String(newId));
+                if (!vecchia || !nuova) continue;
+                if (statoEsplicito.has(String(newId))) {
+                    nuova.stato = statoEsplicito.get(String(newId)) ? 'accesa' : 'spenta';
+                } else if (vecchia.stato === 'spenta') {
+                    nuova.stato = 'spenta';
+                }
+                if (nomeEsplicito.has(String(newId))) {
+                    nuova.nome = nomeEsplicito.get(String(newId));
+                }
+            }
+            // Se un id migrato compariva in `riga.ordina`, riallinea subito l'ordine dell'istantanea.
+            const opOrdina = operazioniFinali.find(o => o && o.op === 'riga.ordina' && Array.isArray(o.ids));
+            if (opOrdina && opOrdina.ids.length > 0) {
+                const ordinate = [];
+                const usate = new Set();
+                for (const oid of opOrdina.ids) {
+                    const r = nuovePerId.get(String(oid));
+                    if (r && !usate.has(String(oid))) {
+                        ordinate.push(r);
+                        usate.add(String(oid));
+                    }
+                }
+                for (const r of righe) {
+                    if (!usate.has(String(r.rowId))) ordinate.push(r);
+                }
+                righe.length = 0;
+                righe.push(...ordinate);
+                righe.forEach((r, i) => { r.ordine = i + 1; });
+            }
+        }
+
         const righeOrfane = trovaRigheOrfane(operazioniFinali, righe);
+        const righeMotoreNonRispettate = trovaRigheMotoreNonRispettate(
+            operazioniFinali,
+            viva?.righe || [],
+            righe,
+            migrazioniRighe
+        );
         const chiaviVisteProfilo = new Set();
         for (const voce of raccolta.values()) {
             chiaviVisteProfilo.add(voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId));
@@ -343,6 +397,12 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             dedupRighe: opzioniCompilazione.dedupRighe,
             chiaviVisteProfilo
         });
+        const { righeMotore, righeCambiate } = calcolaDiffRigheMotore(
+            viva?.righe || [],
+            righeFinali,
+            migrazioniRighe,
+            motiviMigrazione
+        );
         const versioni = normalizzaVersioni(risposta.versioni);
         const id = `ist_${nanoid(10)}`;
         const creataIl = new Date();
@@ -361,6 +421,7 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             versioni,
             righe: righeFinali,
             duplicatiRimossi,
+            migrazioniRighe: haMigrazioni ? migrazioniRighe : null,
             viva: false
         });
         await mettiViva({
@@ -378,7 +439,10 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             durataMs,
             duplicatiRimossi,
             righe: righeFinali.map(rigaPubblica),
-            ...(Object.keys(migrazioniRighe).length > 0 ? { migrazioniRighe } : {}),
+            righeMotore,
+            ...(righeCambiate.length > 0 ? { righeCambiate } : {}),
+            ...(haMigrazioni ? { migrazioniRighe } : {}),
+            ...(righeMotoreNonRispettate.length > 0 ? { righeMotoreNonRispettate } : {}),
             ...(righeOrfane.length > 0 ? { righeOrfane } : {})
         };
     } finally {
@@ -409,6 +473,7 @@ async function elencaIstantanee({ userId, profileId } = {}) {
                 esito: s.esito,
                 viva: Boolean(s.viva),
                 duplicatiRimossi: Number(s.duplicatiRimossi) || 0,
+                ...(s.migrazioniRighe && Object.keys(s.migrazioniRighe).length > 0 ? { migrazioniRighe: s.migrazioniRighe } : {}),
                 ...(s.esito === 'errore' && s.errore ? { errore: s.errore } : {}),
                 righe: righeOrdinate.map(r => ({
                     rowId: r.rowId,

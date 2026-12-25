@@ -295,12 +295,20 @@ function validaOperazioniStruttura(operazioni) {
                 if (!haAggiungi && !haTogli) {
                     throw richiestaNonValida('`riga.semiMotore` richiede almeno un campo fra `aggiungi` e `togli`.');
                 }
-                const aggiungi = haAggiungi ? validaListaSemiTipizzati(op.aggiungi, 'aggiungi') : [];
-                const togli = haTogli ? validaListaSemiTipizzati(op.togli, 'togli') : [];
+                const aggiungi = haAggiungi
+                    ? (Array.isArray(op.aggiungi) && op.aggiungi.length === 0 ? [] : validaListaSemiTipizzati(op.aggiungi, 'aggiungi'))
+                    : [];
+                const togli = haTogli
+                    ? (Array.isArray(op.togli) && op.togli.length === 0 ? [] : validaListaSemiTipizzati(op.togli, 'togli'))
+                    : [];
                 if (aggiungi.length === 0 && togli.length === 0) {
                     throw richiestaNonValida('`riga.semiMotore` richiede almeno un seme da aggiungere o togliere.');
                 }
-                uscite.push({ op: op.op, rowId: validaRowId(op.rowId), aggiungi, togli });
+                // Omette gli array vuoti così un round-trip GET -> PUT resta pulito.
+                const opNorm = { op: op.op, rowId: validaRowId(op.rowId) };
+                if (aggiungi.length > 0) opNorm.aggiungi = aggiungi;
+                if (togli.length > 0) opNorm.togli = togli;
+                uscite.push(opNorm);
                 break;
             }
             case 'riga.sposta': {
@@ -364,11 +372,27 @@ function raccogliSemiDalleOperazioni(operazioni) {
     return riferimenti;
 }
 
+/**
+ * Normalizza le operazioni lette dal DB omettendo gli array vuoti di `riga.semiMotore`,
+ * così cure salvate in precedenza con `togli: []` / `aggiungi: []` escono pulite.
+ */
+function compattaOperazioniInLettura(operazioni) {
+    if (!Array.isArray(operazioni)) return [];
+    return operazioni.map(op => {
+        if (!op || op.op !== 'riga.semiMotore') return op;
+        const copia = { op: op.op, rowId: op.rowId };
+        if (Array.isArray(op.aggiungi) && op.aggiungi.length > 0) copia.aggiungi = op.aggiungi;
+        if (Array.isArray(op.togli) && op.togli.length > 0) copia.togli = op.togli;
+        return copia;
+    });
+}
+
 module.exports = {
     OPERAZIONI_AMMESSE,
     CAMPI_PER_OPERAZIONE,
     validaOperazioniStruttura,
     raccogliSemiDalleOperazioni,
+    compattaOperazioniInLettura,
     validaNome,
     validaRowId,
     validaSeme,

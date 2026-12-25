@@ -98,12 +98,33 @@ function idSepara(op, chiaviCanoniche = null) {
  *   rimosse: Set, ordine: Array<string>, origini: Map, righeIds: Array<string>,
  *   numeroRighe: number, righe: Map}}
  */
+function estraiSemiMotoreAccettati(operazioni) {
+    const aggiungi = new Map();
+    const togli = new Map();
+    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+        if (!op || op.op !== 'riga.semiMotore' || !op.rowId) continue;
+        const id = String(op.rowId);
+        if (Array.isArray(op.aggiungi) && op.aggiungi.length > 0) {
+            let s = aggiungi.get(id);
+            if (!s) { s = new Set(); aggiungi.set(id, s); }
+            for (const k of op.aggiungi) if (typeof k === 'string') s.add(k);
+        }
+        if (Array.isArray(op.togli) && op.togli.length > 0) {
+            let s = togli.get(id);
+            if (!s) { s = new Set(); togli.set(id, s); }
+            for (const k of op.togli) if (typeof k === 'string') s.add(k);
+        }
+    }
+    return { aggiungi, togli };
+}
+
 function risolviCura({
     operazioni = [],
     righeVive = [],
     mappaSemi = new Map(),
     chiaviNumeriche = null,
-    idempotenteSemiMotore = false
+    idempotenteSemiMotore = false,
+    semiMotoreGiaAccettati = null
 } = {}) {
     const ops = Array.isArray(operazioni) ? operazioni : [];
     if (ops.some(o => o.op === 'cura.svuota')) {
@@ -270,9 +291,12 @@ function risolviCura({
                     }
                     vistiAggiungi.add(chiave);
                     if (riga.semi.has(chiave)) {
-                        // In validazione (`PUT /cure`) è errore; in ricompilazione idempotente
-                        // l'istantanea viva può già contenere il seme aggiunto dal turno prima.
-                        if (idempotenteSemiMotore) continue;
+                        // In ricompilazione idempotente o se già accettato nella cura salvata,
+                        // il seme aggiunto dal turno precedente può essere già nella riga viva.
+                        const giaAccettato = Boolean(
+                            semiMotoreGiaAccettati?.aggiungi?.get(riga.rowId)?.has(chiave)
+                        );
+                        if (idempotenteSemiMotore || giaAccettato) continue;
                         throw richiestaNonValida(`Il seme ${chiave} è già nella riga ${riga.rowId}.`);
                     }
                     riga.semi.set(chiave, tmdbIdDaChiave(chiave));
@@ -285,7 +309,10 @@ function risolviCura({
                     }
                     vistiTogli.add(chiave);
                     if (!riga.semi.has(chiave)) {
-                        if (idempotenteSemiMotore) continue;
+                        const giaAccettato = Boolean(
+                            semiMotoreGiaAccettati?.togli?.get(riga.rowId)?.has(chiave)
+                        );
+                        if (idempotenteSemiMotore || giaAccettato) continue;
                         throw richiestaNonValida(`Il seme ${chiave} non è nella riga ${riga.rowId}.`);
                     }
                     riga.semi.delete(chiave);
@@ -463,6 +490,7 @@ function validaRisultatoRisoluzione(risolto) {
 module.exports = {
     risolviCura,
     validaRisultatoRisoluzione,
+    estraiSemiMotoreAccettati,
     idSepara,
     mediumDaChiave
 };
