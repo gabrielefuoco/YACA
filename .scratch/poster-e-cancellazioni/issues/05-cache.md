@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -37,3 +37,31 @@ non invalidare lascia le URL vecchie per due settimane (Q24). Decisioni Q12 e Q2
 - `npx jest` verde con i test nuovi su `CacheManager` (Redis finto).
 - Prova viva: si simula un errore TMDB sulla scheda già in cache ⇒ la scheda risponde; si
   salva un pattern nuovo ⇒ il catalogo rilegge con le URL nuove senza svuotare Redis a mano.
+
+## Esito
+
+Implementati serve-stale su errore (Q12) e invalidazione per account al salvataggio della
+configurazione arte (Q24), lasciando invariata la struttura a blob unico delle schede (Q13/Q30)
+e i TTL dichiarati.
+
+- **Serve-stale (`src/cache/CacheManager.js`, `src/cache/index.js`, `src/stremio/meta.js`)**:
+  - `CacheManager` estende la ritenzione in Redis (`PX`) e in L1 di un fattore `staleFactor`
+    (default `2`) solo per i payload non vuoti/non negativi, mantenendo invariato `envelope.ttl`.
+  - `getWithStatus(key)` senza opzioni conserva il contratto esistente (`miss`/`undefined` oltre
+    `t + ttl`). Con `{ includeStale: true }`, restituisce anche `staleValue` (con eventuale
+    marcatore interno `_stale` rimosso senza mutare l'oggetto originale).
+  - `getOrFetch` legge con `{ includeStale: true }`: senza errori rifà il fetch e aggiorna la
+    cache; se `fetchFn` lancia eccezione serve `staleValue` senza sovrascrivere la cache.
+  - `metaHandler` (`meta_v3`) legge via `cache.leggi(metaDesc, null, { includeStale: true })` e
+    usa la copia scaduta sia su eccezione di fetch sia su degrado silenzioso a `null`
+    (invece di rispondere `{ meta: null }`). `buildResponseMeta` elimina un eventuale `_stale`.
+- **Invalidazione al salvataggio `artConfig` (`src/cache/redisClient.js`, `src/cache/CacheManager.js`, `src/cache/index.js`, `src/stremio/catalogHandler.js`, `src/api/configure/index.js`)**:
+  - Nessun hash dei pattern nella chiave di cache `catalog_page`.
+  - `catalogHandler` registra la chiave di catalogo per l'utente (Set Redis `tmdb_catalog:_user_keys:<userId>` + mirror in memoria) su richieste non di ricerca/non incerte.
+  - `POST /api/configurazione` confronta `normalizeArtConfig(existingUser?.artConfig)` e
+    `normalizeArtConfig(userDoc?.artConfig || updateData.artConfig)`: se cambia, chiama
+    `cache.invalidaCataloghiUtente(userDoc.userId)` (solo le chiavi dell'account).
+- **Test nuovi**: `tests/cacheServeStaleAndArtInvalidation.test.js` (10/10 verdi).
+- **Verifica**: Jest `253 passed, 1 skipped, 6 failed` (gli stessi 6 rossi preesistenti della
+  baseline; +1 suite e +10 test verdi). ESLint: 0 errori sui file modificati/nuovi (58 errori
+  preesistenti nel resto del repo).

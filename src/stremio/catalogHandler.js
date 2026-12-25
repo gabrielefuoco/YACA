@@ -379,14 +379,18 @@ async function catalogHandler(rawArgs, userConfig, hostUrl) {
     // appena il grafo risponde.
     const versioniGrafoIgnote = isHero && !(graphVersions && graphVersions.artefatto && graphVersions.ricetta);
     let responseData;
-    if (extra?.search || baseId === 'yaca_search_history') {
-        responseData = await fetchCatalog();
-    } else if (versioniGrafoIgnote) {
+    const isUncached = Boolean(extra?.search || baseId === 'yaca_search_history' || versioniGrafoIgnote);
+    if (isUncached) {
         responseData = await fetchCatalog();
     } else if (extra?.warmupMode) {
         responseData = await cache.leggi(catalogDesc, fetchCatalog);
     } else {
         responseData = await cache.leggi(catalogDesc, fetchCatalog);
+    }
+
+    if (!isUncached && responseData && userConfig?.userId && typeof cache.registraChiaveCatalogoUtente === 'function') {
+        const derived = cache.deriva(catalogDesc);
+        await cache.registraChiaveCatalogoUtente(userConfig.userId, derived.chiave, ttlEffettivo);
     }
 
     if (builds === 0 && !versioniGrafoIgnote) {

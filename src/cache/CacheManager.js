@@ -4,6 +4,21 @@ const redisClient = require('./redisClient');
 const NEGATIVE_CACHE_MARKER = '__NULL__';
 
 /**
+ * Fattore di estensione TTL in Redis/L1 per il serve-stale su errore (Q12):
+ * la voce scaduta dopo `t + ttl` resta conservata fino a `t + ttl * k`,
+ * ma viene servita solo quando il fetch fallisce (o produrrebbe un vuoto/null al posto della meta).
+ */
+const DEFAULT_STALE_FACTOR = 2;
+
+function stripStaleMarker(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    if (!Object.prototype.hasOwnProperty.call(value, '_stale')) return value;
+    const copy = { ...value };
+    delete copy._stale;
+    return copy;
+}
+
+/**
  * Quanto vive in cache una risposta VUOTA (o un `null`).
  *
  * Un catalogo vuoto è quasi sempre uno stato transitorio (fonte esterna giù, DuckDB non ancora
@@ -62,22 +77,24 @@ class CacheManager {
      * @param {number} opts.ramMax      - Max items in L1 cache
      * @param {number} opts.ramTtlMs    - L1 TTL in ms
      * @param {number} opts.redisTtlMs  - L2 TTL in ms (Redis expiration)
-     *
-     * Non c'è una finestra stale-while-revalidate: ogni voce ha un solo TTL, e scaduto quello
-     * si ricostruisce. Un `swrMs` esisteva ma non poteva mai attivarsi (la voce salvata porta
-     * sempre il suo `ttl`, quindi la lettura calcolava sempre zero): è stato rimosso invece di
-     * essere lasciato lì a far credere che il revalidate in background esista.
+     * @param {number} opts.staleFactor - Multiplier extending Redis/L1 retention for serve-stale on error (default 2)
      */
-    constructor(namespace, { ramMax = 200, ramTtlMs = 300000, redisTtlMs } = {}) {
+    constructor(namespace, { ramMax = 200, ramTtlMs = 300000, redisTtlMs, staleFactor = DEFAULT_STALE_FACTOR } = {}) {
         this.namespace = namespace;
         this.ramTtlMs = ramTtlMs;
         this.redisTtlMs = redisTtlMs || 86400000;
+        this.staleFactor = Math.max(1, Number(staleFactor) || DEFAULT_STALE_FACTOR);
 
-        // L1: Fast in-memory buffer to absorb burst requests
-        this.lruFallback = new LRUCache({ max: ramMax, ttl: ramTtlMs });
+        // L1: conservazione estesa di staleFactor per il serve-stale su errore;
+        // la freschezza resta governata da envelope.t + envelope.ttl.
+        const l1RetentionMs = ramTtlMs > 0 ? Math.round(ramTtlMs * this.staleFactor) : 0;
+        this.lruFallback = new LRUCache({ max: ramMax, ttl: l1RetentionMs });
         
         // Prevents thundering herd on cache miss
         this.activePromises = new Map();
+
+        // Indice chiavi per utente (invalidazione mirata, es. cambio artConfig Q24)
+        this.userKeys = new Map();
         
         CacheManager.instances.push(this);
     }
@@ -86,9 +103,26 @@ class CacheManager {
         return `${this.namespace}:${key}`;
     }
 
+    _getUserKeysRedisKey(userId) {
+        return `${this.namespace}:_user_keys:${userId}`;
+    }
+
     // ─── Public API ───
 
-    async getWithStatus(key) {
+    async getWithStatus(key, options = {}) {
+        const includeStale = Boolean(options && options.includeStale);
+        let staleCandidate = undefined;
+        let staleCandidateTimestamp = -Infinity;
+
+        const considerStale = (val, ts) => {
+            if (!includeStale) return;
+            if (val === NEGATIVE_CACHE_MARKER || ePayloadVuoto(val)) return;
+            if (ts >= staleCandidateTimestamp) {
+                staleCandidate = val;
+                staleCandidateTimestamp = ts;
+            }
+        };
+
         // 1. Check L1
         const envelope = this.lruFallback.get(key);
         if (envelope !== undefined && envelope !== null) {
@@ -96,10 +130,14 @@ class CacheManager {
                 const age = Date.now() - envelope.t;
                 const effectiveRamTtl = envelope.ttl || this.ramTtlMs;
                 if (age <= effectiveRamTtl) {
-                    return { value: envelope.v === NEGATIVE_CACHE_MARKER ? null : envelope.v, status: 'fresh' };
+                    const freshVal = envelope.v === NEGATIVE_CACHE_MARKER ? null : stripStaleMarker(envelope.v);
+                    return { value: freshVal, status: 'fresh' };
+                }
+                if (age <= effectiveRamTtl * this.staleFactor) {
+                    considerStale(envelope.v, envelope.t);
                 }
             } else {
-                return { value: envelope === NEGATIVE_CACHE_MARKER ? null : envelope, status: 'fresh' };
+                return { value: envelope === NEGATIVE_CACHE_MARKER ? null : stripStaleMarker(envelope), status: 'fresh' };
             }
         }
 
@@ -112,14 +150,17 @@ class CacheManager {
                     if (parsed && typeof parsed === 'object' && 't' in parsed && 'v' in parsed) {
                         const originalTimestamp = parsed.t;
                         const age = Date.now() - originalTimestamp;
-                        
-                        // Promote to L1
                         const effectiveTtl = parsed.ttl || this.ramTtlMs;
-                        this.lruFallback.set(key, parsed);
 
-                        const status = age <= effectiveTtl ? 'fresh' : 'miss';
-                        const finalValue = parsed.v === NEGATIVE_CACHE_MARKER ? null : parsed.v;
-                        return { value: finalValue, status };
+                        if (age <= effectiveTtl) {
+                            this.lruFallback.set(key, parsed);
+                            const finalValue = parsed.v === NEGATIVE_CACHE_MARKER ? null : stripStaleMarker(parsed.v);
+                            return { value: finalValue, status: 'fresh' };
+                        }
+                        if (age <= effectiveTtl * this.staleFactor) {
+                            this.lruFallback.set(key, parsed);
+                            considerStale(parsed.v, originalTimestamp);
+                        }
                     }
                 }
             } catch (error) {
@@ -127,6 +168,9 @@ class CacheManager {
             }
         }
 
+        if (includeStale && staleCandidate !== undefined) {
+            return { value: undefined, status: 'miss', staleValue: stripStaleMarker(staleCandidate) };
+        }
         return { value: undefined, status: 'miss' };
     }
 
@@ -136,7 +180,7 @@ class CacheManager {
     }
 
     async getOrFetch(key, fetchFn, ttlMs = null) {
-        const { value, status } = await this.getWithStatus(key);
+        const { value, status, staleValue } = await this.getWithStatus(key, { includeStale: true });
         
         if (status === 'fresh') {
             return value;
@@ -161,6 +205,10 @@ class CacheManager {
                 }
                 return fresh;
             } catch (err) {
+                if (staleValue !== undefined) {
+                    console.warn(`[CacheManager:${this.namespace}] fetch failed for ${key}, serving stale copy:`, err.message);
+                    return stripStaleMarker(staleValue);
+                }
                 console.error(`[CacheManager:${this.namespace}] fetch failed for ${key}:`, err.message);
                 throw err;
             } finally {
@@ -199,7 +247,8 @@ class CacheManager {
             try {
                 const jitter = effectiveTtl * 0.05 * (Math.random() * 2 - 1);
                 const jitteredTtl = Math.max(0, effectiveTtl + jitter);
-                const expireMs = Math.round(jitteredTtl);
+                const isStaleEligible = value !== null && !opzioni.conservaNegativo && !ePayloadVuoto(value);
+                const expireMs = Math.round(isStaleEligible ? jitteredTtl * this.staleFactor : jitteredTtl);
 
                 await redisClient.set(
                     this._getRedisKey(key),
@@ -224,8 +273,61 @@ class CacheManager {
         }
     }
 
+    async trackKeyForUser(userId, key, ttlMs = null) {
+        if (!userId || !key) return;
+        const uid = String(userId);
+        let keysSet = this.userKeys.get(uid);
+        if (!keysSet) {
+            keysSet = new Set();
+            this.userKeys.set(uid, keysSet);
+        }
+        keysSet.add(key);
+
+        if (redisClient.isAvailable && typeof redisClient.sadd === 'function') {
+            try {
+                const indexKey = this._getUserKeysRedisKey(uid);
+                await redisClient.sadd(indexKey, key);
+                if (typeof redisClient.expire === 'function') {
+                    const baseTtl = ttlMs || this.redisTtlMs;
+                    const expireSec = Math.max(1, Math.ceil((baseTtl * this.staleFactor) / 1000));
+                    await redisClient.expire(indexKey, expireSec);
+                }
+            } catch (error) {
+                console.error(`[CacheManager:${this.namespace}] Redis trackKeyForUser error:`, error.message);
+            }
+        }
+    }
+
+    async invalidateUserKeys(userId) {
+        if (!userId) return 0;
+        const uid = String(userId);
+        const keysToDelete = new Set(this.userKeys.get(uid) || []);
+        this.userKeys.delete(uid);
+
+        const indexKey = this._getUserKeysRedisKey(uid);
+        if (redisClient.isAvailable && typeof redisClient.smembers === 'function') {
+            try {
+                const redisKeys = await redisClient.smembers(indexKey);
+                if (Array.isArray(redisKeys)) {
+                    for (const k of redisKeys) {
+                        if (k) keysToDelete.add(k);
+                    }
+                }
+                await redisClient.del(indexKey);
+            } catch (error) {
+                console.error(`[CacheManager:${this.namespace}] Redis invalidateUserKeys error:`, error.message);
+            }
+        }
+
+        for (const k of keysToDelete) {
+            await this.delete(k);
+        }
+        return keysToDelete.size;
+    }
+
     async clear() {
         this.lruFallback.clear();
+        this.userKeys.clear();
         if (redisClient.isAvailable) {
             try {
                 const keys = await redisClient.keys(`${this.namespace}:*`);

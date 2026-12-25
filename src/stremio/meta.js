@@ -285,6 +285,9 @@ function preparaListaEpisodi(meta, { type, isAnime }) {
  */
 function buildResponseMeta(cachedMeta, { requestedId, originalId, type, imdbIdPerEpisodi }) {
     const risposta = { ...cachedMeta };
+    if (Object.prototype.hasOwnProperty.call(risposta, '_stale')) {
+        delete risposta._stale;
+    }
 
     if (cachedMeta.behaviorHints && typeof cachedMeta.behaviorHints === 'object') {
         risposta.behaviorHints = { ...cachedMeta.behaviorHints };
@@ -408,6 +411,7 @@ async function arricchisciEpisodiSerie(meta, tmdbId, tmdbApiKey) {
  * Gestisce la richiesta di metadati dettagliati quando l'utente clicca su un titolo
  */
 async function metaHandler(args, userConfig) {
+    let fallbackMeta = undefined;
     try {
         const { type, id: originalId } = args;
         const id = typeof originalId === 'string' ? originalId.replace('_ita_offset', '') : originalId;
@@ -456,9 +460,10 @@ async function metaHandler(args, userConfig) {
                     ttl: type === 'movie' ? (14 * 24 * 60 * 60 * 1000) : (6 * 60 * 60 * 1000)
                 };
 
-                const cached = await cache.leggi(metaDesc, null);
+                const cached = await cache.leggi(metaDesc, null, { includeStale: true });
                 let cacheStatus = cached.status;
                 const cachedMeta = cached.value;
+                fallbackMeta = cached.staleValue;
 
                 // Una scheda serie in cache senza episodi vale come miss (self-healing).
                 if (type === 'series' && cacheStatus === 'fresh' && !haEpisodi(cachedMeta)) {
@@ -466,48 +471,63 @@ async function metaHandler(args, userConfig) {
                         `[Meta] scheda serie in cache senza episodi: la ricostruisco ` +
                         `(id=${originalId} tmdb=${tmdbId}) motivo=cache_senza_episodi`
                     );
+                    if (fallbackMeta === undefined) {
+                        fallbackMeta = cachedMeta;
+                    }
                     cacheStatus = 'miss';
                 }
 
                 if (cacheStatus === 'fresh') {
                     meta = cachedMeta;
                 } else {
-                    meta = await indice.getMetaDetails(tmdbId, type);
+                    try {
+                        meta = await indice.getMetaDetails(tmdbId, type);
 
-                    if (!meta) {
-                        meta = await getTmdbMetaDetails(tmdbApiKey, tmdbId, type, {});
+                        if (!meta) {
+                            meta = await getTmdbMetaDetails(tmdbApiKey, tmdbId, type, {});
+
+                            if (meta) {
+                                try {
+                                    schedulePromotion({ tmdbId, type, apiKey: tmdbApiKey });
+                                } catch (_e) { /* promozione mai sul percorso di risposta */ }
+                            }
+                        }
 
                         if (meta) {
-                            try {
-                                schedulePromotion({ tmdbId, type, apiKey: tmdbApiKey });
-                            } catch (_e) { /* promozione mai sul percorso di risposta */ }
+                            if (type === 'series') {
+                                motivoSchedaInCache = await arricchisciEpisodiSerie(meta, tmdbId, tmdbApiKey);
+                            }
+
+                            await applyKitsuMappingToMeta(meta, tmdbId);
+
+                            if (type === 'series' && !haEpisodi(meta)) {
+                                console.warn(
+                                    `[Meta] serie senza episodi: id=${originalId} tmdb=${tmdbId} ` +
+                                    `motivo=${motivoSchedaInCache || 'non_dichiarato'} ` +
+                                    `chiave=${tmdbApiKey ? 'si' : 'NO'} stagioni=${meta._numberOfSeasons ?? 'assenti'} ` +
+                                    `anime=${normalizeAnimeMarker(meta) ? 'si' : 'no'}`
+                                );
+                            }
+
+                            delete meta._keywordNames;
+                            delete meta._numberOfSeasons;
+                            delete meta._originalLanguage;
+
+                            const senzaEpisodi = type === 'series' && !haEpisodi(meta);
+                            await cache.scrivi(metaDesc, meta, senzaEpisodi ? { ttl: TTL_SCHEDA_SENZA_EPISODI_MS } : {});
+                        } else if (fallbackMeta !== undefined) {
+                            console.warn(`[Meta] uso copia stale per id=${originalId} tmdb=${tmdbId} type=${type} (motivo=meta_non_trovato)`);
+                            meta = fallbackMeta;
+                        } else {
+                            console.warn(`[Meta] motivo=meta_non_trovato id=${originalId} tmdb=${tmdbId} type=${type}`);
                         }
-                    }
-
-                    if (meta) {
-                        if (type === 'series') {
-                            motivoSchedaInCache = await arricchisciEpisodiSerie(meta, tmdbId, tmdbApiKey);
+                    } catch (fetchErr) {
+                        if (fallbackMeta !== undefined) {
+                            console.warn(`[Meta] errore fetch, uso copia stale per id=${originalId} tmdb=${tmdbId} type=${type}: ${fetchErr.message}`);
+                            meta = fallbackMeta;
+                        } else {
+                            throw fetchErr;
                         }
-
-                        await applyKitsuMappingToMeta(meta, tmdbId);
-
-                        if (type === 'series' && !haEpisodi(meta)) {
-                            console.warn(
-                                `[Meta] serie senza episodi: id=${originalId} tmdb=${tmdbId} ` +
-                                `motivo=${motivoSchedaInCache || 'non_dichiarato'} ` +
-                                `chiave=${tmdbApiKey ? 'si' : 'NO'} stagioni=${meta._numberOfSeasons ?? 'assenti'} ` +
-                                `anime=${normalizeAnimeMarker(meta) ? 'si' : 'no'}`
-                            );
-                        }
-
-                        delete meta._keywordNames;
-                        delete meta._numberOfSeasons;
-                        delete meta._originalLanguage;
-
-                        const senzaEpisodi = type === 'series' && !haEpisodi(meta);
-                        await cache.scrivi(metaDesc, meta, senzaEpisodi ? { ttl: TTL_SCHEDA_SENZA_EPISODI_MS } : {});
-                    } else {
-                        console.warn(`[Meta] motivo=meta_non_trovato id=${originalId} tmdb=${tmdbId} type=${type}`);
                     }
                 }
             } else {
@@ -531,6 +551,15 @@ async function metaHandler(args, userConfig) {
 
     } catch (err) {
         console.error("Errore Meta Handler:", err.message);
+        if (fallbackMeta !== undefined) {
+            try {
+                const { type, id: originalId } = args;
+                const id = typeof originalId === 'string' ? originalId.replace('_ita_offset', '') : originalId;
+                return { meta: buildResponseMeta(fallbackMeta, { requestedId: id, originalId, type, imdbIdPerEpisodi: null }) };
+            } catch (_e) {
+                return { meta: null };
+            }
+        }
         return { meta: null };
     }
 }

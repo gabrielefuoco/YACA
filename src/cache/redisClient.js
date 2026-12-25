@@ -10,6 +10,9 @@ if (process.env.NODE_ENV === 'test') {
         set: async () => null,
         del: async () => null,
         keys: async () => [],
+        sadd: async () => 0,
+        smembers: async () => [],
+        expire: async () => 0,
         flushdb: async () => null,
         quit: async () => null,
         disconnect: () => {}
