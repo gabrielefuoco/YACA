@@ -42,3 +42,16 @@ la **cura si scrive in delta**, più i minori e l'addendum (`riga.semiMotore`).
   compatte, batch, paginazione, ecc.): vivono nell'altro repo.
 - Il ri-tagging della cronologia Stremio già risolta male oltre a quanto serve per §4 (override
   e diagnostica, non un ricalcolo massivo).
+
+## Esito (25/12/2026)
+
+Tutti gli otto ticket (01–08) sono **risolti** su `main`:
+
+- **Commit di merge**:
+  - `d9c3cf54` — ticket 01 + 07 (lineage cluster motore, diff/non-rispettate, addendum `riga.semiMotore`, `righeOrfane`)
+  - `fadeb7e9` — ticket 04 + 05 (semi ignorati/override `ProfileSeedRule`, libreria normalizzata + fix ingest Stremio, metadati Tier 1 con cache e `POST /semi/dettagli`)
+  - `f71a36c9` — ticket 03 (ricerca titoli film+serie, forma unica, `medium`, cache `ricerca_titolo` e timeout TMDB 4 s)
+  - `658aa35e` — ticket 02 + 06 (`versione` separata da `revisioneMigrazione`, diagnosi `409`, `GET /cure/storico`, `PATCH /cure` delta, limite 60 operazioni)
+- **Documentazione (ticket 08)**: aggiornati `docs/CURA_AND_AGENT_API.md` (tutte le nuove rotte, campi, limiti e `file:riga` verificati), `docs/CHANGELOG.md` (voce del 25/12/2026) e questo `map.md`.
+- **Verifica**: test unitari/integrazione dei ticket 01–07 verdi (`tests/lineageEAddendumV4.test.js`, `tests/versioneECuraDeltaV4.test.js`, `tests/ricercaTitoliTicket03.test.js`, `tests/v4SemiIgnoraOverrideLibreria.test.js`, `tests/v4MetadatiSemiLetture.test.js`); verifica automatica dei link relativi, riferimenti `file:riga` e presenza dei nuovi campi in `docs/CURA_AND_AGENT_API.md`.
+- **Cosa resta**: verifica viva su produzione/staging (in particolare latenza ricerca su parquet reali e ri-test con le 4 query del ticket 03) e deploy.

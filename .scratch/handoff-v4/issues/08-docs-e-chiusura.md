@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01, 02, 03, 04, 05, 06, 07
 
@@ -41,3 +41,10 @@ del repo vuole changelog + Esito.
 ## Come si verifica
 
 Nessun link morto in `docs/INDEX.md`; i `file:riga` esistono.
+
+## Esito
+
+- Aggiornato `docs/CURA_AND_AGENT_API.md` con tutte le modifiche dell'handoff v4 (ticket 01–07): lineage e diff del cluster motore, separazione `versione`/`revisioneMigrazione` + `GET /cure/storico` + diagnosi `409`, `PATCH /cure` delta + limite 60 operazioni, addendum `riga.semiMotore` e `righeOrfane`, nuova §4.15 ricerca titoli film+serie (`GET /api/ricerca?tipo=titolo`), rotte `signals/ignora` e `signals/override` + `ProfileSeedRule`, nuova §4.16 libreria normalizzata (`GET /api/profilo/libreria`) e metadati Tier 1 (`?dettagli=1` e `POST /api/agent/v1/semi/dettagli`).
+- Aggiornati i riferimenti `file:riga` stantii in `docs/CURA_AND_AGENT_API.md` sul sorgente corrente (verifica automatica `bad=0`).
+- Aggiunta voce del 25/12/2026 in `docs/CHANGELOG.md` e sezione **Esito (25/12/2026)** in `.scratch/handoff-v4/map.md`.
+- Nessuna modifica al codice (`src/`, `services/`, `tests/`, `scripts/`).
