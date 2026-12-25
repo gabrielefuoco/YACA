@@ -73,8 +73,15 @@ describe('Modulo Ricerca (Ticket 22 — seconda metà)', () => {
             expect(Array.isArray(res.items)).toBe(true);
             expect(Array.isArray(res.motivi)).toBe(true);
             expect(res.items.length).toBe(2);
-            expect(res.items[0].title).toBe('Inception');
-            expect(res.items[1].title).toBe('Interstellar');
+            expect(res.items[0].name).toBe('Inception');
+            expect(res.items[1].name).toBe('Interstellar');
+            expect(res.items[0]).toEqual({
+                id: 'tmdb:101',
+                tmdbId: 101,
+                type: 'movie',
+                name: 'Inception',
+                vote_average: 8.8
+            });
         });
 
         test('query vuota o con soli spazi: lista vuota + motivo "query_vuota", mai eccezione', async () => {
@@ -230,7 +237,10 @@ describe('Modulo Ricerca (Ticket 22 — seconda metà)', () => {
 
                 expect(res).toBeDefined();
                 expect(res.items.length).toBe(1);
-                expect(res.items[0].title).toBe('Inception TMDB');
+                expect(res.items[0].name).toBe('Inception TMDB');
+                expect(res.items[0].id).toBe('tmdb:999');
+                expect(res.items[0].tmdbId).toBe(999);
+                expect(res.items[0].type).toBe('movie');
                 expect(res.motivi.some(m => m.includes('fonte_duckdb_degradata: DuckDB lock'))).toBe(true);
             } finally {
                 registerSource(originalDuckdb);
@@ -293,7 +303,7 @@ describe('Modulo Ricerca (Ticket 22 — seconda metà)', () => {
                 client: mockClient
             });
 
-            expect(res.items.map(i => i.title)).toEqual(['Cartone Kids', 'Avventura Famiglia']);
+            expect(res.items.map(i => i.name)).toEqual(['Cartone Kids', 'Avventura Famiglia']);
         });
 
         test('kidsMode: il cap si applica DOPO il filtro, non prima (ticket 27)', async () => {
