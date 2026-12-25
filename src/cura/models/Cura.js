@@ -14,8 +14,18 @@ const curaSchema = new mongoose.Schema({
     owner: { type: String, required: true, index: true },
     // L'id opaco del profilo (scatola chiusa per l'API).
     profilo: { type: String, required: true, index: true },
-    // La versione cresce di uno a ogni PUT riuscito: è il testimone del conflitto.
+    // La versione cresce di uno a ogni scrittura utente (PUT/PATCH) riuscita: è il testimone
+    // del conflitto. La migrazione automatica degli id motore non la incrementa.
     versione: { type: Number, default: 0 },
+    // Contatore separato per le riconciliazioni automatiche degli id motore in compilazione.
+    revisioneMigrazione: { type: Number, default: 0 },
+    // Dettaglio dell'ultima migrazione automatica: { il, da, a }.
+    migrazione: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Autore e data dell'ultima scrittura utente (PUT/PATCH): { origine, il }.
+    ultimaScrittura: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Storico breve (ultime 50 voci, dentro il documento per atomicità e zero collezioni in più):
+    // [{ versione, revisioneMigrazione?, origine, il, soloId, operazioniCambiate }].
+    storico: { type: [mongoose.Schema.Types.Mixed], default: [] },
     // La lista chiusa di operazioni (ticket 12), già validata e normalizzata.
     operazioni: { type: [mongoose.Schema.Types.Mixed], default: [] },
     aggiornataIl: { type: Date, default: null }
