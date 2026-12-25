@@ -462,8 +462,14 @@ class ProfileBuilder {
                 } else if (/^\d+$/.test(rawId)) {
                     tmdbId = parseInt(rawId, 10);
                 } else if (rawId.startsWith('tmdb:')) {
-                    const parsed = parseInt(rawId.replace(/^tmdb:/, ''), 10);
-                    if (!isNaN(parsed)) tmdbId = parsed;
+                    const doppio = /^tmdb:(movie|tv|series):(\d+)$/i.exec(rawId);
+                    if (doppio) {
+                        type = doppio[1].toLowerCase() === 'movie' ? 'movie' : 'tv';
+                        tmdbId = parseInt(doppio[2], 10);
+                    } else {
+                        const parsed = parseInt(rawId.replace(/^tmdb:/, ''), 10);
+                        if (!isNaN(parsed)) tmdbId = parsed;
+                    }
                 }
 
                 if (tmdbId && !isNaN(tmdbId) && tmdbId > 0) {

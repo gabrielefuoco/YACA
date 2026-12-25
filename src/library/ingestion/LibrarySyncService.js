@@ -57,6 +57,11 @@ function extractTmdbIdFromItem(item) {
 function classifySyncItemType(item, resolvedTmdbId = null, mappingStore = animeMappingStore) {
     if (!item) return 'series';
     if (item.type === 'anime') return 'anime';
+    // Un film non deve MAI essere sovrascritto con `type: 'anime'`: in `seeds.js`,
+    // `toSeedMediaType('anime')` mappa a `'tv'`, trasformando un film d'animazione
+    // giapponese (es. movie:12477 "La tomba delle lucciole") in una serie con lo
+    // stesso id numerico (tv:12477 "Fourth Reading", genere News).
+    if (item.type === 'movie') return 'movie';
 
     const rawId = String(item.itemId || item._id || item.id || '').trim();
     if (rawId.startsWith('kitsu:') || rawId.startsWith('anilist:') || rawId.startsWith('hanime:')) {

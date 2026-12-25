@@ -41,12 +41,16 @@ const LEGACY_APP_HOSTS = [
     'https://localhost:7000'
 ];
 
-/** Normalizza un itemId: `tmdb: 12477 ` → `tmdb:12477`, `TT0111161` → `tt0111161`. */
+/** Normalizza un itemId: `tmdb: 12477 ` → `tmdb:12477`, `tmdb:movie:671` → `tmdb:671`, `TT0111161` → `tt0111161`. */
 function normalizeLibraryId(rawId) {
     const raw = String(rawId ?? '').trim();
     if (!raw) return '';
     const imdb = raw.match(/tt\d{5,}/i);
     if (imdb) return imdb[0].toLowerCase();
+    // Doppio prefisso (es. `tmdb:movie:671` o `tmdb:tv:12477`): si colassa a `tmdb:<id>`
+    // così non finisce in archivio una stringa che il resto della pipeline non riconosce.
+    const tmdbDoppio = raw.match(/^tmdb:\s*(?:movie|tv|series):\s*(\d+)$/i);
+    if (tmdbDoppio) return `tmdb:${tmdbDoppio[1]}`;
     const tmdb = raw.match(/^tmdb:\s*(\d+)$/i);
     if (tmdb) return `tmdb:${tmdb[1]}`;
     const kitsu = raw.match(/^kitsu:\s*(\d+)$/i);

@@ -318,8 +318,76 @@ router.post('/cataloghi/ordine', async (req, res) => {
 });
 
 /**
+ * Normalizza un elemento di libreria con `itemId` canonico (`movie:<id>`/`tv:<id>`),
+ * `tmdbId`, `medium`, `fonte` (`stremio`|`yaca`) e diagnostica `risoluzione: { ok, motivo? }`
+ * (ticket 04 handoff-v4).
+ */
+function normalizzaVoceLibreria(item, rawEffectiveId) {
+    const raw = String(rawEffectiveId || '').trim();
+    const doppioMatch = /^tmdb:\s*(movie|tv|series):\s*(\d+)$/i.exec(raw);
+    const tmdbMatch = /^tmdb:\s*(\d+)$/i.exec(raw);
+    const canonicoMatch = /^(movie|tv):(\d+)$/i.exec(raw);
+    const numericoMatch = /^(\d+)$/.exec(raw);
+
+    const tmdbIdRaw = item.tmdbId !== undefined && item.tmdbId !== null && item.tmdbId !== ''
+        ? Number(item.tmdbId)
+        : (doppioMatch ? Number(doppioMatch[2])
+            : (tmdbMatch ? Number(tmdbMatch[1])
+                : (canonicoMatch ? Number(canonicoMatch[2])
+                    : (numericoMatch ? Number(numericoMatch[1]) : null))));
+    const tmdbId = Number.isInteger(tmdbIdRaw) && tmdbIdRaw > 0 ? tmdbIdRaw : null;
+
+    const rawType = String(item.type || '').trim().toLowerCase();
+    let medium = null;
+    if (doppioMatch) {
+        medium = doppioMatch[1].toLowerCase() === 'movie' ? 'movie' : 'tv';
+    } else if (canonicoMatch) {
+        medium = canonicoMatch[1].toLowerCase();
+    } else if (rawType === 'movie') {
+        medium = 'movie';
+    } else if (rawType === 'tv' || rawType === 'series') {
+        medium = 'tv';
+    } else if (rawType === 'anime') {
+        medium = 'tv';
+    }
+
+    const fonte = (item.source === 'yaca' || /^yaca-/i.test(raw)) ? 'yaca' : 'stremio';
+    const itemIdCanonico = (tmdbId && medium) ? `${medium}:${tmdbId}` : raw;
+
+    let risoluzione = { ok: true };
+    if (doppioMatch) {
+        risoluzione = { ok: false, motivo: 'doppio-prefisso' };
+    } else if (!tmdbId) {
+        const motivo = /^kitsu:/i.test(raw) ? 'kitsu-senza-mappa'
+            : /^tt\d+/i.test(raw) ? 'imdb-non-mappato'
+            : 'id-non-risolto';
+        risoluzione = { ok: false, motivo };
+    }
+
+    // Tipo incoerente (es. genere News su un titolo marcato film o anime):
+    const rawGenres = item.genres || item.genre;
+    const generiTesto = Array.isArray(rawGenres)
+        ? rawGenres.map(g => (typeof g === 'string' ? g : (g?.name || ''))).join(',').toLowerCase()
+        : String(rawGenres || '').toLowerCase();
+    if (risoluzione.ok && (rawType === 'movie' || rawType === 'anime') && /\bnews\b/.test(generiTesto)) {
+        risoluzione = { ok: false, motivo: 'tipo-incoerente' };
+    }
+
+    return {
+        ...item,
+        _id: itemIdCanonico,
+        itemId: itemIdCanonico,
+        ...(itemIdCanonico !== raw ? { rawItemId: raw } : {}),
+        tmdbId,
+        medium,
+        fonte,
+        risoluzione
+    };
+}
+
+/**
  * GET /api/profilo/libreria
- * Restituisce i titoli presenti nella libreria dell'utente.
+ * Restituisce i titoli presenti nella libreria dell'utente con itemId canonico e diagnostica.
  */
 router.get('/libreria', async (req, res) => {
     try {
@@ -340,11 +408,34 @@ router.get('/libreria', async (req, res) => {
             if (!effectiveId || seen.has(effectiveId)) continue;
             seen.add(effectiveId);
 
-            mappedItems.push({
-                ...item,
-                _id: effectiveId,
-                itemId: effectiveId
-            });
+            mappedItems.push(normalizzaVoceLibreria(item, effectiveId));
+        }
+
+        // Verifica tipo incoerente sull'indice locale (es. `tv:12477` genere News quando esiste
+        // `movie:12477` — *La tomba delle lucciole* risolto come *Fourth Reading*).
+        let indice = null;
+        try {
+            indice = require('../indice');
+        } catch (_err) {
+            indice = null;
+        }
+        if (indice && typeof indice.getById === 'function') {
+            await Promise.all(mappedItems.map(async voce => {
+                if (!voce.risoluzione.ok || !voce.tmdbId || voce.medium !== 'tv') return;
+                try {
+                    const rigaTv = await indice.getById(voce.tmdbId, 'tv');
+                    const generiTv = rigaTv?.genres || rigaTv?.genre_names || '';
+                    const testoGeneri = Array.isArray(generiTv)
+                        ? generiTv.map(g => (typeof g === 'string' ? g : (g?.name || ''))).join(',').toLowerCase()
+                        : String(generiTv || '').toLowerCase();
+                    if (/\bnews\b/.test(testoGeneri)) {
+                        const rigaFilm = await indice.getById(voce.tmdbId, 'movie');
+                        if (rigaFilm) {
+                            voce.risoluzione = { ok: false, motivo: 'tipo-incoerente' };
+                        }
+                    }
+                } catch (_err) {}
+            }));
         }
 
         return res.json(mappedItems);
