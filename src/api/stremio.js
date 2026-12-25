@@ -46,6 +46,15 @@ router.get(['/:userHandle/manifest.json', '/:userHandle/:configVersion/manifest.
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     try {
         const hostUrl = req.context?.hostUrl || `${req.protocol}://${req.get('host')}`;
+        // Diagnosi cache del client (handoff v8 §4): data e user-agent dell'ultimo fetch del
+        // manifest, senza URL né token. Fire-and-forget: non deve mai rallentare la risposta.
+        if (userConfig.addonUuid) {
+            const AddonConfigModel = require('../models/AddonConfig');
+            Promise.resolve(AddonConfigModel.updateOne(
+                { uuid: userConfig.addonUuid },
+                { $set: { 'config.ultimoFetchManifest': { il: new Date(), userAgent: String(req.get('user-agent') || '').slice(0, 200) } } }
+            )).catch(() => {});
+        }
         const shelves = await resolveProfileShelves({ userConfig });
         const manifest = buildManifest(userConfig, hostUrl, req.params.userHandle, { shelves });
         return res.json(manifest);

@@ -69,6 +69,8 @@ const F = {
     // Più registi = OR (più valori dello stesso operatore sono alternative).
     crew: (...ids) => `(${ids.map(id => `(${jsonHas('directors', id)} OR ${jsonHas('writers', id)})`).join(' OR ')})`,
     company: (...ids) => `(${ids.map(id => jsonHas('production_companies', id)).join(' OR ')})`,
+    // Negazione della casa di produzione (handoff v8 §3: «Le grandi saghe» senza Marvel/DC).
+    notCompany: (...ids) => `(${ids.map(id => `NOT ${jsonHas('production_companies', id)}`).join(' AND ')})`,
     network: (...ids) => `(${ids.map(id => jsonHas('networks', id)).join(' OR ')})`,
     // Per id esatto: serve quando il titolo è già stato risolto (es. la ricerca testuale riparata).
     ids: (...ids) => {

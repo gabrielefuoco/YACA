@@ -4,6 +4,20 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### Handoff v8: cataloghi coerenti, watchlist filtrata, preset, manifest e performance (26/12/2026)
+
+- **Cataloghi attivi coerenti (§1)**: `GET /api/profilo/cataloghi` espone `attivi` (id servibili, stessa lista di `attiva`/`ordina` e di `?soloAttivi=1`), `orfani: [{ id, motivo }]`, `fissi` (cataloghi Ricerca sempre nel manifest, `CATALOGHI_FISSI`); alla compilazione `riconciliaCataloghiProfilo` toglie i `yaca_r_*` non più esistenti, aggiunge le righe nuove accese (non quelle spente/nascoste, non quelle spente dall'utente), preserva ordine/watchlist/preset/creazioni.
+- **Storico cataloghi (§7)**: `AddonConfig.cataloghiStorico` (ultime 50 voci) + `GET /api/agent/v1/cataloghi/storico?limit=`.
+- **Watchlist filtrata per profilo (§2)**: politica anime (`exclude`/`only`), `kids`, `medium` applicati al contenuto della watchlist e ai cataloghi manuali.
+- **Preset Esplora (§3)**: rivisti 7 preset segnalati (soglie di voto/voti, esclusioni animazione/Marvel-DC/talk/kids, `with_origin_country`, `without_original_language`) con `descrizione`; nuovo filtro `without_companies` (`F.notCompany`, `capabilities.js`); `POST /api/profilo/cataloghi/valuta` per `votoMedio`/`quotaSotto7`/`quotaAnime`/`esempi`.
+- **Manifest (§4)**: `GET /api/agent/v1/stremio/manifest` e `POST /api/agent/v1/stremio/manifest/refresh`; `AddonConfig.config.ultimoFetchManifest` (`il`, `userAgent`) registrato al fetch del manifest.
+- **Righe nascoste (§5)**: `GET /api/agent/v1/rows?nascoste=1` include le righe nascoste (`nascosta: true`); `riga.nascondi` è la rimozione reversibile (nessun `riga.elimina`).
+- **Cura (§6)**: `compattaOperazioniRidondanti` assorbe `riga.stato acceso:false` quando `riga.nascondi` copre già una riga spenta; il ripristino (`nascosto:false`) è l'assenza dell'op; pulizia anche in compilazione senza toccare `versione`.
+- **Gravità risoluzioni (§8)**: `gravita: 'errore'|'provenienza'` e `richiedeIntervento` su ogni voce; nuovo `errori` in `/state`.
+- **Minori (§9)**: anteprima senza `type` deduce il tipo dal catalogo noto; id card normalizzato (`tmdb:tv:79788` → `tmdb:79788`).
+- **Performance (§10)**: `indice.getByIds` (due query DuckDB al posto di N `getById`) usato da `leggiMetaSemiBatch` e `arricchisciConTipoIncoerente`; `raccoltaSemi` in parallelo; memoizzazione 10 s di `/state` e `/seeds` (60 s per `risoluzioniSospette`) con epoch delle scritture (`src/cache/epochLetture.js`); `GET /state?timings=1`.
+- Test: `tests/v8Handoff.test.js` (riconciliazione, assorbimento, gravità, card id, preset validi con descrizione e filtri compilabili); aggiornati `cataloghiEsplora`, `cataloghiManuali`, `curaModulo`. Doc: [CURA_AND_AGENT_API.md §4.18](CURA_AND_AGENT_API.md).
+
 ### Handoff v7: rimosse le istantanee di profilo — YACA unica fonte di verità (26/12/2026)
 
 Le istantanee di profilo (storico compilazioni + rollback) non esistono più: la home del profilo è **un solo documento corrente**, sovrascritto a ogni `POST /compile` (`.scratch/film-v7/handoff-yaca-v7.md`).

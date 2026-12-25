@@ -322,9 +322,32 @@ router.get('/cataloghi', async (req, res) => {
         if (!user) {
             return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
         }
-        return res.json(await elencaEsplora(user, req.query?.profileId ?? null));
+        const soloAttivi = ['1', 'true', 'si'].includes(String(req.query?.soloAttivi ?? '').trim().toLowerCase());
+        return res.json(await elencaEsplora(user, req.query?.profileId ?? null, { soloAttivi }));
     } catch (err) {
         return rispostaErroreDominio(res, err, 'Impossibile caricare i cataloghi');
+    }
+});
+
+/**
+ * POST /api/profilo/cataloghi/valuta
+ * Body: { ids: string[], profileId?: string } — metriche di scelta (voto medio, quota sotto
+ * 7, quota anime, esempi) calcolate dallo stesso serving/cache dell'anteprima.
+ */
+router.post('/cataloghi/valuta', async (req, res) => {
+    try {
+        const { valutaCataloghi } = require('../profile/cataloghiEsplora');
+        const user = await UserConfig.resolveUserConfig(req.utenteId);
+        if (!user) {
+            return erroreDominio(res, 404, 'non_trovato', 'Profilo utente non trovato.');
+        }
+        return res.json(await valutaCataloghi({
+            userConfig: user,
+            ids: req.body?.ids,
+            profileId: req.body?.profileId ?? null
+        }));
+    } catch (err) {
+        return rispostaErroreDominio(res, err, 'Impossibile valutare i cataloghi');
     }
 });
 
@@ -344,7 +367,8 @@ router.post('/cataloghi/attiva', async (req, res) => {
             userConfig: user,
             id: req.body?.id,
             attivo: req.body?.attivo,
-            profileId: req.body?.profileId ?? null
+            profileId: req.body?.profileId ?? null,
+            origine: req.agentTokenHash ? 'agente' : 'pannello'
         });
         await propagaAStremio(req, risultato);
         return res.json(risultato);
@@ -368,7 +392,8 @@ router.post('/cataloghi/ordine', async (req, res) => {
         const risultato = await riordinaCataloghi({
             userConfig: user,
             ids: req.body?.ids,
-            profileId: req.body?.profileId ?? null
+            profileId: req.body?.profileId ?? null,
+            origine: req.agentTokenHash ? 'agente' : 'pannello'
         });
         await propagaAStremio(req, risultato);
         return res.json(risultato);

@@ -28,6 +28,7 @@ const { richiedeSessione, erroreDominio, hashToken } = require('../middleware/se
 const cura = require('../../cura');
 const library = require('../../library');
 const graphClient = require('../../clients/graphClient');
+const { bumpEpochLetture } = require('../../cache/epochLetture');
 
 const router = express.Router();
 
@@ -200,6 +201,8 @@ function eseguiRotta(handler) {
     return async (req, res) => {
         try {
             const esito = await handler(req);
+            // Ogni scrittura invalida le letture memoizzate (/state, /seeds, sospetti).
+            if (req.method !== 'GET') bumpEpochLetture();
             return res.json(esito);
         } catch (err) {
             if (err && err.name === 'ErroreCura' && err.code) {
@@ -261,8 +264,27 @@ router.post('/compile', richiedeSessione, eseguiRotta(req => cura.compila({
 // La home del profilo è una sola, quella scritta da `POST /compile`.
 router.get('/state', richiedeSessione, eseguiRotta(req => cura.leggiStato({
     userId: req.utenteId,
-    profileId: profiloDaRichiesta(req)
+    profileId: profiloDaRichiesta(req),
+    timings: booleanoDaQuery(req.query ? req.query.timings : null)
 })));
+
+function booleanoDaQuery(valore) {
+    const v = String(valore ?? '').trim().toLowerCase();
+    return v === '1' || v === 'true' || v === 'si';
+}
+
+/**
+ * GET /api/agent/v1/cataloghi/storico?limit= — log leggero di attivazioni/ordine dei
+ * cataloghi del profilo (handoff v8 §7): `[{ il, configVersion, origine, cambi }]`.
+ */
+router.get('/cataloghi/storico', richiedeSessione, eseguiRotta(req => {
+    const { leggiStoricoCataloghi } = require('../../profile/cataloghiEsplora');
+    return leggiStoricoCataloghi({
+        userId: req.utenteId,
+        profileId: profiloDaRichiesta(req),
+        limit: req.query ? req.query.limit : undefined
+    });
+}));
 
 function vuotaDettagliDaRichiesta(req) {
     const q = req.query || {};
@@ -280,7 +302,8 @@ router.get('/seeds', richiedeSessione, eseguiRotta(req => cura.leggiSemi({
 router.get('/rows', richiedeSessione, eseguiRotta(req => cura.leggiRighe({
     userId: req.utenteId,
     profileId: profiloDaRichiesta(req),
-    dettagli: vuotaDettagliDaRichiesta(req)
+    dettagli: vuotaDettagliDaRichiesta(req),
+    includiNascoste: booleanoDaQuery(req.query ? (req.query.nascoste ?? req.query.includiNascoste) : null)
 })));
 
 router.post('/semi/dettagli', richiedeSessione, eseguiRotta(req => cura.leggiDettagliSemi({
@@ -309,6 +332,7 @@ function eseguiRottaSegnale(handler) {
             // Il gestore può aver già risposto da sé (un errore di dominio): in quel caso non si
             // riscrive sopra.
             if (res.headersSent) return undefined;
+            if (req.method !== 'GET') bumpEpochLetture();
             return res.json(esito);
         } catch (err) {
             if (err && err.name === 'ErroreSegnale' && err.code) {

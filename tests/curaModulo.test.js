@@ -658,7 +658,7 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
         const stato = await richiesta('GET', '/api/agent/v1/state');
         expect(stato.status).toBe(200);
         expect(Object.keys(stato.body).sort()).toEqual([
-            'compilata', 'cura', 'ignorati', 'profilo', 'righe', 'risoluzioniSospette', 'segnaliDopo', 'semi', 'versioni'
+            'compilata', 'cura', 'errori', 'ignorati', 'profilo', 'righe', 'risoluzioniSospette', 'segnaliDopo', 'semi', 'versioni'
         ]);
         expect(stato.body.versioni).toEqual({ artefatto: 'art-1', ricetta: 'ric-1' });
         expect(stato.body.profilo).toEqual({ id: 'p_a', nome: 'Casa', tipo: 'generale', attivo: true });

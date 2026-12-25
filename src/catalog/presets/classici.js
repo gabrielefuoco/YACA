@@ -86,14 +86,15 @@ module.exports = [
         category: '🕰️ Classici Eterni',
         type: 'movie',
         presentation_strategy: 'popularity',
+        descrizione: 'Classici (fino al 1989) di fantascienza o fantasy: voto ≥ 7.2 e almeno 800 voti, senza animazione, documentari e commedie.',
         queries: [{
             strategy: 'discovery',
             with_genres: '878|14',
-            without_genres: '16|99',
+            without_genres: '16|99|10749',
             without_keywords: '210024',
             'primary_release_date.lte': '1989-12-31',
-            'vote_average.gte': 6.5,
-            'vote_count.gte': 150,
+            'vote_average.gte': 7.2,
+            'vote_count.gte': 800,
             sort_by: 'vote_average.desc'
         }]
     },

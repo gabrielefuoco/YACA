@@ -172,6 +172,7 @@ function buildPresetFromFilters(q, type = 'movie', options = {}) {
         );
     }
     if (q.with_companies) where.push(F.company(...String(q.with_companies).split('|').map(Number)));
+    if (q.without_companies) where.push(F.notCompany(...String(q.without_companies).split('|').map(Number)));
     if (q.with_collections) where.push(F.collections(...String(q.with_collections).split('|').map(Number)));
     if (q.with_networks) where.push(F.network(...String(q.with_networks).split('|').map(Number)));
 

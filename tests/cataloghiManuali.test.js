@@ -420,7 +420,7 @@ describe('Esplora, attivazione, manifest, catalogHandler e anteprima', () => {
         expect(res.body.cards.map(c => c.titolo)).toEqual(['The Matrix', 'New Girl']);
     });
 
-    test('anteprima §8a: id sconosciuto -> 404; id series senza type: "series" -> 400', async () => {
+    test('anteprima §8a: id sconosciuto -> 404; id series senza type deduce il tipo; type incoerente -> 400', async () => {
         const sconosciuto = await request('POST', '/api/configurazione/anteprima', {
             id: 'catalogo_che_non_esiste',
             type: 'movie',
@@ -429,8 +429,22 @@ describe('Esplora, attivazione, manifest, catalogHandler e anteprima', () => {
         expect(sconosciuto.status).toBe(404);
         expect(sconosciuto.body.error.code).toBe('non_trovato');
 
+        // Handoff v8 §9: senza type il tipo si deduce dal catalogo noto (niente 400 a priori):
+        // una creazione di serie si apre senza dichiarare type.
+        const creataSerie = await request('POST', '/api/agent/v1/cataloghi-manuali', {
+            nome: 'Anteprima Serie',
+            tipo: 'series',
+            titoli: ['tv:1420']
+        });
+        const dedotto = await request('POST', '/api/configurazione/anteprima', {
+            id: creataSerie.body.id,
+            profileId: 'p-gen'
+        }, { auth: 'cookie' });
+        expect(dedotto.status).toBe(200);
+
         const incoerente = await request('POST', '/api/configurazione/anteprima', {
             id: 'yaca_12609_series',
+            type: 'movie',
             profileId: 'p-gen'
         }, { auth: 'cookie' });
         expect(incoerente.status).toBe(400);

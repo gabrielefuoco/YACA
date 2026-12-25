@@ -136,8 +136,26 @@ const addonConfigSchema = new mongoose.Schema({
         // se non sono dichiarati qui, mongoose in strict li elimina dall'update, che resta vuoto,
         // e MongoDB rifiuta l'arrayFilters di `profiles.$[elem]` facendo fallire tutto il sync.
         lastStremioSync: Date,
-        nextSyncInterval: Number
+        nextSyncInterval: Number,
+        // Ultima richiesta del manifest da parte di un client Stremio (handoff v8 §4):
+        // serve a diagnosticare la cache del client (data + user-agent, nessun URL).
+        ultimoFetchManifest: {
+            il: Date,
+            userAgent: String
+        }
     },
+    /**
+     * Storico leggero delle modifiche ai cataloghi attivi (handoff v8 §7): attivazioni,
+     * riordini, riconciliazioni e creazioni. Non è uno snapshot: solo { il, configVersion,
+     * origine, profilo, cambi }.
+     */
+    cataloghiStorico: [{
+        il: Date,
+        configVersion: String,
+        origine: String,
+        profilo: String,
+        cambi: { type: [mongoose.Schema.Types.Mixed], default: [] }
+    }],
     /**
      * DNA dell'account (ticket 02): uno solo, calcolato su tutta la storia.
      * Stessa forma del DNA che i profili portavano prima. Nessun consumatore lo

@@ -243,6 +243,19 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
+    // --- §4 Manifest: stato leggibile e refresh forzato (handoff v8) -------
+
+    router.get('/stremio/manifest', ...protetta(async (req) => {
+        const manifestStato = require('../../stremio/manifestStato');
+        return manifestStato.statoManifest({ userId: req.utenteId, hostUrl: hostDaRichiesta(req) });
+    }));
+
+    router.post('/stremio/manifest/refresh', ...protetta(async (req) => {
+        const authKey = await chiaveStremio(req.utenteId);
+        const manifestStato = require('../../stremio/manifestStato');
+        return manifestStato.forzaRefreshManifest({ userId: req.utenteId, authKey, hostUrl: hostDaRichiesta(req) });
+    }));
+
     // --- §3 Sotto-profili Stremio ----------------------------------------
 
     router.get('/stremio/profili', ...protetta(async (req) => {

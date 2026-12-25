@@ -47,7 +47,10 @@ function formatPreviewResponse({
 } = {}) {
     const rawCards = Array.isArray(cards) ? cards : [];
     const cappedCards = rawCards.slice(0, PREVIEW_CAP).map(card => {
-        const id = String(card.id || '');
+        // Id normalizzato (handoff v8 §9): la watchlist arriva con `tmdb:tv:79788` /
+        // `tmdb:movie:79788`, gli altri cataloghi con `tmdb:79788` o `tt…`. Nelle card
+        // (e solo lì) si collassa a `tmdb:<id>`; il tipo dell'opera lo dichiara `type`.
+        const id = String(card.id || '').replace(/^tmdb:(movie|tv|series):(\d+)$/i, 'tmdb:$2');
         const titolo = card.titolo || card.title || card.name || '';
         const anno = card.anno || card.year || (card.releaseInfo ? String(card.releaseInfo).substring(0, 4) : '');
         const durata = card.durata ?? card.duration ?? card.runtime ?? null;

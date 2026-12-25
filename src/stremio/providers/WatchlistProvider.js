@@ -249,13 +249,50 @@ function transformWatchlistItemToMeta(item) {
     };
 }
 
+/**
+ * Le leve del profilo (handoff v8 §2): la watchlist è la libreria condivisa dell'account,
+ * ma il CONTENUTO servito deve rispettare il profilo come gli altri cataloghi — niente
+ * anime dove la politica è `exclude`, solo anime dove è `only`, solo titoli conformi in
+ * Bambini, solo il medium del profilo quando dichiarato.
+ */
+async function leveDelProfilo(userConfig) {
+    try {
+        const { contestoDi, risolviProfiloAttivo } = require('../../profile');
+        const profileId = userConfig?.context?.profileId || risolviProfiloAttivo({ userConfig });
+        const contesto = await contestoDi({ userId: userConfig?.userId, profileId, user: userConfig });
+        return contesto?.leve || { kids: false, anime: 'neutral', medium: null };
+    } catch (_err) {
+        return { kids: false, anime: 'neutral', medium: null };
+    }
+}
+
+/** Un titolo è anime? Stessa regola del resto di YACA: mappatura anime, tipo `anime`, o giapponese + Animation. */
+function eContenutoAnime(item, rigaIndice = null) {
+    if (item?.type === 'anime') return true;
+    const tmdbId = extractTmdbNumericId(item);
+    if (lookupAnimeMappingType(tmdbId)) return true;
+    const generiRaw = item?.genres || item?.genre_ids || rigaIndice?.genres || rigaIndice?.genre_names || [];
+    const generi = Array.isArray(generiRaw)
+        ? generiRaw.map(g => (g && typeof g === 'object' ? (g.name || g.id) : g))
+        : String(generiRaw).split(',');
+    const haAnimazione = generi.some(g => Number(g) === 16 || /animation|animazione/i.test(String(g)));
+    const lingua = String(item?.rawTMDB?.original_language || rigaIndice?.original_language || item?.original_language || '').toLowerCase();
+    return haAnimazione && lingua === 'ja';
+}
+
 async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSettings) {
     const uuid = userConfig.addonUuid || userConfig.uuid;
 
     // 1. Fire async sync if interval passed
     triggerSyncIfNeeded(uuid);
 
-    if (!activeProfileSettings?.kidsMode) {
+    const leve = await leveDelProfilo(userConfig);
+    const kidsMode = Boolean(leve.kids) || Boolean(activeProfileSettings?.kidsMode);
+    const animePolicy = leve.anime === 'only' || leve.anime === 'exclude' ? leve.anime : 'neutral';
+    const mediumRichiesto = leve.medium === 'movie' || leve.medium === 'series' ? leve.medium : null;
+    const serveFiltroContenuto = kidsMode || animePolicy !== 'neutral' || Boolean(mediumRichiesto);
+
+    if (!serveFiltroContenuto) {
         // 2. Query library reading port (percorso deterministico standard)
         const items = await leggiWatchlist({
             addonUuid: uuid,
@@ -272,12 +309,12 @@ async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSett
         return resolvedItems.map(transformWatchlistItemToMeta);
     }
 
-    // Modalità Bambini: i filtri agiscono PRIMA del taglio.
-    // Paginazione a monte da MongoDB con arricchimento progressivo finché la pagina non è piena o la libreria è esausta.
+    // Filtri di contenuto (bambini, politica anime, medium): agiscono PRIMA del taglio.
+    // Paginazione a monte da MongoDB con arricchimento progressivo finché la pagina non è piena.
     const targetCount = (Number(skip) || 0) + WATCHLIST_PAGE_SIZE;
     const safeCatalog = [];
     const BATCH_SIZE = WATCHLIST_PAGE_SIZE;
-    const MAX_WATCHLIST_PAGES = 5; // Limite: max 5 batch (100 elementi)
+    const MAX_WATCHLIST_PAGES = 8;
     let currentMongoSkip = 0;
     let pagesFetched = 0;
 
@@ -294,10 +331,15 @@ async function getWatchlistCatalog(id, type, skip, userConfig, activeProfileSett
         const enrichedBatch = await enrichWatchlistItemsWithTmdbMetadata(batch);
         for (const item of enrichedBatch) {
             const metaItem = transformWatchlistItemToMeta(item);
-            if (!isItemInappropriateForKids(metaItem)) {
-                safeCatalog.push(metaItem);
-                if (safeCatalog.length >= targetCount) break;
+            if (mediumRichiesto && metaItem.type !== mediumRichiesto) continue;
+            if (kidsMode && isItemInappropriateForKids(metaItem)) continue;
+            if (animePolicy !== 'neutral') {
+                const anime = eContenutoAnime(item, metaItem.rawTMDB ? { original_language: metaItem.rawTMDB.original_language } : null);
+                if (animePolicy === 'exclude' && anime) continue;
+                if (animePolicy === 'only' && !anime) continue;
             }
+            safeCatalog.push(metaItem);
+            if (safeCatalog.length >= targetCount) break;
         }
 
         if (safeCatalog.length >= targetCount) break;

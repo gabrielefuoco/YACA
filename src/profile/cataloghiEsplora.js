@@ -31,7 +31,7 @@ const {
 } = require('./tipo');
 const { risolviProfiloAttivo } = require('./door');
 const { buildManifestFingerprint } = require('../stremio/fingerprint');
-const { WATCHLIST_CATALOGS } = require('../stremio/manifest');
+const { WATCHLIST_CATALOGS, CATALOGHI_FISSI } = require('../stremio/manifest');
 const { catalogDefinitionsFromShelves, isHeroCatalogId } = require('../catalog/registry');
 const { resolveCatalogDefinition } = require('../catalog/catalogDefinition');
 const { getCatalogKind } = require('../catalog/catalogKind');
@@ -184,16 +184,27 @@ async function contestoEsplora(userConfig, profileIdRichiesto = null) {
 }
 
 /**
- * Le voci attive effettive del profilo. Con `profile.catalogs` dichiarato sono quelle
- * (anche vuoto); con campo assente sono il seed di default, filtrato sugli elementi
- * davvero servibili nel profilo.
+ * Le voci attive effettive del profilo, filtrate su ciò che è davvero servibile.
+ * Vale sia per la lista dichiarata (possono esserci id rimasti incompatibili dopo un
+ * cambio di tipo) sia per il seed di default: una sola regola, così `attivi` e
+ * `cataloghi?soloAttivi=1` dicono sempre la stessa cosa (handoff v8 §1).
  */
 function vociAttiveEffettive(contesto) {
-    if (contesto.esplicito) return contesto.voci;
     return contesto.voci.filter(voce => {
         const trovato = trovaDefinizione(voce.id, contesto);
         return Boolean(trovato) && servibileNelProfilo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap);
     });
+}
+
+/** Id attivi servibili, nell'ordine dichiarato. */
+function attiviDaVoci(voci, contesto) {
+    const base = Array.isArray(voci)
+        ? voci.filter(voce => {
+            const trovato = trovaDefinizione(voce.id, contesto);
+            return Boolean(trovato) && servibileNelProfilo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap);
+        })
+        : vociAttiveEffettive(contesto);
+    return base.map(v => v.id);
 }
 
 /**
@@ -229,6 +240,7 @@ function voceDi(definizione, fonte, contesto) {
         nome: definizione.name || definizione.nome || id,
         tipo,
         media,
+        ...(definizione.descrizione ? { descrizione: String(definizione.descrizione) } : {}),
         // Il tipo che il manifest dichiara a Stremio. Solo la WATCHLIST anime è dichiarata
         // `anime`; uno scaffale del grafo resta del suo medium, anche quando il badge dice
         // «anime». Derivare il tipo dal badge mandava l'interfaccia a chiedere
@@ -263,8 +275,9 @@ function confrontoTesto(a, b) {
  * @param {string|null} profileId
  * @returns {Promise<{profiloId: string, tipo: string, gruppi: object, configVersion: string|null}>}
  */
-async function elencaEsplora(userConfig, profileId = null) {
+async function elencaEsplora(userConfig, profileId = null, opzioni = {}) {
     const contesto = await contestoEsplora(userConfig, profileId);
+    const soloAttivi = opzioni && opzioni.soloAttivi === true;
     const gruppi = {};
 
     const suggerimenti = contesto.definizioniGrafo
@@ -291,18 +304,39 @@ async function elencaEsplora(userConfig, profileId = null) {
         .sort((a, b) => (ORDINE_TIPI.indexOf(a.tipo) - ORDINE_TIPI.indexOf(b.tipo)) || confrontoTesto(a.nome, b.nome));
     if (tutti.length > 0) gruppi.tutti = tutti;
 
-    // Nessuno scarto silenzioso: un id attivo che non compare in nessun gruppo
-    // (es. catalogo diventato incompatibile dopo un cambio di tipo) si dichiara.
-    const elencati = new Set(Object.values(gruppi).flat().map(v => v.id));
-    const orfani = [...contesto.attive.keys()].filter(id => !elencati.has(id));
+    // Nessuno scarto silenzioso (handoff v8 §1): ogni id attivo non risolvibile o non
+    // servibile è dichiarato in `orfani` con il motivo; i cataloghi fissi del manifest
+    // (Ricerca) sono dichiarati in `fissi` così il conteggio combacia con Stremio.
+    const orfani = [];
+    for (const voce of contesto.voci) {
+        const trovato = trovaDefinizione(voce.id, contesto);
+        if (!trovato) {
+            orfani.push({ id: voce.id, motivo: 'non-risolto' });
+        } else if (!servibileNelProfilo(trovato.definizione, trovato.fonte, contesto.leve, contesto.presetMap)) {
+            orfani.push({ id: voce.id, motivo: 'non-servibile' });
+        }
+    }
     if (orfani.length > 0) {
-        console.warn(`[Esplora] profilo ${contesto.profiloId} (${contesto.tipo}): ${orfani.length} cataloghi attivi non servibili/non elencati (${orfani.join(', ')})`);
+        console.warn(`[Esplora] profilo ${contesto.profiloId} (${contesto.tipo}): ${orfani.length} cataloghi attivi non servibili/non elencati (${orfani.map(o => o.id).join(', ')})`);
+    }
+
+    const attivi = attiviDaVoci(null, contesto);
+    let gruppiRisposta = gruppi;
+    if (soloAttivi) {
+        gruppiRisposta = {};
+        for (const [nome, voci] of Object.entries(gruppi)) {
+            const filtrate = voci.filter(v => v.attivo === true);
+            if (filtrate.length > 0) gruppiRisposta[nome] = filtrate;
+        }
     }
 
     return {
         profiloId: contesto.profiloId,
         tipo: contesto.tipo,
-        gruppi,
+        gruppi: gruppiRisposta,
+        attivi,
+        orfani,
+        fissi: CATALOGHI_FISSI.map(f => ({ id: f.id, type: f.type, nome: f.nome })),
         configVersion: contesto.userConfig?.configVersion || null
     };
 }
@@ -336,20 +370,33 @@ function trovaDefinizione(id, contesto) {
  * Stessa catena dell'attivazione di un profilo (ticket 04): senza il nuovo
  * `configVersion` + `pendingStremioResync` il riconciliatore non spinge nulla.
  */
-async function salvaCataloghi({ userConfig, contesto, voci }) {
+async function salvaCataloghi({ userConfig, contesto, voci, origine = 'pannello', cambi = null }) {
     const uuid = userConfig?.addonUuid || null;
     if (!uuid) throw errore('non_trovato', 'Account utente non trovato.', 404);
 
     const catalogs = voci.map((voce, idx) => ({ id: voce.id, ordine: idx }));
     const profiloAggiornato = { ...contesto.profilo, catalogs };
+    const vociPrima = vociAttiveEffettive(contesto).map(v => ({ id: v.id }));
+    const cambiEffettivi = Array.isArray(cambi) ? cambi : calcolaCambiCataloghi(vociPrima.map(v => v.id), voci.map(v => v.id));
 
     // Il manifest serve il profilo ATTIVO: modificare le liste di un altro profilo
     // non deve dichiarare una risincronizzazione che non cambierebbe nulla.
     const toccaManifest = contesto.profiloId === String(risolviProfiloAttivo({ userConfig }));
+    const voceStorico = {
+        il: new Date(),
+        configVersion: userConfig?.configVersion || null,
+        origine: origine === 'agente' ? 'agente' : 'pannello',
+        profilo: contesto.profiloId,
+        cambi: Array.isArray(cambiEffettivi) ? cambiEffettivi : []
+    };
+
     if (!toccaManifest) {
         await AddonConfig.updateOne(
             { uuid, 'profiles.id': contesto.profiloId },
-            { $set: { 'profiles.$.catalogs': catalogs } }
+            {
+                $set: { 'profiles.$.catalogs': catalogs },
+                $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } }
+            }
         );
         return {
             profiloId: contesto.profiloId,
@@ -357,7 +404,7 @@ async function salvaCataloghi({ userConfig, contesto, voci }) {
             configVersion: userConfig?.configVersion || null,
             manifestChanged: false,
             cataloghi: catalogs,
-            attivi: voci.map(v => v.id)
+            attivi: attiviDaVoci(voci, contesto)
         };
     }
 
@@ -376,6 +423,7 @@ async function salvaCataloghi({ userConfig, contesto, voci }) {
         ? nanoid(8)
         : (userConfig?.configVersion || nanoid(8));
 
+    voceStorico.configVersion = configVersion;
     await AddonConfig.updateOne(
         { uuid, 'profiles.id': contesto.profiloId },
         {
@@ -386,7 +434,8 @@ async function salvaCataloghi({ userConfig, contesto, voci }) {
                 // «Invalidare» = il manifest va riscritto: senza questo il
                 // riconciliatore all'avvio non spinge la nuova collezione.
                 'config.pendingStremioResync': true
-            }
+            },
+            $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } }
         }
     );
 
@@ -396,15 +445,32 @@ async function salvaCataloghi({ userConfig, contesto, voci }) {
         configVersion,
         manifestChanged,
         cataloghi: catalogs,
-        attivi: voci.map(v => v.id)
+        attivi: attiviDaVoci(voci, contesto)
     };
+}
+
+/** Differenza fra la lista attiva prima e dopo: [{ id, da: boolean, a: boolean }]. */
+function calcolaCambiCataloghi(prima = [], dopo = []) {
+    const setPrima = new Set(prima);
+    const setDopo = new Set(dopo);
+    const cambi = [];
+    for (const id of setDopo) {
+        if (!setPrima.has(id)) cambi.push({ id, da: false, a: true });
+    }
+    for (const id of setPrima) {
+        if (!setDopo.has(id)) cambi.push({ id, da: true, a: false });
+    }
+    if (cambi.length === 0 && prima.length > 0 && prima.join('|') !== dopo.join('|')) {
+        cambi.push({ id: '_ordine', da: prima, a: dopo });
+    }
+    return cambi;
 }
 
 /**
  * Attiva o disattiva un catalogo nel profilo. Idempotente: un doppio click non
  * riscrive niente e non bumpa la versione.
  */
-async function attivaCatalogo({ userConfig, id, attivo, profileId = null } = {}) {
+async function attivaCatalogo({ userConfig, id, attivo, profileId = null, origine = 'pannello' } = {}) {
     if (typeof id !== 'string' || !id.trim()) {
         throw errore('catalogo_non_valido', 'Il campo `id` è obbligatorio e deve essere una stringa non vuota.');
     }
@@ -439,14 +505,20 @@ async function attivaCatalogo({ userConfig, id, attivo, profileId = null } = {})
             tipo: contesto.tipo,
             id: id.trim(),
             attivo: presente,
-            attivi: voci.map(v => v.id),
+            attivi: attiviDaVoci(voci, contesto),
             configVersion: userConfig?.configVersion || null,
             manifestChanged: false
         };
     }
 
     return {
-        ...(await salvaCataloghi({ userConfig, contesto, voci })),
+        ...(await salvaCataloghi({
+            userConfig,
+            contesto,
+            voci,
+            origine,
+            cambi: [{ id: id.trim(), da: presente, a: attivo === true }]
+        })),
         id: id.trim(),
         attivo
     };
@@ -457,7 +529,7 @@ async function attivaCatalogo({ userConfig, id, attivo, profileId = null } = {})
  * duplicati e gli attivi mancanti sono rifiutati: un riordino non è un modo per
  * disattivare qualcosa di nascosto.
  */
-async function riordinaCataloghi({ userConfig, ids, profileId = null } = {}) {
+async function riordinaCataloghi({ userConfig, ids, profileId = null, origine = 'pannello' } = {}) {
     if (!Array.isArray(ids)) {
         throw errore('ordine_non_valido', 'Il campo `ids` è obbligatorio e deve essere un array di identificatori.');
     }
@@ -495,8 +567,228 @@ async function riordinaCataloghi({ userConfig, ids, profileId = null } = {}) {
     return salvaCataloghi({
         userConfig,
         contesto,
-        voci: ids.map(id => ({ id }))
+        voci: ids.map(id => ({ id })),
+        origine,
+        cambi: [{ id: '_ordine', da: idAttivi, a: ids }]
     });
+}
+
+const RE_RIGA_DINAMICA = /^yaca_(r_)?[A-Za-z0-9-]+_(movie|series|tv)$/i;
+
+function eIdRigaDinamica(id, customIds = new Set()) {
+    if (typeof id !== 'string') return false;
+    if (WATCHLIST_PER_ID.has(id)) return false;
+    if (id.startsWith('yaca_preset_') || id === 'yaca_search_standard') return false;
+    if (customIds.has(id)) return false;
+    return RE_RIGA_DINAMICA.test(id);
+}
+
+function rigaServibile(riga) {
+    if (!riga || typeof riga !== 'object') return false;
+    if (riga.stato === 'spenta' || riga.nascosta === true) return false;
+    if (Array.isArray(riga.titoli) && riga.titoli.length === 0) return false;
+    return true;
+}
+
+/**
+ * Riconciliazione dei cataloghi dinamici del profilo alla compilazione (handoff v8 §1).
+ *
+ * `profile.catalogs` dichiarato può contenere id di righe che non esistono più (orfani) e non
+ * contenere righe nuove: qui si tolgono i `yaca_r_*`/`yaca_*` non più validi, si aggiungono
+ * le righe nuove accese (non quelle spente/nascoste) e si preservano ordine, preset,
+ * watchlist e creazioni scelte. Una riga che esisteva già e non era attiva era stata spenta
+ * dall'utente: non si riattiva. Se `profile.catalogs` è assente (seed di default) non si
+ * tocca nulla: il default segue già le righe correnti.
+ */
+async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, profiloId, righePrima = [], righeDopo = [] } = {}) {
+    if (!profiloId) return { cambiato: false };
+    let uuid = addonUuid;
+    if (!uuid && userId) {
+        try {
+            const { accountDi } = require('../configurazione');
+            const account = await accountDi(userId);
+            uuid = account?.addonUuid || null;
+        } catch (_err) { uuid = null; }
+    }
+    if (!uuid) return { cambiato: false };
+
+    const doc = await AddonConfig.findOne({ uuid }).lean();
+    if (!doc) return { cambiato: false };
+    const profili = Array.isArray(doc.profiles) ? doc.profiles : [];
+    const profilo = profili.find(p => p && String(p.id) === String(profiloId));
+    if (!profilo || !Array.isArray(profilo.catalogs)) return { cambiato: false, motivo: 'nessuna-lista-esplicita' };
+
+    const customIds = new Set((Array.isArray(doc.customCatalogs) ? doc.customCatalogs : []).map(c => c && c.id).filter(Boolean));
+    const primaVoci = profilo.catalogs
+        .map((v, idx) => ({ id: typeof v?.id === 'string' ? v.id : '', ordine: Number.isFinite(Number(v?.ordine)) ? Number(v.ordine) : idx, idx }))
+        .filter(v => v.id)
+        .sort((a, b) => (a.ordine - b.ordine) || (a.idx - b.idx))
+        .map(v => v.id);
+    const primaIdSet = new Set(primaVoci);
+
+    const heroPrima = new Set((Array.isArray(righePrima) ? righePrima : []).map(r => String(r?.catalog_id || '')).filter(Boolean));
+    const validi = (Array.isArray(righeDopo) ? righeDopo : []).filter(rigaServibile).map(r => String(r?.catalog_id || '')).filter(Boolean);
+    const validiSet = new Set(validi);
+
+    const rimossi = [];
+    const tenute = [];
+    for (const id of primaVoci) {
+        if (eIdRigaDinamica(id, customIds) && !validiSet.has(id)) {
+            rimossi.push(id);
+            continue;
+        }
+        tenute.push(id);
+    }
+    // Una riga che esisteva già nella home precedente e non era attiva era stata spenta
+    // dall'utente: non si riattiva. Si aggiungono solo le righe davvero nuove.
+    const aggiunti = [];
+    for (const id of validi) {
+        if (tenute.includes(id) || primaIdSet.has(id) || heroPrima.has(id)) continue;
+        tenute.push(id);
+        aggiunti.push(id);
+    }
+
+    const dopoVoci = tenute;
+    if (dopoVoci.length === primaVoci.length && dopoVoci.every((id, i) => id === primaVoci[i])) {
+        return { cambiato: false };
+    }
+
+    const catalogs = dopoVoci.map((id, idx) => ({ id, ordine: idx }));
+    const profiliDopo = profili.map(p => (p && String(p.id) === String(profiloId) ? { ...p, catalogs } : p));
+    const attivo = String(doc.config?.activeProfileId || '');
+    const toccaManifest = String(profiloId) === attivo;
+    const cambi = calcolaCambiCataloghi(primaVoci, dopoVoci);
+    const voceStorico = {
+        il: new Date(),
+        configVersion: doc.config?.configVersion || null,
+        origine: 'compilazione',
+        profilo: String(profiloId),
+        cambi
+    };
+
+    if (!toccaManifest) {
+        await AddonConfig.updateOne(
+            { uuid, 'profiles.id': String(profiloId) },
+            { $set: { 'profiles.$.catalogs': catalogs }, $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } } }
+        );
+        return { cambiato: true, aggiunti, rimossi, configVersion: doc.config?.configVersion || null };
+    }
+
+    const nextFingerprint = buildManifestFingerprint({
+        activeProfileId: attivo,
+        profiles: profiliDopo,
+        customCatalogs: doc.customCatalogs || []
+    });
+    const previousFingerprint = typeof doc.config?.manifestFingerprint === 'string' ? doc.config.manifestFingerprint : null;
+    const manifestChanged = !previousFingerprint || previousFingerprint !== nextFingerprint;
+    const configVersion = manifestChanged ? nanoid(8) : (doc.config?.configVersion || nanoid(8));
+    voceStorico.configVersion = configVersion;
+    await AddonConfig.updateOne(
+        { uuid, 'profiles.id': String(profiloId) },
+        {
+            $set: {
+                'profiles.$.catalogs': catalogs,
+                'config.manifestFingerprint': nextFingerprint,
+                'config.configVersion': configVersion,
+                'config.pendingStremioResync': manifestChanged ? true : Boolean(doc.config?.pendingStremioResync)
+            },
+            $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } }
+        }
+    );
+    return { cambiato: true, aggiunti, rimossi, configVersion, manifestChanged };
+}
+
+/**
+ * GET /api/agent/v1/cataloghi/storico — log leggero delle modifiche ai cataloghi attivi
+ * (attivazioni, riordini, riconciliazioni, creazioni): [{ il, configVersion, origine, cambi }].
+ */
+async function leggiStoricoCataloghi({ userId, profileId = null, limit = 20 } = {}) {
+    const { accountDi } = require('../configurazione');
+    const account = await accountDi(userId).catch(() => null);
+    const uuid = account?.addonUuid || null;
+    if (!uuid) return { storico: [] };
+    const doc = await AddonConfig.findOne({ uuid }).lean();
+    const storico = Array.isArray(doc?.cataloghiStorico) ? doc.cataloghiStorico : [];
+    let lim = Number(limit);
+    if (!Number.isInteger(lim) || lim < 1) lim = 20;
+    lim = Math.min(lim, 50);
+    const filtrato = profileId ? storico.filter(v => !v.profilo || String(v.profilo) === String(profileId)) : storico;
+    return {
+        storico: filtrato.slice(-lim).reverse().map(v => ({
+            il: v.il instanceof Date ? v.il.toISOString() : (v.il || null),
+            configVersion: v.configVersion || null,
+            origine: v.origine || 'pannello',
+            profilo: v.profilo || null,
+            cambi: Array.isArray(v.cambi) ? v.cambi : []
+        }))
+    };
+}
+
+function chiaveDaMetaCatalogo(meta, tipoStremio) {
+    const idPulito = String(meta?.id || '').replace(/^tmdb:(movie|tv|series):(\d+)$/i, 'tmdb:$2');
+    const match = /^tmdb:(\d+)$/i.exec(idPulito);
+    if (!match) return null;
+    const medium = tipoStremio === 'series' ? 'tv' : 'movie';
+    return medium + ':' + match[1];
+}
+
+/**
+ * POST /api/profilo/cataloghi/valuta { ids: [..], profileId? } — metriche di scelta per i
+ * cataloghi (handoff v8 §3): totale, votoMedio, quotaSotto7, quotaAnime, esempi. Usa lo
+ * stesso serving e la stessa cache dell'anteprima: nessuna chiamata esterna dedicata.
+ */
+async function valutaCataloghi({ userConfig, ids, profileId = null } = {}) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 30 || ids.some(id => typeof id !== 'string' || !id.trim())) {
+        throw errore('richiesta_non_valida', 'Il campo ids è obbligatorio: array di 1..30 identificatori stringa.');
+    }
+    const contesto = await contestoEsplora(userConfig, profileId);
+    const { contestoDi } = require('./context');
+    const profileContext = await contestoDi({
+        userId: userConfig.userId,
+        profileId: contesto.profiloId,
+        addonUuid: userConfig.addonUuid,
+        user: userConfig
+    });
+    const fullUserConfig = { ...userConfig, activeProfileId: contesto.profiloId, context: profileContext };
+    const { catalogHandler } = require('../stremio/catalogHandler');
+    const { leggiMetaSemiBatch } = require('../cura');
+    const hostUrl = 'http://localhost:' + String(process.env.PORT || 7000);
+    const valutazioni = [];
+
+    for (const idGrezzo of ids) {
+        const id = idGrezzo.trim();
+        const trovato = trovaDefinizione(id, contesto);
+        if (!trovato) {
+            valutazioni.push({ id, errore: 'catalogo_sconosciuto' });
+            continue;
+        }
+        const tipoStremio = voceDi(trovato.definizione, trovato.fonte, contesto).stremioType || 'movie';
+        try {
+            const esito = await catalogHandler({ id, type: tipoStremio, extra: { skip: 0 } }, fullUserConfig, hostUrl);
+            const metas = Array.isArray(esito?.metas) ? esito.metas.slice(0, 20) : [];
+            const chiavi = metas.map(m => chiaveDaMetaCatalogo(m, tipoStremio));
+            const metaMappa = await leggiMetaSemiBatch(chiavi.filter(Boolean));
+            let somma = 0; let sotto7 = 0; let anime = 0; let conVoto = 0;
+            for (let i = 0; i < metas.length; i += 1) {
+                const m = metas[i];
+                const info = chiavi[i] ? metaMappa.get(chiavi[i]) : null;
+                const voto = Number(info?.voto ?? m.vote_average ?? m.voto ?? 0) || 0;
+                if (voto > 0) { conVoto += 1; somma += voto; if (voto < 7) sotto7 += 1; }
+                if (info?.anime === true || m.anime === true || m.is_anime === true) anime += 1;
+            }
+            valutazioni.push({
+                id,
+                totale: metas.length,
+                votoMedio: conVoto > 0 ? Math.round((somma / conVoto) * 10) / 10 : null,
+                quotaSotto7: conVoto > 0 ? Math.round((sotto7 / conVoto) * 100) / 100 : null,
+                quotaAnime: metas.length > 0 ? Math.round((anime / metas.length) * 100) / 100 : 0,
+                esempi: metas.slice(0, 3).map(m => String(m.name || '').replace(/ · ITA$/, ''))
+            });
+        } catch (err) {
+            valutazioni.push({ id, errore: err?.message || 'valutazione fallita' });
+        }
+    }
+    return { profiloId: contesto.profiloId, valutazioni };
 }
 
 module.exports = {
@@ -509,5 +801,11 @@ module.exports = {
     servibileWatchlist,
     elencaEsplora,
     attivaCatalogo,
-    riordinaCataloghi
+    riordinaCataloghi,
+    valutaCataloghi,
+    riconciliaCataloghiProfilo,
+    leggiStoricoCataloghi,
+    calcolaCambiCataloghi,
+    vociAttiveEffettive,
+    attiviDaVoci
 };

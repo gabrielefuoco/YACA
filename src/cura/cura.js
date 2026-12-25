@@ -30,6 +30,7 @@ const {
 } = require('./risoluzione');
 const { conflittoVersione, richiestaNonValida } = require('./errori');
 const { isoData, versioniDi } = require('./versioni');
+const { bumpEpochLetture } = require('../cache/epochLetture');
 
 async function leggiViva(owner, profilo) {
     const doc = await HomeCompilata.findOne({ owner, profilo }).lean();
@@ -38,6 +39,34 @@ async function leggiViva(owner, profilo) {
 
 async function leggiCuraDoc(owner, profilo) {
     return Cura.findOne({ owner, profilo }).lean();
+}
+
+/**
+ * Assorbe le operazioni ridondanti della cura (handoff v8 §6):
+ *  - `riga.nascondi { nascosto: true }` implica la riga spenta: se la riga della home
+ *    corrente è già spenta, la `riga.stato acceso: false` per lo stesso rowId è ridondante
+ *    e si toglie (se la riga è ancora accesa si tiene: la serve alla validazione «spegni
+ *    prima con riga.stato»);
+ *  - `riga.nascondi { nascosto: false }` (ripristino) è l'assenza dell'op: si toglie.
+ */
+function compattaOperazioniRidondanti(operazioni = [], righeVive = []) {
+    if (!Array.isArray(operazioni) || operazioni.length === 0) return Array.isArray(operazioni) ? operazioni : [];
+    const ultimoNascondi = new Map();
+    for (const op of operazioni) {
+        if (op && op.op === 'riga.nascondi' && typeof op.rowId === 'string') {
+            ultimoNascondi.set(op.rowId, op.nascosto !== false);
+        }
+    }
+    const nascosti = new Set([...ultimoNascondi.entries()].filter(([, v]) => v).map(([k]) => k));
+    const spenteInHome = new Set((Array.isArray(righeVive) ? righeVive : [])
+        .filter(r => r && r.stato === 'spenta')
+        .map(r => String(r.rowId)));
+    return operazioni.filter(op => {
+        if (!op || typeof op !== 'object') return true;
+        if (op.op === 'riga.nascondi' && op.nascosto === false) return false;
+        if (op.op === 'riga.stato' && op.acceso === false && nascosti.has(op.rowId) && spenteInHome.has(String(op.rowId))) return false;
+        return true;
+    });
 }
 
 const STORICO_MAX_VOCI = 50;
@@ -262,6 +291,8 @@ async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNo
 
     const aggiornataIl = new Date();
     const nascoste = risolto?.nascoste ? [...risolto.nascoste] : [];
+    // Operazioni ridondanti assorbite prima di salvare (handoff v8 §6).
+    const operazioniDaSalvare = compattaOperazioniRidondanti(operazioniNormalizzate, viva?.righe || []);
     const ultimaScrittura = { origine: origineNorm, il: aggiornataIl };
     const voceStorico = {
         versione: versioneAttuale + 1,
@@ -279,7 +310,7 @@ async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNo
                 $set: {
                     owner: userId,
                     profilo: profilo.id,
-                    operazioni: operazioniNormalizzate,
+                    operazioni: operazioniDaSalvare,
                     nascoste,
                     aggiornataIl,
                     ultimaScrittura
@@ -311,11 +342,13 @@ async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNo
         throw conflittoVersione('La cura è stata modificata nel frattempo.', details);
     }
 
+    // Una scrittura della cura invalida le letture memoizzate (/state, /seeds).
+    bumpEpochLetture();
     return formattaRispostaCura({
         doc,
         viva,
         profilo,
-        operazioniFallback: operazioniNormalizzate,
+        operazioniFallback: operazioniDaSalvare,
         versioneFallback: versioneAttuale + 1,
         aggiornataFallback: aggiornataIl
     });
@@ -461,6 +494,7 @@ async function patchCura({
 }
 
 module.exports = {
+    compattaOperazioniRidondanti,
     leggiCura,
     leggiStoricoCura,
     scriviCura,

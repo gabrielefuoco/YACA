@@ -181,6 +181,8 @@ function defineCatalog(rawDef = {}) {
         id,
         name,
         emoji,
+        // Descrizione per l'agente/Esplora (handoff v8 §3): testo breve, facoltativo.
+        ...(rawDef.descrizione ? { descrizione: String(rawDef.descrizione) } : {}),
         mediaSet,
         anime,
         filters,

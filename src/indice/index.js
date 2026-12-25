@@ -174,6 +174,47 @@ class IndiceModule {
     }
 
     /**
+     * Lookup puntuale di PIÙ titoli in due query sole (handoff v8 §10): invece di N
+     * `getById` (una query DuckDB ciascuno, ~5-15 ms di overhead a testa) si interroga
+     * `WHERE id IN (...)` una volta per tabella.
+     *
+     * @param {Array<{id: number|string, type?: 'movie'|'tv'|'series'}>} items
+     * @returns {Promise<Map<string, Object>>} chiave `${tipoNormalizzato}:${id}` → riga
+     */
+    async getByIds(items = []) {
+        const risultato = new Map();
+        const perTabella = { movies: [], tv: [] };
+        const visti = new Set();
+        for (const item of Array.isArray(items) ? items : []) {
+            const cleanId = Number(String(item?.id ?? '').replace(/^tmdb:/i, ''));
+            if (!Number.isFinite(cleanId) || cleanId <= 0) continue;
+            const table = (item.type === 'tv' || item.type === 'series') ? 'tv' : 'movies';
+            const chiave = `${table}:${cleanId}`;
+            if (visti.has(chiave)) continue;
+            visti.add(chiave);
+            perTabella[table].push(cleanId);
+        }
+        const CHUNK = 400;
+        for (const table of ['movies', 'tv']) {
+            const ids = perTabella[table];
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const pezzo = ids.slice(i, i + CHUNK);
+                let rows = [];
+                try {
+                    rows = await this.duckDb.query(`SELECT * FROM ${table} WHERE id IN (${pezzo.join(',')})`, []);
+                } catch (_err) {
+                    rows = [];
+                }
+                for (const row of rows || []) {
+                    const id = Number(row?.id);
+                    if (Number.isFinite(id)) risultato.set(`${table}:${id}`, row);
+                }
+            }
+        }
+        return risultato;
+    }
+
+    /**
      * Dettagli meta di un titolo (usato dal serving meta).
      *
      * @param {number|string} tmdbId

@@ -24,6 +24,7 @@
  */
 const { WatchHistory, ProfileSeedRule } = require('./models');
 const { contestoCronologia } = require('./reader');
+const { bumpEpochLetture } = require('../cache/epochLetture');
 
 const SORGENTE_AGENTE = 'agent';
 
@@ -302,6 +303,7 @@ function unisciSegnaleAgente(signals, { tipo, at }) {
  * @returns {Promise<{profileId: string, tmdbId: number, tipo: string, source: 'agent', at: string|null}>}
  */
 async function scriviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo, at } = {}) {
+    bumpEpochLetture();
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui scrivere il segnale.");
     const { id, typeEsplicito } = parseSemeSegnale(tmdbId, medium);
     const tipoPulito = validaTipo(tipo);
@@ -350,6 +352,7 @@ async function scriviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo, at
  * @returns {Promise<{profileId: string, tmdbId: number, tipo: string, rimosso: boolean}>}
  */
 async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo } = {}) {
+    bumpEpochLetture();
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui rimuovere il segnale.");
     const { id, typeEsplicito } = parseSemeSegnale(tmdbId, medium);
     const tipoPulito = validaTipo(tipo);
@@ -430,6 +433,7 @@ async function leggiRegoleSemi({ userId, profileId } = {}) {
  * @param {{userId: string, profileId?: string, chiave: string, motivo?: string}} params
  */
 async function ignoraSeme({ userId, profileId, chiave, motivo } = {}) {
+    bumpEpochLetture();
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui ignorare il seme.");
     const chiavePulita = validaChiaveCanonica(chiave, 'chiave');
     const motivoPulito = validaMotivo(motivo);
@@ -453,6 +457,7 @@ async function ignoraSeme({ userId, profileId, chiave, motivo } = {}) {
  * @param {{userId: string, profileId?: string, chiave: string}} params
  */
 async function rimuoviIgnoraSeme({ userId, profileId, chiave } = {}) {
+    bumpEpochLetture();
     if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui rimuovere l'esclusione.");
     const chiavePulita = validaChiaveCanonica(chiave, 'chiave');
     const RuleModel = getRuleModel();
@@ -510,6 +515,7 @@ async function overrideSeme({ userId, profileId, da, a, chiave, medium, motivo }
         { $set: { a: chiaveA, motivo: motivoPulito, il } },
         { upsert: true }
     );
+    bumpEpochLetture();
     return { profileId: context, da: chiaveDa, a: chiaveA, motivo: motivoPulito, il: il.toISOString() };
 }
 

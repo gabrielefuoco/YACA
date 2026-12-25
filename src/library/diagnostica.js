@@ -22,6 +22,25 @@ const { risolviAddonUuid } = require('./seeds');
 const CHIAVE_CANONICA_RE = /^(movie|tv):([1-9]\d*)$/i;
 
 /**
+ * Gravità dei motivi di risoluzione (handoff v8 §8): un titolo con titolo/anno corretti e solo
+ * l'id di provenienza non mappato (IMDb/kitsu) non richiede intervento; un medium sbagliato o
+ * un id ambiguo sì. "errore" = da correggere, "provenienza" = informativo.
+ */
+const GRAVITA_MOTIVI = Object.freeze({
+    'tipo-incoerente': 'errore',
+    'doppio-prefisso': 'errore',
+    'titolo-ambiguo': 'errore',
+    'kitsu-senza-mappa': 'provenienza',
+    'imdb-non-mappato': 'provenienza',
+    'id-non-risolto': 'provenienza',
+    'ignorato-come-seme': 'provenienza'
+});
+
+function gravitaDiMotivo(motivo) {
+    return GRAVITA_MOTIVI[String(motivo || '')] || 'provenienza';
+}
+
+/**
  * Carica l'indice locale in modo difensivo (nei test senza parquet può mancare o essere mockato).
  */
 function caricaIndice() {
@@ -104,6 +123,7 @@ function normalizzaVoceLibreria(item, rawEffectiveId) {
         risoluzione = { ok: false, motivo: 'tipo-incoerente' };
     }
 
+    const gravita = risoluzione.ok ? null : gravitaDiMotivo(risoluzione.motivo);
     return {
         ...item,
         _id: itemIdCanonico,
@@ -112,7 +132,9 @@ function normalizzaVoceLibreria(item, rawEffectiveId) {
         tmdbId,
         medium,
         fonte,
-        risoluzione
+        risoluzione,
+        gravita,
+        richiedeIntervento: gravita === 'errore'
     };
 }
 
@@ -152,7 +174,9 @@ function applicaOverrideLibreria(voci = [], overrides = []) {
                 motivo: ov.motivo || null,
                 il: ov.il || null
             },
-            risoluzione: { ok: true, override: true }
+            risoluzione: { ok: true, override: true },
+            gravita: null,
+            richiedeIntervento: false
         };
     });
 }
@@ -166,21 +190,41 @@ async function arricchisciConTipoIncoerente(voci = []) {
     const indice = caricaIndice();
     if (!indice) return voci;
 
-    await Promise.all(voci.map(async voce => {
-        if (!voce?.risoluzione?.ok || voce.risoluzione.override) return;
-        if (!voce.tmdbId || voce.medium !== 'tv') return;
+    const candidate = voci.filter(voce => voce?.risoluzione?.ok && !voce.risoluzione.override && voce.tmdbId && voce.medium === 'tv');
+    if (candidate.length === 0) return voci;
+
+    // Batch (handoff v8 §10): una query per tabella invece di 2 per voce candidata.
+    const righeTv = new Map();
+    const righeFilm = new Map();
+    if (typeof indice.getByIds === 'function') {
         try {
-            const rigaTv = await indice.getById(voce.tmdbId, 'tv');
+            const mappa = await indice.getByIds(candidate.flatMap(voce => ([
+                { id: voce.tmdbId, type: 'tv' },
+                { id: voce.tmdbId, type: 'movie' }
+            ])));
+            for (const voce of candidate) {
+                righeTv.set(voce.tmdbId, mappa.get(`tv:${voce.tmdbId}`) || null);
+                righeFilm.set(voce.tmdbId, mappa.get(`movies:${voce.tmdbId}`) || null);
+            }
+        } catch (_err) { /* si ricade sotto, voce per voce */ }
+    }
+
+    await Promise.all(candidate.map(async voce => {
+        try {
+            let rigaTv = righeTv.has(voce.tmdbId) ? righeTv.get(voce.tmdbId) : undefined;
+            let rigaFilm = righeFilm.has(voce.tmdbId) ? righeFilm.get(voce.tmdbId) : undefined;
+            if (rigaTv === undefined) rigaTv = await indice.getById(voce.tmdbId, 'tv');
             const testoGeneri = estraiGeneriTesto(rigaTv?.genres || rigaTv?.genre_names);
-            if (/\bnews\b/.test(testoGeneri)) {
-                const rigaFilm = await indice.getById(voce.tmdbId, 'movie');
-                if (rigaFilm) {
-                    voce.risoluzione = {
-                        ok: false,
-                        motivo: 'tipo-incoerente',
-                        chiaveSuggerita: `movie:${voce.tmdbId}`
-                    };
-                }
+            if (!/\bnews\b/.test(testoGeneri)) return;
+            if (rigaFilm === undefined) rigaFilm = await indice.getById(voce.tmdbId, 'movie');
+            if (rigaFilm) {
+                voce.risoluzione = {
+                    ok: false,
+                    motivo: 'tipo-incoerente',
+                    chiaveSuggerita: `movie:${voce.tmdbId}`
+                };
+                voce.gravita = 'errore';
+                voce.richiedeIntervento = true;
             }
         } catch (_err) {}
     }));
@@ -352,11 +396,15 @@ async function calcolaRisoluzioniSospette({ userId, profileId, addonUuid = null 
         const eSospetto = voce.risoluzione && voce.risoluzione.ok === false;
         if (!eSospetto && !eIgnorato) continue;
 
+        const motivo = eSospetto ? voce.risoluzione.motivo : 'ignorato-come-seme';
+        const gravita = gravitaDiMotivo(motivo);
         const voceSospetta = {
             itemId: voce.itemId,
             rawItemId: voce.rawItemId || voce.itemId,
             titolo: voce.name || null,
-            motivo: eSospetto ? voce.risoluzione.motivo : 'ignorato-come-seme'
+            motivo,
+            gravita,
+            richiedeIntervento: gravita === 'errore'
         };
         if (voce.risoluzione?.chiaveSuggerita) {
             voceSospetta.chiaveSuggerita = voce.risoluzione.chiaveSuggerita;
@@ -374,6 +422,8 @@ async function calcolaRisoluzioniSospette({ userId, profileId, addonUuid = null 
 }
 
 module.exports = {
+    GRAVITA_MOTIVI,
+    gravitaDiMotivo,
     normalizzaVoceLibreria,
     applicaOverrideLibreria,
     arricchisciConTipoIncoerente,

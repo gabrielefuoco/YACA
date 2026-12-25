@@ -17,6 +17,7 @@
  * (Stremio continua a servire quella) ma registra `ultimoTentativo.esito: 'errore'`, così
  * `/state` può dirlo (ticket 09 §5).
  */
+const { bumpEpochLetture } = require('../cache/epochLetture');
 const graphClient = require('../clients/graphClient');
 const Cura = require('./models/Cura');
 const HomeCompilata = require('./models/HomeCompilata');
@@ -34,6 +35,7 @@ const {
 } = require('./semi');
 const { raccogliSemiDalleOperazioni } = require('./operazioni');
 const { risolviCura } = require('./risoluzione');
+const { compattaOperazioniRidondanti } = require('./cura');
 const {
     costruisciRighe,
     applicaDedupEMetriche,
@@ -403,6 +405,21 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             }
         }
 
+        // Pulizia alla compilazione (handoff v8 §6): le operazioni ridondanti (riga.stato
+        // acceso:false su una riga nascosta e già spenta, riga.nascondi nascosto:false) si
+        // assorbono qui, senza toccare `versione` (expectedVersion del client resta valida).
+        const operazioniCompattate = compattaOperazioniRidondanti(operazioniFinali, righe);
+        if (JSON.stringify(operazioniCompattate) !== JSON.stringify(operazioniFinali)) {
+            try {
+                await Cura.updateOne(
+                    { owner: userId, profilo: profilo.id },
+                    { $set: { operazioni: operazioniCompattate } }
+                );
+            } catch (err) {
+                console.warn('[Cura] Pulizia operazioni ridondanti fallita:', err.message);
+            }
+        }
+
         const righeOrfane = trovaRigheOrfane(operazioniFinali, righe);
         const righeMotoreNonRispettate = trovaRigheMotoreNonRispettate(
             operazioniFinali,
@@ -424,6 +441,7 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             migrazioniRighe,
             motiviMigrazione
         );
+        bumpEpochLetture();
         const versioni = normalizzaVersioni(risposta.versioni);
         const durataMs = Date.now() - inizio;
 
@@ -441,6 +459,20 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
                 ultimoTentativo: { il: new Date(), durataMs, esito: 'ok', errore: null }
             }
         });
+
+        // Riconciliazione dei cataloghi dinamici del profilo (handoff v8 §1): togliere gli id
+        // riga non più esistenti, aggiungere le righe nuove accese, preservare le scelte.
+        try {
+            const { riconciliaCataloghiProfilo } = require('../profile/cataloghiEsplora');
+            await riconciliaCataloghiProfilo({
+                userId,
+                profiloId: profilo.id,
+                righePrima: viva?.righe || [],
+                righeDopo: righeFinali
+            });
+        } catch (err) {
+            console.warn('[Cura] Riconciliazione cataloghi del profilo fallita:', err.message);
+        }
 
         return {
             versioni,

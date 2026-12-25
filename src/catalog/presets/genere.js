@@ -92,7 +92,8 @@ module.exports = [
         category: '🐉 Fantascienza & Fantasy',
         type: 'movie',
         presentation_strategy: 'popularity',
-        queries: [{ strategy: 'discovery', with_genres: '878,53', sort_by: 'popularity.desc', 'vote_count.gte': 50 }]
+        descrizione: 'Thriller di fantascienza con voto ≥ 6.7 e almeno 500 voti, ordinati per qualità.',
+        queries: [{ strategy: 'discovery', with_genres: '878,53', sort_by: 'vote_average.desc', 'vote_average.gte': 6.7, 'vote_count.gte': 500 }]
     },
 
     // =============================================

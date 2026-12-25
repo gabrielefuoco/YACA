@@ -306,10 +306,16 @@ router.post('/anteprima', async (req, res) => {
             }
 
             const eManuale = definizione.source === 'manuale';
-            const tipoAtteso = (definizione.type === 'movie' || definizione.type === 'series')
+            let tipoAtteso = (definizione.type === 'movie' || definizione.type === 'series')
                 ? definizione.type
                 : null;
-            const tipoRichiesto = customType || (eManuale ? (tipoAtteso || 'movie') : 'movie');
+            // Handoff v8 §9: senza `type` esplicito il tipo si deduce dal catalogo noto
+            // (watchlist, presets, righe, creazioni), non si assume `movie` a priori.
+            if (!tipoAtteso) {
+                if (definizione.medium === 'series' || /(_series|_tv)$/i.test(String(id))) tipoAtteso = 'series';
+                else if (definizione.medium === 'movie' || /_movie$/i.test(String(id))) tipoAtteso = 'movie';
+            }
+            const tipoRichiesto = customType || tipoAtteso || 'movie';
 
             if (tipoRichiesto !== 'movie' && tipoRichiesto !== 'series') {
                 return erroreDominio(

@@ -16,6 +16,27 @@ const { raccoltaSemi, conteggiSemi, chiaveDaMedium, eChiaveTipizzata, mediumDaCh
 const { rigaPubblica, chiaveTitolo } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
 const { richiestaNonValida } = require('./errori');
+const { leggiEpochLetture } = require('../cache/epochLetture');
+
+// Memoizzazione breve delle letture dell'agente (handoff v8 §10): /state e /seeds
+// costano un giro di libreria + indice; l'agente li chiama in raffica. TTL corto (10 s) e
+// chiave con l'epoch delle scritture: una scrittura invalida subito, non a scadenza.
+const LETTURE_TTL_MS = 10 * 1000;
+const RISOLUZIONI_TTL_MS = 60 * 1000;
+const cacheStato = new Map();
+const cacheSemi = new Map();
+const cacheRisoluzioni = new Map();
+
+function chiaveCacheLettura(kind, userId, profileId) {
+    return `${kind}::${userId}::${profileId}::${leggiEpochLetture()}`;
+}
+
+/** Svuota le memoizzazioni delle letture (scritture concorrenti, test). */
+function svuotaCacheLetture() {
+    cacheStato.clear();
+    cacheSemi.clear();
+    cacheRisoluzioni.clear();
+}
 
 const META_CACHE_TTL_MS = 5 * 60 * 1000;
 const META_CACHE_MAX = 2000;
@@ -139,16 +160,32 @@ async function leggiMetaSemiBatch(chiavi) {
     }
 
     if (mancanti.length > 0 && indice) {
-        await Promise.all(mancanti.map(async chiave => {
-            const tmdbId = tmdbIdDaChiave(chiave);
-            const tipoIndice = chiave.startsWith('tv:') ? 'tv' : 'movie';
-            let meta;
+        // Batch (handoff v8 §10): due query DuckDB per tutte le chiavi mancanti invece di una
+        // per chiave. Se l'indice non espone `getByIds` (mock vecchi) si ricade su `getById`.
+        const righePerChiave = new Map();
+        if (typeof indice.getByIds === 'function') {
             try {
-                const riga = await indice.getById(tmdbId, tipoIndice);
-                meta = estraiMetaSeme(riga);
-            } catch (_err) {
-                meta = estraiMetaSeme(null);
+                const mappa = await indice.getByIds(mancanti.map(chiave => ({
+                    id: tmdbIdDaChiave(chiave),
+                    type: chiave.startsWith('tv:') ? 'tv' : 'movie'
+                })));
+                for (const chiave of mancanti) {
+                    const table = chiave.startsWith('tv:') ? 'tv' : 'movies';
+                    righePerChiave.set(chiave, mappa.get(`${table}:${tmdbIdDaChiave(chiave)}`) || null);
+                }
+            } catch (_err) { /* si ricade sotto */ }
+        }
+        await Promise.all(mancanti.map(async chiave => {
+            let riga = righePerChiave.has(chiave) ? righePerChiave.get(chiave) : undefined;
+            if (riga === undefined) {
+                const tipoIndice = chiave.startsWith('tv:') ? 'tv' : 'movie';
+                try {
+                    riga = await indice.getById(tmdbIdDaChiave(chiave), tipoIndice);
+                } catch (_err) {
+                    riga = null;
+                }
             }
+            const meta = estraiMetaSeme(riga);
             if (cacheMetaSemi.size >= META_CACHE_MAX) {
                 const primaChiave = cacheMetaSemi.keys().next().value;
                 if (primaChiave !== undefined) cacheMetaSemi.delete(primaChiave);
@@ -274,21 +311,42 @@ async function contaSegnaliDopo({ userId, profilo, istante }) {
  * forte, righe della home corrente, cura in atto, ultimo tentativo di compilazione,
  * segnali dopo. Nessuno storico: la home è un documento solo (handoff v7).
  */
-async function leggiStato({ userId, profileId } = {}) {
+async function leggiStato({ userId, profileId, timings = false } = {}) {
+    const inizio = Date.now();
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+    const chiave = chiaveCacheLettura('state', userId, profilo.id);
+    if (!timings) {
+        const cached = cacheStato.get(chiave);
+        if (cached && Date.now() - cached.ts < LETTURE_TTL_MS) return cached.valore;
+    }
+    const tProfilo = Date.now();
     const [curaDoc, doc] = await Promise.all([
         Cura.findOne({ owner: userId, profilo: profilo.id }).lean(),
         leggiHome(userId, profilo.id)
     ]);
     const viva = homeViva(doc);
+    const tMongo = Date.now();
 
-    const [mappaSemi, ignorati, risoluzioniSospette] = await Promise.all([
+    // risoluzioniSospette rilegge la libreria e arricchisce sull'indice: memoizzata a parte
+    // (60 s), è la voce più pesante dello stato e cambia solo quando cambia la libreria.
+    const chiaveRis = chiaveCacheLettura('ris', userId, profilo.id);
+    let risoluzioniSospette;
+    const risCached = cacheRisoluzioni.get(chiaveRis);
+    if (risCached && Date.now() - risCached.ts < RISOLUZIONI_TTL_MS) {
+        risoluzioniSospette = risCached.valore;
+    } else {
+        risoluzioniSospette = typeof library.risoluzioniSospette === 'function'
+            ? await Promise.resolve(library.risoluzioniSospette({ userId, profileId: profilo.id })).catch(() => [])
+            : [];
+        if (cacheRisoluzioni.size >= 200) cacheRisoluzioni.clear();
+        cacheRisoluzioni.set(chiaveRis, { ts: Date.now(), valore: risoluzioniSospette });
+    }
+
+    const [mappaSemi, ignorati] = await Promise.all([
         raccoltaSemi({ userId, profilo }),
-        leggiIgnoratiArricchiti({ userId, profilo }),
-        typeof library.risoluzioniSospette === 'function'
-            ? Promise.resolve(library.risoluzioniSospette({ userId, profileId: profilo.id })).catch(() => [])
-            : Promise.resolve([])
+        leggiIgnoratiArricchiti({ userId, profilo })
     ]);
+    const tLetture = Date.now();
     const conteggi = conteggiSemi(mappaSemi);
 
     const nascosteCura = new Set(Array.isArray(curaDoc?.nascoste) ? curaDoc.nascoste.map(String) : []);
@@ -326,7 +384,8 @@ async function leggiStato({ userId, profileId } = {}) {
         }
     }
 
-    return {
+    const risoluzioni = Array.isArray(risoluzioniSospette) ? risoluzioniSospette : [];
+    const risposta = {
         versioni: versioniDi({ living: doc }),
         profilo: {
             id: profilo.id,
@@ -336,7 +395,10 @@ async function leggiStato({ userId, profileId } = {}) {
         },
         semi: conteggi,
         ignorati,
-        risoluzioniSospette: Array.isArray(risoluzioniSospette) ? risoluzioniSospette : [],
+        // risoluzioniSospette resta completa (con gravita per voce); errori è il
+        // sottoinsieme che richiede davvero intervento (handoff v8 §8).
+        risoluzioniSospette: risoluzioni,
+        errori: risoluzioni.filter(r => r && r.richiedeIntervento === true),
         righe,
         cura: {
             versione: Number(curaDoc?.versione) || 0,
@@ -344,8 +406,22 @@ async function leggiStato({ userId, profileId } = {}) {
             aggiornataIl: isoData(curaDoc?.aggiornataIl)
         },
         compilata,
-        segnaliDopo: viva ? await contaSegnaliDopo({ userId, profilo, istante: viva.compilataIl }) : 0
+        segnaliDopo: viva ? await contaSegnaliDopo({ userId, profilo, istante: viva.compilataIl }) : 0,
+        ...(timings ? {
+            timings: {
+                totaleMs: Date.now() - inizio,
+                profiloMs: tProfilo - inizio,
+                mongoMs: tMongo - tProfilo,
+                lettureMs: tLetture - tMongo,
+                fineMs: Date.now() - tLetture
+            }
+        } : {})
     };
+    if (!timings) {
+        if (cacheStato.size >= 200) cacheStato.clear();
+        cacheStato.set(chiave, { ts: Date.now(), valore: risposta });
+    }
+    return risposta;
 }
 
 /**
@@ -356,6 +432,9 @@ async function leggiStato({ userId, profileId } = {}) {
  */
 async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+    const chiave = chiaveCacheLettura(`seeds${dettagli ? 'D' : ''}`, userId, profilo.id);
+    const cached = cacheSemi.get(chiave);
+    if (cached && Date.now() - cached.ts < LETTURE_TTL_MS) return cached.valore;
     const [doc, mappaSemi, ignorati] = await Promise.all([
         leggiHome(userId, profilo.id),
         raccoltaSemi({ userId, profilo }),
@@ -394,11 +473,14 @@ async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
         return base;
     });
 
-    return {
+    const risposta = {
         versioni: versioniDi({ living: doc }),
         semi,
         ignorati
     };
+    if (cacheSemi.size >= 200) cacheSemi.clear();
+    cacheSemi.set(chiave, { ts: Date.now(), valore: risposta });
+    return risposta;
 }
 
 /**
@@ -407,7 +489,7 @@ async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
  * Con `dettagli=1`, aggiunge `semiDettagli` su ogni riga usando la cache condivisa
  * (così un seme presente in più righe si legge dall'indice una volta sola).
  */
-async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
+async function leggiRighe({ userId, profileId, dettagli = false, includiNascoste = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
     const [curaDoc, doc] = await Promise.all([
         Cura.findOne({ owner: userId, profilo: profilo.id }).lean(),
@@ -416,13 +498,15 @@ async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
     const viva = homeViva(doc);
     const nascosteCura = new Set(Array.isArray(curaDoc?.nascoste) ? curaDoc.nascoste.map(String) : []);
     const haCura = Boolean(curaDoc);
+    const eNascosta = (r) => (haCura ? nascosteCura.has(String(r.rowId)) : Boolean(r?.nascosta));
     const righe = (Array.isArray(viva?.righe) ? viva.righe : [])
-        .filter(r => r && !(haCura ? nascosteCura.has(String(r.rowId)) : Boolean(r.nascosta)))
+        .filter(r => r && (includiNascoste === true || !eNascosta(r)))
         .slice()
         .sort((a, b) => (Number(a.ordine) || 0) - (Number(b.ordine) || 0))
         .map(riga => {
             const pubblica = rigaPubblica(riga);
             pubblica.anteprimabile = Array.isArray(pubblica.titoli) && pubblica.titoli.length > 0;
+            if (includiNascoste === true && eNascosta(riga)) pubblica.nascosta = true;
             return pubblica;
         });
 
@@ -491,6 +575,7 @@ async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
 }
 
 module.exports = {
+    svuotaCacheLetture,
     leggiStato,
     leggiSemi,
     leggiRighe,

@@ -122,6 +122,16 @@ function buildRootManifest(hostUrl = 'http://localhost:7000') {
     };
 }
 
+/**
+ * I cataloghi FISSI del manifest (handoff v8 §1): Ricerca standard per film e serie, sempre
+ * dichiarata in testa, non disattivabile e non presente in `profile.catalogs`. Esplora li
+ * espone in `fissi` così il conteggio combacia con quello che Stremio mostra.
+ */
+const CATALOGHI_FISSI = Object.freeze([
+    Object.freeze({ id: 'yaca_search_standard', type: 'movie', nome: 'YACA: Ricerca (tema · cast · anno · simili)' }),
+    Object.freeze({ id: 'yaca_search_standard', type: 'series', nome: 'YACA: Ricerca (tema · cast · anno · simili)' })
+]);
+
 function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userHandle = null, options = {}) {
     const cv = userConfig?.configVersion?.toString().replace(/_/g, '-');
     const dynamicVersion = cv ? `${VERSIONE_MANIFEST}+${cv}` : VERSIONE_MANIFEST;
@@ -231,6 +241,7 @@ function buildManifest(userConfig = {}, hostUrl = 'http://localhost:7000', userH
 
 module.exports = {
     WATCHLIST_CATALOGS,
+    CATALOGHI_FISSI,
     VERSIONE_MANIFEST,
     buildManifest,
     buildRootManifest,

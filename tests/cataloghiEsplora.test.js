@@ -346,18 +346,18 @@ describe('Liste di un profilo non attivo', () => {
     });
 
     it('il riordino vale per il profilo indicato, non per quello in uso', async () => {
-        const user = dueProfili({ catalogs: voci('preset_pop_anime', 'preset_top_rated_anime') });
+        const user = dueProfili({ catalogs: voci('preset_pop_anime', 'preset_ghibli') });
 
         const risultato = await riordinaCataloghi({
             userConfig: user,
-            ids: ['preset_top_rated_anime', 'preset_pop_anime'],
+            ids: ['preset_ghibli', 'preset_pop_anime'],
             profileId: 'p2'
         });
 
         expect(risultato.profiloId).toBe('p2');
         expect(risultato.manifestChanged).toBe(false);
         expect(AddonConfig.updateOne.mock.calls[0][1].$set['profiles.$.catalogs']).toEqual([
-            { id: 'preset_top_rated_anime', ordine: 0 },
+            { id: 'preset_ghibli', ordine: 0 },
             { id: 'preset_pop_anime', ordine: 1 }
         ]);
     });

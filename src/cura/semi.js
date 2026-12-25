@@ -67,19 +67,23 @@ async function raccoltaSemi({ userId, profilo }) {
     const uniti = new Map();
     const isolaSemi = Boolean(profilo?.leve?.isolaSemi);
 
-    for (const medium of ['movie', 'series']) {
-        let esito;
+    // Le due letture (film e serie) sono indipendenti: in parallelo, non una dopo l'altra
+    // (handoff v8 §10: `/seeds` e `/state` pagavano due giri di libreria in serie).
+    const esiti = await Promise.all(['movie', 'series'].map(async (medium) => {
         try {
             // `profileId` esplicito: la storia è per profilo (ticket 05).
-            esito = await library.semiDi({
+            return [medium, await library.semiDi({
                 userId,
                 profileId: profilo?.id,
                 medium,
                 isolaSemi
-            });
+            })];
         } catch (_err) {
-            esito = null;
+            return [medium, null];
         }
+    }));
+
+    for (const [medium, esito] of esiti) {
         if (!esito) continue;
 
         const seeds = esito.seeds instanceof Map ? esito.seeds : new Map(Object.entries(esito.seeds || {}));

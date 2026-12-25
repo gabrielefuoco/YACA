@@ -91,6 +91,8 @@ const DUCKDB_SUPPORTED_FILTERS = [
     'with_crew',
     'with_cast',
     'with_companies',
+    // Negazione della casa di produzione (handoff v8 §3: «Le grandi saghe» senza Marvel/DC).
+    'without_companies',
     'with_networks',
     'with_original_language',
     'without_original_language',

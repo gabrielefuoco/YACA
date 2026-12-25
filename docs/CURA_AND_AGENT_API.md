@@ -474,6 +474,7 @@ motore.
 | `righe[].stato` | string | `'accesa'` \| `'spenta'` |
 | `righe[].medium` | string | `'movie'` \| `'series'` |
 | `righe[].anteprimabile` | boolean | `true` se la riga ha titoli con cui costruire l'anteprima (`Array.isArray(titoli) && titoli.length > 0`), `false` altrimenti |
+| `righe[].nascosta` | boolean | Presente solo con `?nascoste=1` (o `includiNascoste=1`): la riga è nascosta con `riga.nascondi` (handoff v8 §5). Senza il parametro le righe nascoste sono escluse |
 | `righe[].semi` | number[] | `tmdbId` dei semi della riga |
 | `righe[].semiChiavi` | string[] | Chiavi canoniche `'movie:<id>'` \| `'tv:<id>'`, sempre presenti e allineate per lunghezza e ordine a `semi` (per home vecchie prive del campo o con lunghezza diversa, ripiego dichiarato `chiaveDaMedium(riga.medium, id)`). Esposto anche in `POST /compile` |
 | `righe[].semiDettagli` | array | Solo con `?dettagli=1` / `?arricchisci=semi`: `[{ chiave, tmdbId, medium, titolo, generi, anno, voto, anime }]` |
@@ -1222,6 +1223,90 @@ libreria Stremio restano a livello account e la separazione per profilo resta qu
 
 ---
 
+### 4.18 Handoff v8: cataloghi coerenti, watchlist filtrata, preset, manifest e performance
+
+**Cataloghi attivi coerenti (§1).** `GET /api/profilo/cataloghi` ora restituisce anche:
+
+- `attivi: string[]` — gli id attivi **servibili**, nell'ordine dichiarato: è la stessa lista
+  che `attiva_catalogo`/`ordina_cataloghi` restituiscono in `attivi` e che
+  `GET /api/profilo/cataloghi?soloAttivi=1` filtra nei gruppi (stessa fonte, nessun id stantio);
+- `orfani: [{ id, motivo }]` — id attivi non risolvibili (`non-risolto`) o non più servibili
+  nel profilo (`non-servibile`): niente scarti silenziosi;
+- `fissi: [{ id: "yaca_search_standard", type: "movie"|"series", nome }]` — i cataloghi sempre
+  presenti nel manifest (Ricerca), non disattivabili e non in `profile.catalogs` (`CATALOGHI_FISSI`
+  in `src/stremio/manifest.js`).
+
+Alla compilazione (`compila.js`) i cataloghi dinamici del profilo vengono **riconciliati**
+(`riconciliaCataloghiProfilo`): gli `yaca_r_*`/`yaca_*` non più esistenti si tolgono, le righe
+nuove accese si aggiungono in coda (le righe spente/nascoste no; una riga che esisteva già e non
+era attiva era stata spenta dall'utente e non si riattiva), ordine, watchlist, preset e creazioni
+restano. Se `profile.catalogs` è assente (seed di default) non si tocca nulla. Ogni modifica dei
+cataloghi (attivazione, riordino, riconciliazione, creazioni) entra in `AddonConfig.cataloghiStorico`
+(ultime 50 voci: `{ il, configVersion, origine: "agente"|"pannello"|"compilazione", profilo, cambi: [{ id, da, a }] }`)
+e si legge con `GET /api/agent/v1/cataloghi/storico?limit=` (§7).
+
+**Watchlist filtrata per profilo (§2).** `getWatchlistCatalog` applica le leve del profilo al
+contenuto: politica anime (`exclude` ⇒ niente anime, `only` ⇒ solo anime; flag anime da mappatura
+anime, tipo `anime`, o giapponese + genere Animation), `kids` (stesso filtro degli altri
+cataloghi), `medium`. I cataloghi manuali/creazioni (`serveCatalogoManuale`) applicano la stessa
+regola di conformità.
+
+**Preset Esplora rivisti (§3).** Soglie di qualità e coerenza nome↔contenuto; `descrizione` esposta
+in Esplora (`GET /api/profilo/cataloghi`) per i preset che ce l'hanno:
+
+| Preset | Regola |
+|---|---|
+| `preset_big_sagas` «Le grandi saghe» | franchise d'avventura: niente keyword MCU (180547), `without_companies` Marvel/DC, `without_genres` 16\|99, voto ≥ 6.8, voti ≥ 400, ordina per voto |
+| `preset_classici_scifi_fantasy` | fino al 1989, voto ≥ 7.2, voti ≥ 800, senza animazione/documentari/romantici |
+| `preset_hbo_max_series` | HBO/Max senza kids, animazione, talk, reality, news; voto ≥ 6.8, voti ≥ 80 |
+| `preset_scifi_thriller` | voto ≥ 6.7, voti ≥ 500, ordina per voto |
+| `preset_tv_high_fantasy` «Fantasy epico» | niente produzioni cinesi/coreane/giapponesi, voto ≥ 7, voti ≥ 200 |
+| `preset_sitcoms` «Sitcom americane» | `with_origin_country: US`, senza animazione, voto ≥ 6.5, voti ≥ 100 |
+| `preset_fantasy_magic` | senza animazione né Marvel/DC, voto ≥ 6.5, voti ≥ 500, ordina per voto |
+
+Nuovo filtro `without_companies` (F.notCompany in `filters.js`, dichiarato in `capabilities.js`).
+`POST /api/profilo/cataloghi/valuta { ids: [..], profileId? }` (1..30 id) restituisce per ogni
+catalogo `{ id, totale, votoMedio, quotaSotto7, quotaAnime, esempi }` calcolati dallo stesso
+serving/cache dell'anteprima (`{ profiloId, valutazioni: [...] }`; id ignoto ⇒ `{ id, errore: "catalogo_sconosciuto" }`).
+
+**Manifest leggibile e refresh forzato (§4).**
+
+- `GET /api/agent/v1/stremio/manifest` → `{ configVersion, versione, cataloghi: [{ id, type, nome }], totale, ultimaCompilazione, addonUrlHost, ultimoFetchClient? }` (nessun URL con token).
+- `POST /api/agent/v1/stremio/manifest/refresh` → alza `configVersion` (nuovo id) e riscrive l'addon nella collezione Stremio (stesso percorso di `aggiorna_yaca`); `{ configVersionPrima, configVersionDopo, riscritto }`.
+- Ogni richiesta del manifest del client registra in `AddonConfig.config.ultimoFetchManifest` `{ il, userAgent }` (fire-and-forget, nessun URL).
+
+**Righe nascoste e «rimuovi» (§5).** `GET /api/agent/v1/rows?nascoste=1` (o `includiNascoste=1`)
+include anche le righe nascoste con `nascosta: true` (default: escluse come prima).
+`riga.nascondi` **è** la rimozione (reversibile) dalla home/manifest: non esiste un `riga.elimina`
+definitivo per le righe del motore (si tolgono con `riga.togli`, che le spegne).
+
+**Cura: operazioni ridondanti assorbite (§6).** Quando si applica `riga.nascondi { nascosto: true }`
+su una riga del motore già spenta nella home, la `riga.stato { acceso: false }` per lo stesso
+`rowId` viene rimossa; il ripristino (`nascosto: false`) è l'assenza dell'operazione. La stessa
+pulizia gira in compilazione senza toccare `versione` (expectedVersion del client resta valida).
+
+**`risoluzioniSospette` e gravità (§8).** Ogni voce (`/state.risoluzioniSospette` e voci di
+`GET /api/profilo/libreria`) porta `gravita: "errore"|"provenienza"` e `richiedeIntervento: boolean`:
+`errore` = `tipo-incoerente`, `doppio-prefisso`, `titolo-ambiguo`; `provenienza` =
+`imdb-non-mappato`, `kitsu-senza-mappa`, `id-non-risolto`, `ignorato-come-seme`. In `/state` il
+nuovo campo `errori` contiene solo le voci con `richiedeIntervento: true`. Le voci di
+`normalizzaVoceLibreria` portano `gravita`/`richiedeIntervento` al livello della voce.
+
+**Minori (§9).** `POST /api/configurazione/anteprima` senza `type` deduce il tipo dal catalogo noto
+(watchlist, preset, creazione, riga); le card dell'anteprima normalizzano l'id (`tmdb:tv:79788` →
+`tmdb:79788`, `tmdb:movie:603` → `tmdb:603`, `tt…` invariato).
+
+**Performance delle letture (§10).** `indice.getByIds([{ id, type }])` fa due query DuckDB
+(`WHERE id IN (...)`) invece di N `getById`: la usano `leggiMetaSemiBatch` (quindi `/rows?dettagli=1`,
+`/seeds?dettagli=1`, `/semi/dettagli`) e `arricchisciConTipoIncoerente` (libreria e
+`risoluzioniSospette`). `raccoltaSemi` legge film e serie in parallelo. `/state` e `/seeds` sono
+memoizzati 10 s (risoluzioni sospette 60 s) con chiave legata all'epoch delle scritture
+(`src/cache/epochLetture.js`, bump su cura, compilazione, segnali e su ogni rotta agente non-GET).
+`GET /api/agent/v1/state?timings=1` aggiunge `timings: { totaleMs, profiloMs, mongoMs, lettureMs, fineMs }`
+(il default resta senza `timings`, forma chiusa invariata più `errori`).
+
+---
+
 ## 5. La forma di `/state`
 
 Forma chiusa dal ticket 09 e implementata in
@@ -1279,6 +1364,7 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
 | `profilo` | object | `{ id, nome, tipo, attivo }` del profilo interrogato (`tipo` ∈ `generale \| anime \| bambini`) |
 | `semi` | object | `{ totale, loved, liked, watched, libreria }`. Ogni seme **canonico** (`movie:<id>` / `tv:<id>`) conta **una volta**, per il suo segnale **più forte** — quindi `movie:1420` e `tv:1420` sono due (`conteggiSemi`, [`src/cura/semi.js:162-172`](../src/cura/semi.js#L162-L172)). I semi ignorati sono esclusi dai conteggi |
 | `ignorati` | array | Semi ignorati per il profilo: `[{ chiave, titolo, motivo, il }]` |
+| `errori` | array | Sottoinsieme di `risoluzioniSospette` con `richiedeIntervento: true` (gravità `errore`: medium sbagliato, tipo incoerente, doppio prefisso, titolo ambiguo) — handoff v8 §8 |
 | `risoluzioniSospette` | array | Riepilogo delle voci di libreria sospette o ignorate (`calcolaRisoluzioniSospette`, [`src/library/diagnostica.js:299-374`](../src/library/diagnostica.js#L299-L374)): `[{ itemId, rawItemId, titolo, motivo, chiaveSuggerita?, alternative?, ignorato? }]`. Motivi possibili: `titolo-ambiguo`, `tipo-incoerente`, `doppio-prefisso`, `kitsu-senza-mappa`, `imdb-non-mappato`, `id-non-risolto`, `ignorato-come-seme`. Gli item corretti da `override` escono dall'elenco |
 | `righe` | array | Righe visibili della home corrente (vuoto se non esiste; escluse le righe nascoste con `riga.nascondi`): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
 | `cura` | object | `{ versione, operazioni, aggiornataIl }`, dove `operazioni` è il **numero** di operazioni nella cura salvata |
