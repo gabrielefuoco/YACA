@@ -201,10 +201,17 @@ describe('§2 Libreria — lettura e diagnosi', () => {
         expect(conLibrary.items.find(i => i.chiave === 'tv:12477')).toBeTruthy();
     });
 
-    test('diagnostica: conteggi e motivi', async () => {
+    test('diagnostica: conteggi e motivi; i tombstones non contano fra i sospetti', async () => {
         const diag = await libreria.diagnosticaLibreria({ userId: UTENTE, authKey: AUTH });
         expect(diag).toMatchObject({ totale: 4, attivi: 3, tombstones: 1, sospetti: 2, orfani: 1 });
         expect(diag.perMotivo).toEqual({ 'tipo-incoerente': 1, 'imdb-non-mappato': 1 });
+
+        // un tombstone con id non risolto non è un sospetto da correggere
+        datastore.push(item({ _id: 'tt0000002', name: 'Tombstone senza mappa', removed: true }));
+        const conTombstone = await libreria.diagnosticaLibreria({ userId: UTENTE, authKey: AUTH });
+        expect(conTombstone).toMatchObject({ totale: 5, attivi: 3, tombstones: 2, sospetti: 2, orfani: 1 });
+        const sospetti = await libreria.elencaLibreria({ userId: UTENTE, authKey: AUTH, soloSospetti: true });
+        expect(sospetti.items.map(i => i.chiave).sort()).toEqual(['tt0000001', 'tv:12477']);
     });
 });
 

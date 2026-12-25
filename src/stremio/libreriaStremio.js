@@ -157,6 +157,12 @@ async function leggiGrezzi(authKey) {
     return Array.isArray(items) ? items.filter(i => i && typeof i === 'object' && String(i._id || '').trim()) : [];
 }
 
+/**
+ * Conteggi della diagnostica. `sospetti`, `orfani` e `perMotivo` guardano **solo gli item
+ * attivi**: un tombstone (`removed: true`) non è una cosa da correggere — resta contato in
+ * `tombstones`. Senza questa distinzione, sull'account reale (161 tombstones su 240, quasi
+ * tutti con id IMDb/kitsu) i "sospetti" (180) superavano gli attivi (79).
+ */
 function contaDiagnostica(voci) {
     const perMotivo = {};
     let attivi = 0;
@@ -164,11 +170,14 @@ function contaDiagnostica(voci) {
     let sospetti = 0;
     let orfani = 0;
     for (const v of voci) {
-        if (v.removed) tombstones += 1;
-        else attivi += 1;
+        if (v.removed) {
+            tombstones += 1;
+            continue;
+        }
+        attivi += 1;
         const sospetta = v.risoluzione?.ok === false;
         if (sospetta || v.ignorato) sospetti += 1;
-        if (v.risoluzione?.ok === false) {
+        if (sospetta) {
             const motivo = v.risoluzione.motivo || 'altro';
             perMotivo[motivo] = (perMotivo[motivo] || 0) + 1;
             if (['id-non-risolto', 'kitsu-senza-mappa', 'imdb-non-mappato'].includes(motivo)) orfani += 1;
@@ -181,7 +190,7 @@ async function elencaLibreria({ userId, authKey, profileId = null, soloSospetti 
     const items = await leggiGrezzi(authKey);
     const voci = await costruisciVoci(items, { userId, profileId });
     const filtrate = soloSospetti === true
-        ? voci.filter(v => v.risoluzione?.ok === false || v.ignorato === true)
+        ? voci.filter(v => v.removed !== true && (v.risoluzione?.ok === false || v.ignorato === true))
         : voci;
 
     const lim = Math.min(Math.max(Number(limit) || 100, 1), 500);
