@@ -164,22 +164,49 @@ const duckDbSourceEntry = defineSourceEntry({
     },
 
     appliesToSearch(searchCtx) {
-        const tipo = searchCtx.tipo;
-        return !tipo || tipo === 'titolo' || tipo === 'multi' || tipo === 'movie' || tipo === 'series';
+        const tipo = String(searchCtx.tipo || '').trim().toLowerCase();
+        return !tipo || tipo === 'titolo' || tipo === 'multi' || tipo === 'movie' || tipo === 'series' || tipo === 'film' || tipo === 'serie';
     },
 
     async search(searchCtx) {
         // Un solo estrattore di candidati locali per la porta e per il servire: se cambia la
         // fusione Tier 1/Tier 2/nomi appresi, cambia per entrambi (o per nessuno).
         const { candidatiLocali } = require('./ricercaUnificata');
-        const type = searchCtx.tipo === 'series' ? 'series' : 'movie';
-        return candidatiLocali({
-            q: searchCtx.q,
-            type,
-            skip: 0,
-            limit: searchCtx.cap || 20,
-            contesto: searchCtx.contesto
-        });
+        const { normalizzaMedium, mergeLocalWithTier2 } = require('./fusione');
+        const medium = normalizzaMedium(searchCtx.medium) || normalizzaMedium(searchCtx.tipo);
+        const limit = searchCtx.cap || 20;
+
+        if (medium) {
+            return candidatiLocali({
+                q: searchCtx.q,
+                type: medium,
+                skip: 0,
+                limit,
+                contesto: searchCtx.contesto
+            });
+        }
+
+        // Per `tipo=titolo` / `multi` senza filtro medium interroghiamo SIA i film SIA le serie
+        // in parallelo: cercare solo 'movie' era il motivo per cui serie come The Witcher (71912),
+        // Ted Lasso, The Good Place e The Sandman sparivano dai risultati locali.
+        const [movies, series] = await Promise.all([
+            candidatiLocali({
+                q: searchCtx.q,
+                type: 'movie',
+                skip: 0,
+                limit,
+                contesto: searchCtx.contesto
+            }),
+            candidatiLocali({
+                q: searchCtx.q,
+                type: 'series',
+                skip: 0,
+                limit,
+                contesto: searchCtx.contesto
+            })
+        ]);
+
+        return mergeLocalWithTier2(movies, series);
     }
 });
 
