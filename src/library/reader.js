@@ -117,10 +117,11 @@ async function leggiTitolo({ addonUuid, itemId }) {
 async function trovaItemLibreria({ addonUuid, itemId }) {
     if (!addonUuid || !itemId) return null;
     const cleanId = String(itemId).trim();
-    return getLibraryModel().findOne({
-        addonUuid,
-        $or: [{ itemId: cleanId }, { _id: cleanId }]
-    });
+    // `_id` è un ObjectId: passare una chiave canonica (`movie:1420`) o raw (`tt…`)
+    // faceva lanciare il CastError di Mongoose invece di tornare `null`.
+    const condizioni = [{ itemId: cleanId }];
+    if (/^[0-9a-fA-F]{24}$/.test(cleanId)) condizioni.push({ _id: cleanId });
+    return getLibraryModel().findOne({ addonUuid, $or: condizioni });
 }
 
 /**
