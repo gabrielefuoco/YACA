@@ -16,6 +16,9 @@
 
 const {
     cerca,
+    normalizzaMedium,
+    normalizzaRisultatoTitolo,
+    clearTitleSearchCache,
     TIPI_TITOLO,
     TIPI_GENERE,
     TIPI_KEYWORD,
@@ -40,6 +43,7 @@ const {
 const {
     TIER2_FLAG,
     toTmdbId,
+    chiaveFusione,
     mergeLocalWithTier2,
     fondiEOrdina
 } = require('./fusione');
@@ -108,6 +112,9 @@ async function compilaTesto({ testo, type = 'movie', contesto = null, cap = 20 }
 module.exports = {
     // La porta unica
     cerca,
+    normalizzaMedium,
+    normalizzaRisultatoTitolo,
+    clearTitleSearchCache,
     TIPI_TITOLO,
     TIPI_GENERE,
     TIPI_KEYWORD,
@@ -132,6 +139,7 @@ module.exports = {
     // Fusione e ordinamento
     TIER2_FLAG,
     toTmdbId,
+    chiaveFusione,
     mergeLocalWithTier2,
     fondiEOrdina,
 

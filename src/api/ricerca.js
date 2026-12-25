@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { richiedeSessione, erroreDominio } = require('./middleware/sessione');
-const { cerca, TIPI_TITOLO, TIPI_GENERE, TIPI_KEYWORD, TIPI_PERSONA } = require('../ricerca');
+const { cerca, normalizzaMedium, TIPI_TITOLO, TIPI_GENERE, TIPI_KEYWORD, TIPI_PERSONA } = require('../ricerca');
 
 // La ricerca di dominio richiede la sessione
 router.use(richiedeSessione);
@@ -14,12 +14,13 @@ const TIPI_SUPPORTATI = new Set([
 ]);
 
 /**
- * GET /api/ricerca?tipo=titolo|genere|keyword|persona&q=...
- * Adattatore sottile (thin adapter) sulla porta unica del modulo ricerca: cerca({ q, tipo, contesto, cap }).
+ * GET /api/ricerca?tipo=titolo|genere|keyword|persona&q=...[&medium=movie|series][&limit=...]
+ * Adattatore sottile (thin adapter) sulla porta unica del modulo ricerca: cerca({ q, tipo, medium, contesto, cap }).
  */
 router.get('/', async (req, res) => {
     const rawTipo = String(req.query.tipo || '').trim().toLowerCase();
     const rawQ = String(req.query.q || req.query.query || '').trim();
+    const rawMedium = req.query.medium !== undefined ? String(req.query.medium).trim().toLowerCase() : '';
 
     if (!rawTipo) {
         return erroreDominio(res, 400, 'richiesta_non_valida', 'Parametro "tipo" obbligatorio (titolo, genere, keyword, persona).');
@@ -27,6 +28,14 @@ router.get('/', async (req, res) => {
 
     if (!TIPI_SUPPORTATI.has(rawTipo)) {
         return erroreDominio(res, 400, 'richiesta_non_valida', `Tipo di ricerca non valido: "${rawTipo}". Validi: titolo, genere, keyword, persona.`);
+    }
+
+    let medium = null;
+    if (rawMedium) {
+        medium = normalizzaMedium(rawMedium);
+        if (!medium) {
+            return erroreDominio(res, 400, 'richiesta_non_valida', `Parametro "medium" non valido: "${rawMedium}". Validi: movie, series.`);
+        }
     }
 
     if (!rawQ) {
@@ -45,6 +54,7 @@ router.get('/', async (req, res) => {
     const { items, motivi } = await cerca({
         q: rawQ,
         tipo: rawTipo,
+        medium,
         contesto,
         cap,
         tmdbApiKey: tmdbKey

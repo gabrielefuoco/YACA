@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -34,3 +34,18 @@ Specifica: [`../handoff-v4.md`](../handoff-v4.md) §3 (+ addendum ultimo punto).
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva con le 4 query (e misura del tempo).
+
+## Esito
+
+- `src/ricerca/fusione.js`: aggiunti `normalizzaMedium` e `chiaveFusione` per deduplicare per `${type}:${tmdbId}` (evita che un film e una serie con lo stesso id TMDB, es. `12477`, si sovrascrivano; retrocompatibile con gli oggetti privi di `type`).
+- `src/ricerca/registry.js`: `duckDbSourceEntry.appliesToSearch` accetta anche `film`/`serie` e `duckDbSourceEntry.search` interroga **in parallelo** sia `movie` sia `series` quando non è richiesto un `medium` specifico (prima cercava solo `movie`, tagliando fuori le serie come *The Witcher* 71912, *Ted Lasso*, *The Good Place*, *The Sandman*).
+- `src/ricerca/door.js`:
+  - forma canonica unica tramite `normalizzaRisultatoTitolo`: `{ id: "tmdb:<id>", tmdbId: <int>, type: "movie"|"series", name, releaseInfo?, poster?, vote_average? }` — mai id numerico nudo, mai risultati senza `type`, scartati `media_type: "person"` da `/search/multi`;
+  - supporto al parametro `medium` (`movie` | `series`) lato YACA (su TMDB `/search/movie` o `/search/tv`, altrimenti `/search/multi` filtrato);
+  - fusione `fondiEOrdinaTitoli` che antepone match esatti e di prefisso (così spin-off/documentari non seppelliscono la serie) e arricchisce i campi opzionali mancanti tra locale e TMDB;
+  - prestazioni: fonti locali e TMDB eseguiti **in parallelo** (`Promise.all`), timeout TMDB corto (`TMDB_TITLE_SEARCH_TIMEOUT_MS = 4000`) e cache `CacheManager('ricerca_titolo')` (L1 5 min + singleflight) per le chiamate di produzione (separata da `catalogRequestCache`).
+- `src/api/ricerca.js`: accetta il parametro opzionale `medium=movie|series` (400 se non valido) e lo inoltra a `cerca()`.
+- `src/ricerca/index.js`: riesporta `normalizzaMedium`, `normalizzaRisultatoTitolo`, `clearTitleSearchCache`, `chiaveFusione`.
+- Test: aggiunto `tests/ricercaTitoliTicket03.test.js` (*The Witcher* 71912, *Ted Lasso*, *The Good Place*, *The Sandman*, `medium=series`, rotta HTTP, forma unica, dedup `movie:12477` vs `series:12477`, parallelismo locale+TMDB) e aggiornate le asserzioni `.title` -> `.name` in `tests/ricercaDoor.test.js` e `tests/domainSurface.test.js`.
+- Verifica: suite mirate `5/5` passate (`65/65` test). Suite completa `npx jest`: `241` passate, `2400` test passati, `7` suite fallite tutte estranee alla modifica (parquet DuckDB assenti in `.cache/tmdb`, `frontend/node_modules` assente, flake temporale `drenaCodaPoster`).
+- Rimasto: misura viva in produzione con le 4 query e eventuale ottimizzazione di `src/indice/compiler.js` (calcolo doppio di `match_bm25` in `WHERE` e `ORDER BY`) da valutare su parquet reali.

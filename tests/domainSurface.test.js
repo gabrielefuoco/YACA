@@ -354,7 +354,9 @@ describe('GET /api/ricerca (una sola rotta con parametro tipo)', () => {
         const res = await request('GET', '/api/ricerca?tipo=titolo&q=matrix');
         expect(res.status).toBe(200);
         expect(Array.isArray(res.body.results)).toBe(true);
-        expect(res.body.results[0].title).toBe('Matrix');
+        expect(res.body.results[0].name).toBe('Matrix');
+        expect(res.body.results[0].id).toMatch(/^tmdb:\d+$/);
+        expect(['movie', 'series']).toContain(res.body.results[0].type);
     });
 
     test('tipo non valido restituisce 400 richiesta_non_valida', async () => {
