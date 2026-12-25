@@ -32,7 +32,11 @@ const userLibraryItemSchema = new mongoose.Schema({
     // (entrambi hanno mapped: false), e «parcheggiato» da «convertito» (mapped: true).
     conversionAttempts: { type: Number, default: 0 },
     parkedAt: { type: Date, default: null },
-    parkedReason: { type: String, default: null }
+    parkedReason: { type: String, default: null },
+    // Diagnostica della risoluzione calcolata in ingest (es. `titolo-ambiguo` con `alternative`
+    // o `id-non-risolto`). Visibile in `GET /api/profilo/libreria` e riepilogata in
+    // `risoluzioniSospette` di `GET /api/agent/v1/state`.
+    risoluzione: { type: mongoose.Schema.Types.Mixed, default: null }
 }, { 
     timestamps: true 
 });

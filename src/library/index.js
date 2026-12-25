@@ -34,6 +34,7 @@ const {
     leggiWatchlist,
     leggiTitolo,
     trovaItemLibreria,
+    trovaItemLibreriaCanonico,
     salvaItemLibreria,
     marcaRimossoLibreria,
     leggiLibreria,
@@ -59,6 +60,7 @@ const segnali = require('./signals');
 // Lo stato di visione di Stremio è un fatto della libreria: si legge qui, in un posto
 // solo (`state`, con fallback ai campi vecchi), e lo usano semi e riconciliazione.
 const stremioState = require('./stremioState');
+const diagnostica = require('./diagnostica');
 
 async function resolveLibraryContext(input = {}) {
     const ctx = await contestoDi(input);
@@ -138,6 +140,7 @@ module.exports = {
     leggiWatchlist,
     leggiTitolo,
     trovaItemLibreria,
+    trovaItemLibreriaCanonico,
     salvaItemLibreria,
     marcaRimossoLibreria,
     leggiLibreria,
@@ -180,6 +183,13 @@ module.exports = {
     ignoraSeme: segnali.ignoraSeme,
     rimuoviIgnoraSeme: segnali.rimuoviIgnoraSeme,
     overrideSeme: segnali.overrideSeme,
+
+    // Diagnostica libreria condivisa tra GET /api/profilo/libreria e /api/agent/v1/state
+    normalizzaVoceLibreria: diagnostica.normalizzaVoceLibreria,
+    applicaOverrideLibreria: diagnostica.applicaOverrideLibreria,
+    arricchisciConTipoIncoerente: diagnostica.arricchisciConTipoIncoerente,
+    rilevaTitoliAmbigui: diagnostica.rilevaTitoliAmbigui,
+    risoluzioniSospette: diagnostica.calcolaRisoluzioniSospette,
 
     // Estrazione fatti Trakt e sincronizzazione raccomandazioni (Ticket 41 - Fetta 1)
     safeTraktFetchDetailed: (...args) => traktFetchers.safeTraktFetchDetailed(...args),
