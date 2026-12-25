@@ -1,84 +1,41 @@
 #!/usr/bin/env node
 /**
  * push-diff-in-coda.js
- * Spinge nella **coda degli eventi** i cambi di doppiaggio dell'ultimo giro.
+ * Invalida dalla cache Redis dei cataloghi (`tmdb_catalog:*`) le pagine che contengono
+ * titoli il cui stato di doppiaggio ITA è cambiato nell'ultimo giro di `doppiaggi-source`.
  *
- * PERCHÉ ESISTE: `services/doppiaggi-source` confronta il giro nuovo con il precedente e scrive
- * `ita_annotations.diff.json` (ogni poster composto è un file statico: se un titolo è diventato
- * doppiato, o ha smesso di esserlo, quel file è vecchio e va rifatto). Questo script è il ponte:
- * legge quell'artefatto e mette in coda `push({tipo, id, badge})` per ogni cambiamento, così il
- * drenatore (`take`/`done`, un passo dopo) ha il lavoro da fare senza dover sapere nulla di scraping.
+ * PERCHÉ: con il ticket 02 l'indicazione ITA vive nel **nome** (`Nome · ITA`) e non più
+ * in un file poster ERDB. Una pagina di catalogo può restare in cache fino a 14 giorni:
+ * senza invalidare le pagine colpite dal diff, continuerebbe a mostrare il nome vecchio
+ * (senza ITA o con ITA quando non è più doppiato).
  *
  * USO
- *   node scripts/push-diff-in-coda.js                      # percorso di default
+ *   node scripts/push-diff-in-coda.js
  *   node scripts/push-diff-in-coda.js --file /data/tmdb/ita_annotations.diff.json
- *   ITA_DIFF_PATH=/data/tmdb/ita_annotations.diff.json node scripts/push-diff-in-coda.js
- *   node scripts/push-diff-in-coda.js --dry-run            # legge e conta, non spinge nulla
- *   node scripts/push-diff-in-coda.js --attesa-redis 20000 # attende di più la connessione
- *
- * DOVE STA IL FILE: `--file`, altrimenti `ITA_DIFF_PATH`, altrimenti la stessa risoluzione dei
- * dump (`ITA_DIFF_DIR` → `ITA_ANNOTATIONS_DIR` → `TMDB_DUMP_DIR` → `/data/tmdb` se esiste →
- * `.cache/tmdb` in locale). In produzione i file vivono in `/data/tmdb/`.
- *
- * IDEMPOTENTE, e non per merito nostro: è `codaEventi.push` a deduplicare (stesso `tipo` + stesso
- * `id` già in attesa ⇒ non entra una seconda volta, `HSETNX`). Qui non c'è nessun memo e nessun
- * file di stato: rilanciare lo script sullo stesso artefatto non può raddoppiare nulla, e non
- * può nemmeno perdere un evento se il file è lo stesso. Va detto perché è una proprietà che
- * *gira su un timer*: se il drenatore è fermo e il timer passa due volte, la coda deve restare quella.
- *
- * SILENZIOSO, MAI (quasi): un file assente, illeggibile o malformato è una condizione attesa
- * (il giro delle 04:00 non è ancora passato, il file è in scrittura, il diff è di un altro
- * formato) e non è un errore: si dice perché e si esce con 0. E quando non c'è nessun evento
- * da spingere non si guarda neanche Redis: si aspetterebbe un socket che non serve a niente.
- *
- * IL CODICE DI USCITA È IL CONTRATTO CON CHI CHIAMA. `ops/yaca-doppiaggi.sh` (passo 8) esce con
- * 0 solo se questo script esce 0, e in quel caso stampa "i poster cambiati sono in coda": se qui
- * si esce 0 anche quando niente è stato accodato, quel messaggio è una bugia e il guasto è
- * invisibile. Perciò 0 = "ogni evento dell'artefatto è in coda, o lo era già"; 1 = "c'è almeno
- * un evento che NON ho messo in coda". I due esiti di una `push` che risponde `false` non sono
- * la stessa cosa e non vengono più mescolati in una frase: "era già in attesa" è idempotenza (si
- * conta, non è un guasto) e "non sono riuscito a metterlo" è una perdita (si nomina, e fa 1).
- *
- * LA CORSA ALL'AVVIO, PERCHÉ ESISTE `aspettaRedis`: `src/cache/redisClient.js` si connette da
- * solo e in modo asincrono. Alla prima `push` il socket non è ancora pronto, e con
- * `enableOfflineQueue: false` il comando muore con "Stream isn't writeable and enableOfflineQueue
- * options is false"; `codaEventi` degrada e restituisce `false`, e **l'evento è perso**: il giro
- * dopo non lo riporterà (il diff è un delta), quel poster resta vecchio fino al TTL della sua
- * fascia — fino a 200 giorni — e nessuno se ne accorge. Quindi, prima della prima `push`, si
- * aspetta il client: stesso rimedio e stesse parole di `aspettaRedis` in
- * `src/posters/drenaCodaPoster.js`, che beve dalla stessa coda.
- *
- * PERCHÉ LA CORREZIONE STA QUI E NON IN `src/cache/codaEventi.js`: quel modulo è condiviso con
- * l'app e la sua coda **deve** degradare quando Redis non c'è (l'app è una cache: si ricostruisce,
- * e una coda che solleva porterebbe fuori un errore dove prima non ce n'era). Qui degradare in
- * silenzio significa perdere un delta, e il posto dove il guasto esiste è lo script da timer.
+ *   node scripts/push-diff-in-coda.js --dry-run
+ *   node scripts/push-diff-in-coda.js --attesa-redis 20000
  */
 
 const fs = require('fs');
 const path = require('path');
-const { codaEventi, aspettaRedis } = require('../src/posters');
 const redisClient = require('../src/cache/redisClient');
 
 const FILE_NAME = 'ita_annotations.diff.json';
-
-// Tetto dell'attesa del client Redis e passo fra un'interrogazione e l'altra. Come nel
-// drenatore: il tetto non serve a guarire Redis (nessuno aspetta 10 s un socket che non
-// arriverà), serve a coprire il tempo di connessione vero, che è di decine di millisecondi
-// quando tutto va bene. Scaduto il tetto la risposta è "non ho potuto scrivere" e la decisione
-// la prende `main`, che esce 1.
+const CATALOG_CACHE_PREFIX = 'tmdb_catalog:';
 const DEFAULT_ATTESA_REDIS_MS = 10000;
 const INTERVALLO_ATTESA_REDIS_MS = 100;
 
-/** Come chiama `codaEventi` le sue chiavi: leggibile nel log, e senza ambiguità. */
-function chiaveEvento(evento) {
-    return `${evento.tipo}|${evento.id}`;
+function normalizzaTipo(rawTipo) {
+    const t = String(rawTipo || '').trim().toLowerCase();
+    if (t === 'movie') return 'movie';
+    if (t === 'tv' || t === 'series' || t === 'anime') return 'tv';
+    return '';
 }
 
-/**
- * Stessa risoluzione dei dump di `src/catalog/itaAnnotations.js`: in produzione `/data/tmdb`,
- * in locale la cache del catalogo. Il default non è un dettaglio: se il percorso fosse sbagliato
- * lo script direbbe "file assente" ogni volta e nessuno se ne accorgerebbe.
- */
+function chiaveEvento(evento) {
+    return `${normalizzaTipo(evento?.tipo) || evento?.tipo}|${evento?.id}`;
+}
+
 function dirDati(env = process.env) {
     if (env.ITA_DIFF_DIR) return env.ITA_DIFF_DIR;
     if (env.ITA_ANNOTATIONS_DIR) return env.ITA_ANNOTATIONS_DIR;
@@ -92,6 +49,15 @@ function percorsoDiffDefault(env = process.env) {
     return path.join(dirDati(env), FILE_NAME);
 }
 
+function interoPositivo(valore, flag, defaulto) {
+    if (valore === undefined || valore === null || valore === '') return defaulto;
+    const numero = Number(valore);
+    if (!Number.isFinite(numero) || numero <= 0) {
+        throw new Error(`${flag} vuole un numero positivo di millisecondi, non "${valore}"`);
+    }
+    return Math.floor(numero);
+}
+
 function parseArgs(argv = [], env = process.env) {
     const opts = {
         filePath: percorsoDiffDefault(env),
@@ -101,8 +67,6 @@ function parseArgs(argv = [], env = process.env) {
     };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
-        // `--flag valore` e `--flag=valore` contano come la stessa cosa: i due stili si mescolano
-        // nelle righe di un timer, e un'opzione che ne accetta uno solo è un trabucco.
         const eq = arg.indexOf('=');
         const flag = eq === -1 ? arg : arg.slice(0, eq);
         const inline = eq === -1 ? null : arg.slice(eq + 1);
@@ -125,71 +89,63 @@ function parseArgs(argv = [], env = process.env) {
 
 function printHelp() {
     console.log(`
-Legge ${FILE_NAME} (l'artefatto del diff di services/doppiaggi-source) e spinge ogni
-cambiamento nella coda degli eventi: push({tipo, id, badge}).
+Legge ${FILE_NAME} e invalida in Redis le pagine di catalogo (${CATALOG_CACHE_PREFIX}*)
+che contengono titoli il cui stato di doppiaggio ITA è cambiato.
 
 Uso:
   node scripts/push-diff-in-coda.js [opzioni]
 
 Opzioni:
-  --file <path>   Percorso dell'artefatto diff
-                  (default: $ITA_DIFF_PATH, altrimenti la cartella dei dump: /data/tmdb)
-  --attesa-redis <ms>
-                  Quanto aspettare che il client Redis sia connesso prima della prima push
-                  (default ${DEFAULT_ATTESA_REDIS_MS}). Copre la connessione pigra: una push su
-                  un socket non ancora pronto è un evento perso, e il diff non lo riporterà.
-  --dry-run       Legge l'artefatto e conta i cambiamenti senza accodare nulla
-  --help, -h      Mostra questa guida
-
-La deduplica è della coda (stesso tipo + stesso id già in attesa): rilanciare lo script
-sullo stesso artefatto non raddoppia nulla.
-
-Esito: 0 se ogni evento dell'artefatto è in coda (spinto adesso o già in attesa), 1 se almeno
-uno non è stato possibile metterlo in coda. Un file assente o vuoto non è un guasto: esce 0.
+  --file <path>         Percorso dell'artefatto diff
+  --attesa-redis <ms>   Attesa massima per la connessione Redis (default ${DEFAULT_ATTESA_REDIS_MS})
+  --dry-run             Legge il diff e conta i cambiamenti senza invalidare nulla
+  --help, -h            Mostra questa guida
 `);
 }
 
-/** Numero positivo da riga di comando, col default quando non c'è. */
-function interoPositivo(valore, flag, defaulto) {
-    if (valore === undefined || valore === null || valore === '') return defaulto;
-    const numero = Number(valore);
-    if (!Number.isFinite(numero) || numero <= 0) {
-        throw new Error(`${flag} vuole un numero positivo di millisecondi, non "${valore}"`);
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function aspettaRedis(redis, {
+    tettoMs = DEFAULT_ATTESA_REDIS_MS,
+    intervalloMs = INTERVALLO_ATTESA_REDIS_MS,
+    log = console,
+    prefisso = 'PushDiff'
+} = {}) {
+    if (!redis) return { pronto: false, attesoMs: 0 };
+    if (redis.isAvailable === true || redis.isAvailable === undefined) {
+        return { pronto: true, attesoMs: 0 };
     }
-    return Math.floor(numero);
+
+    const inizio = Date.now();
+    while (Date.now() - inizio < tettoMs) {
+        if (redis.isAvailable === true) {
+            return { pronto: true, attesoMs: Date.now() - inizio };
+        }
+        await sleep(intervalloMs);
+    }
+
+    if (redis.isAvailable === true) {
+        return { pronto: true, attesoMs: Date.now() - inizio };
+    }
+
+    log.warn(`[${prefisso}] Redis non pronto dopo ${tettoMs} ms.`);
+    return { pronto: false, attesoMs: Date.now() - inizio };
 }
 
-/** Perché non si è spinto nulla: la coda irraggiungibile, non una coda già piena. */
 function messaggioRedisNonPronto(tettoMs, eventi) {
-    return `Redis NON pronto dopo ${tettoMs} ms: nessuno dei ${eventi} eventi è stato spinto, `
-        + 'e non è che la coda li avesse già — è che non sono riuscito a scriverci. '
-        + 'Nessun allarme silenzioso: il giro dopo non li riporterà (il diff è un delta).';
+    return `Redis NON pronto dopo ${tettoMs} ms: impossibile invalidare la cache cataloghi per ${eventi} titoli cambiati.`;
 }
 
-/**
- * La riga che chiude il giro: tre numeri, mai "X non spinte (già in attesa, oppure coda non
- * raggiungibile)". Quei due casi hanno esiti opposti — uno è idempotenza, l'altro è una perdita
- * — e mischiati in una frase nessuno può decidere se il lavoro è stato fatto.
- */
 function rigaRiepilogo(riassunto, log) {
-    log.log(`[PushDiff] ${riassunto.eventi} cambiamenti in ${path.basename(riassunto.filePath)}: ` +
-        `${riassunto.spinte} spinte adesso, ${riassunto.giaInCoda} già in coda, ${riassunto.falliti} falliti.`);
-
-    if (!riassunto.falliti) return;
-
-    const mostrati = riassunto.perduti.slice(0, 10);
-    const altri = riassunto.perduti.length - mostrati.length;
-    log.error(`[PushDiff] ${riassunto.falliti} eventi NON sono in coda: ${mostrati.join(', ')}` +
-        `${altri > 0 ? `, e altri ${altri}` : ''}. I loro poster restano vecchi fino al TTL della fascia.`);
-    log.error('[PushDiff] il diff è un delta: il giro dopo NON li riporterà. Finché l\'artefatto è quello ' +
-        'di adesso si rimettono in coda rilanciando (è idempotente): ' +
-        `node scripts/push-diff-in-coda.js --file ${riassunto.filePath}`);
+    log.log(
+        `[PushDiff] ${riassunto.eventi} cambiamenti in ${path.basename(riassunto.filePath)}: ` +
+        `${riassunto.pagineControllate} pagine controllate, ${riassunto.pagineInvalidate} invalidate, ` +
+        `${riassunto.falliti} falliti.`
+    );
 }
 
-/**
- * Legge e valida l'artefatto. Non lancia: ogni motivo di rinuncia è un `motivo` e un `ok: false`.
- * @returns {{ok: boolean, artefatto: object|null, motivo: string|null}}
- */
 function leggiArtefatto(filePath) {
     if (!fs.existsSync(filePath)) {
         return { ok: false, artefatto: null, motivo: `file assente (${filePath})` };
@@ -199,7 +155,6 @@ function leggiArtefatto(filePath) {
     try {
         testo = fs.readFileSync(filePath, 'utf8');
     } catch (err) {
-        // Anche una cartella o un permesso negato finiscono qui: non è un artefatto da leggere.
         return { ok: false, artefatto: null, motivo: `file illeggibile (${err.code || err.message})` };
     }
 
@@ -220,14 +175,8 @@ function leggiArtefatto(filePath) {
     return { ok: true, artefatto, motivo: null };
 }
 
-/**
- * Un cambiamento diventa un evento `{tipo, id, badge}`; quello che non ha un `tipo` o un `id`
- * leggibili viene scartato (contato, nonNascosto). Il `badge` si conserva com'è, `null` compreso:
- * togliere il badge è un lavoro come metterlo, e la coda sa distinguerlo (`ITA` vs `null`).
- */
 function eventoDaCambio(cambio) {
     if (!cambio || typeof cambio !== 'object') return null;
-
     const tipo = typeof cambio.tipo === 'string' ? cambio.tipo.trim() : '';
     let id = '';
     if (typeof cambio.id === 'number' && Number.isFinite(cambio.id)) id = String(cambio.id);
@@ -248,54 +197,139 @@ function eventiDaArtefatto(artefatto) {
     return { eventi, scartati };
 }
 
+function chiaviMetaPerDiff(meta, mappingStore = null) {
+    if (!meta || typeof meta !== 'object') return [];
+    const out = [];
+    const tipoFallback = normalizzaTipo(meta.media_type || meta.type);
+
+    const aggiungi = (tipo, id) => {
+        const t = normalizzaTipo(tipo) || tipoFallback;
+        const cleanId = String(id || '').trim();
+        if (t && cleanId) out.push(`${t}|${cleanId}`);
+    };
+
+    if (meta._airingDocTmdbId !== undefined && meta._airingDocTmdbId !== null) {
+        aggiungi(tipoFallback, meta._airingDocTmdbId);
+    }
+    if (meta._tmdbId !== undefined && meta._tmdbId !== null) {
+        aggiungi(tipoFallback, meta._tmdbId);
+    }
+    if (meta.tmdbId !== undefined && meta.tmdbId !== null) {
+        aggiungi(tipoFallback, meta.tmdbId);
+    }
+    if (meta.tmdb_id !== undefined && meta.tmdb_id !== null) {
+        aggiungi(tipoFallback, meta.tmdb_id);
+    }
+
+    const rawId = String(meta.id || '').replace(/_ita_offset$/, '').trim();
+    if (rawId.startsWith('tmdb:')) {
+        const parts = rawId.split(':');
+        if (parts.length >= 3 && (parts[1] === 'movie' || parts[1] === 'tv' || parts[1] === 'series')) {
+            aggiungi(parts[1], parts[2]);
+        } else if (parts[1]) {
+            aggiungi(tipoFallback, parts[1]);
+        }
+    } else if (rawId.startsWith('kitsu:') && mappingStore && typeof mappingStore.resolveTmdbFromKitsu === 'function') {
+        const kitsuId = rawId.slice('kitsu:'.length).split(':')[0];
+        if (/^\d+$/.test(kitsuId)) {
+            try {
+                const mapped = mappingStore.resolveTmdbFromKitsu(kitsuId);
+                if (mapped) aggiungi(tipoFallback, mapped);
+            } catch (_e) { /* difensivo */ }
+        }
+    } else if (/^\d+$/.test(rawId)) {
+        aggiungi(tipoFallback, rawId);
+    }
+
+    return out;
+}
+
+async function elencaChiaviCatalogo(redis, prefix = CATALOG_CACHE_PREFIX) {
+    if (typeof redis.scan === 'function') {
+        const chiavi = [];
+        let cursor = '0';
+        do {
+            const res = await redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 200);
+            cursor = String(res[0]);
+            const batch = Array.isArray(res[1]) ? res[1] : [];
+            for (const k of batch) chiavi.push(k);
+        } while (cursor !== '0');
+        return chiavi;
+    }
+    if (typeof redis.keys === 'function') {
+        return await redis.keys(`${prefix}*`);
+    }
+    throw new Error('Il client Redis non supporta scan né keys.');
+}
+
+async function invalidaCacheCataloghi(redis, eventi, {
+    prefix = CATALOG_CACHE_PREFIX,
+    mappingStore = null,
+    log = console
+} = {}) {
+    const cambiSet = new Set(eventi.map(chiaveEvento));
+    const chiavi = await elencaChiaviCatalogo(redis, prefix);
+    let pagineControllate = 0;
+    let pagineInvalidate = 0;
+    let falliti = 0;
+
+    for (const key of chiavi) {
+        try {
+            const raw = await redis.get(key);
+            if (!raw) continue;
+            pagineControllate++;
+            const parsed = JSON.parse(raw);
+            const metas = parsed?.v?.metas;
+            if (!Array.isArray(metas) || metas.length === 0) continue;
+
+            const colpita = metas.some((meta) =>
+                chiaviMetaPerDiff(meta, mappingStore).some((k) => cambiSet.has(k))
+            );
+            if (colpita) {
+                await redis.del(key);
+                pagineInvalidate++;
+            }
+        } catch (err) {
+            falliti++;
+            log.warn(`[PushDiff] Errore controllo/invalidazione chiave ${key}: ${err.message}`);
+        }
+    }
+
+    return { pagineControllate, pagineInvalidate, falliti };
+}
+
 /**
- * Il giro completo: leggi l'artefatto, **aspetta che Redis sia connesso**, spinge ogni
- * cambiamento nella coda e conta i tre esiti che non vanno mescolati: spinto adesso, già in
- * attesa, non spinto.
- *
- * Non lancia mai: file assente, illeggibile o malformato sono condizioni attese dentro un timer,
- * quindi tornano con un `motivo` e zero eventi. La deduplica è della coda, non qui.
- *
- * @param {object} [opts]
- * @param {string} [opts.filePath] percorso dell'artefatto
- * @param {{push: Function, take?: Function}} [opts.coda] la coda (default: quella dell'app)
- * @param {object} [opts.redis] il client da aspettare (default: quello condiviso dell'app)
- * @param {object} [opts.log] logger
- * @param {boolean} [opts.dryRun] conta senza accodare
- * @param {number} [opts.attesaRedisMs] tetto dell'attesa del client
- * @param {number} [opts.attesaRedisIntervalloMs] passo fra un'interrogazione e l'altra
- * @returns {Promise<{filePath:string, eventi:number, spinte:number, giaInCoda:number, falliti:number,
- *                    perduti:string[], scartati:number, primoGiro:boolean, motivo:string|null,
- *                    saltato:string|null}>}
+ * Legge il diff e invalida in Redis le pagine di catalogo (`tmdb_catalog:*`) che contengono
+ * i titoli cambiati. Mantiene la firma e i contatori compatibili con lo script chiamato da timer.
  */
-async function pushDiffInCoda(opts = {}) {
+async function invalidaCachePerDiff(opts = {}) {
     const {
         filePath = percorsoDiffDefault(),
-        coda = codaEventi,
         redis = redisClient,
+        mappingStore = undefined,
         log = console,
         dryRun = false,
         attesaRedisMs = DEFAULT_ATTESA_REDIS_MS,
-        attesaRedisIntervalloMs = INTERVALLO_ATTESA_REDIS_MS
+        attesaRedisIntervalloMs = INTERVALLO_ATTESA_REDIS_MS,
+        prefix = CATALOG_CACHE_PREFIX
     } = opts;
 
     const riassunto = {
         filePath,
         eventi: 0,
-        spinte: 0,
-        giaInCoda: 0,
+        pagineControllate: 0,
+        pagineInvalidate: 0,
         falliti: 0,
-        perduti: [],      // i `tipo|id` che NON sono in coda: i nomi, non un numero
         scartati: 0,
         primoGiro: false,
         motivo: null,
-        saltato: null     // il giro non è andato avanti, e perché
+        saltato: null
     };
 
     const lettura = leggiArtefatto(filePath);
     if (!lettura.ok) {
         riassunto.motivo = lettura.motivo;
-        log.log(`[PushDiff] ${lettura.motivo}: nessun evento da spingere.`);
+        log.log(`[PushDiff] ${lettura.motivo}: nessuna invalidazione da eseguire.`);
         return riassunto;
     }
 
@@ -307,114 +341,71 @@ async function pushDiffInCoda(opts = {}) {
     riassunto.scartati = scartati;
 
     if (scartati > 0) {
-        log.warn(`[PushDiff] ${scartati} cambi senza tipo/id leggibili: scartati, gli altri ${eventi.length} vanno in coda.`);
-    }
-
-    // Il tetto sui 5.000 cambi lo mette `diff.js` quando scrive: qui è un avviso, non un blocco.
-    // L'artefatto porta il numero vero e il drenatore beve a lotto: bloccarlo lascerebbe poster
-    // vecchi per un numero che è già stato detto ad alta voce.
-    if (artefatto.oltreSoglia === true) {
-        log.warn(`[PushDiff] ATTENZIONE: artefatto oltre il tetto (${artefatto.cambiati} cambi). Vengo spinti lo stesso.`);
+        log.warn(`[PushDiff] ${scartati} cambi senza tipo/id leggibili: scartati.`);
     }
 
     if (riassunto.primoGiro) {
-        log.log('[PushDiff] artefatto di primo giro: nessun evento per contratto.');
+        log.log('[PushDiff] artefatto di primo giro: nessuna invalidazione per contratto.');
     }
 
-    // Giro bloccato dalla guardia del writer: su disco non è cambiato niente, quindi l'artefatto
-    // è vuoto e qui non c'è niente da accodare. Si dice comunque, perché un artefatto vuoto con
-    // `guardia: true` è un'informazione, non un file morto.
-    //
-    // `cambiNonApplicati` NON viene letto, e non deve esserlo: sono i titoli che il giro avrebbe
-    // toccato e che non sono stati applicati, quindi nessun poster da rifare *adesso*. Il giorno
-    // in cui quei titoli verranno davvero doppiati, saranno un diff nuovo ad accodarli.
     if (artefatto.guardia === true) {
-        const scartatiDalGiro = Number(artefatto.conteggioNonApplicati) || (Array.isArray(artefatto.cambiNonApplicati) ? artefatto.cambiNonApplicati.length : 0);
-        log.log(`[PushDiff] giro bloccato dalla guardia: nessun doppiaggio è cambiato, 0 eventi` +
-            (scartatiDalGiro > 0 ? ` (${scartatiDalGiro} cambi non applicati, non sono eventi).` : '.'));
+        log.log('[PushDiff] giro bloccato dalla guardia: nessun doppiaggio è cambiato.');
     }
 
     if (dryRun) {
-        log.log(`[PushDiff] dry-run: ${eventi.length} cambiamenti in ${path.basename(filePath)}, nessuno spinto.`);
+        log.log(`[PushDiff] dry-run: ${eventi.length} cambiamenti in ${path.basename(filePath)}, nessuna chiave invalidata.`);
         return riassunto;
     }
 
-    // Nessun evento = nessuna coda da toccare: non si aspetta Redis e non lo si guarda. Un giro
-    // di primo giro (o bloccato dalla guardia) non deve costare 10 s di attesa per niente, e non
-    // deve nemmeno uscire 1 perché un socket non serve a nessuno.
     if (!eventi.length) {
         rigaRiepilogo(riassunto, log);
         return riassunto;
     }
 
-    // PRIMA DELLA PRIMA PUSH, e per la ragione più cara di questo file: il diff è un delta.
-    // `redisClient` si connette in modo asincrono e `enableOfflineQueue: false` fa fallire
-    // ogni comando su un socket non ancora pronto ("Stream isn't writeable and enableOfflineQueue
-    // options is false"): `codaEventi` degrada a `false`, l'evento non entra in coda e il giro
-    // dopo non lo riporterà mai. Quel poster resta vecchio fino al TTL della sua fascia e non
-    // c'è nessun allarme. Quindi si aspetta il client, e se proprio non arriva si dice che è
-    // quello il motivo — "coda irraggiungibile" e "già in coda" sono due guasti opposti.
-    const attesa = await aspettaRedis(redis, { tettoMs: attesaRedisMs, intervalloMs: attesaRedisIntervalloMs, log, prefisso: 'PushDiff' });
+    const attesa = await aspettaRedis(redis, {
+        tettoMs: attesaRedisMs,
+        intervalloMs: attesaRedisIntervalloMs,
+        log,
+        prefisso: 'PushDiff'
+    });
     if (!attesa.pronto) {
         riassunto.saltato = messaggioRedisNonPronto(attesaRedisMs, eventi.length);
         log.warn(`[PushDiff] ${riassunto.saltato}`);
         riassunto.falliti = eventi.length;
-        riassunto.perduti = eventi.map(chiaveEvento);
         rigaRiepilogo(riassunto, log);
         return riassunto;
     }
 
-    for (const evento of eventi) {
-        let stato;
+    let resolver = mappingStore;
+    if (resolver === undefined) {
         try {
-            stato = await (coda.pushWithStatus ? coda.pushWithStatus(evento) : coda.push(evento));
-        } catch (err) {
-            // `codaEventi` non lancia mai; si è qui perché un `push` finto o un futuro coda
-            // diverso non deve trasformare un problema in un'eccezione non gestita dentro un timer.
-            log.warn(`[PushDiff] push di ${chiaveEvento(evento)} lanciato: ${err.message}`);
-            stato = 'error';
-        }
-
-        if (stato === 'added' || stato === true) {
-            riassunto.spinte++;
-        } else if (stato === 'duplicate') {
-            riassunto.giaInCoda++;
-        } else {
-            riassunto.falliti++;
-            riassunto.perduti.push(chiaveEvento(evento));
-            log.warn(`[PushDiff] ${chiaveEvento(evento)} NON è in coda: la push non l'ha accodato e ` +
-                `la coda non lo contiene. Il suo poster resta vecchio fino al TTL della sua fascia.`);
+            resolver = require('../src/anime').animeMappingStore;
+        } catch (_e) {
+            resolver = null;
         }
     }
 
-    rigaRiepilogo(riassunto, log);
+    try {
+        const esito = await invalidaCacheCataloghi(redis, eventi, { prefix, mappingStore: resolver, log });
+        riassunto.pagineControllate = esito.pagineControllate;
+        riassunto.pagineInvalidate = esito.pagineInvalidate;
+        riassunto.falliti = esito.falliti;
+    } catch (err) {
+        log.error(`[PushDiff] Errore invalidazione cache cataloghi: ${err.message}`);
+        riassunto.falliti = eventi.length;
+    }
 
+    rigaRiepilogo(riassunto, log);
     return riassunto;
 }
 
-/** Chiude il client Redis condiviso: senza, il processo resterebbe vivo sul socket. */
 async function chiudiRedis(redis = redisClient) {
     if (!redis || typeof redis.quit !== 'function') return;
     try {
         await redis.quit();
-    } catch (_) { /* era già chiuso: niente da dire */ }
+    } catch (_) { /* già chiuso */ }
 }
 
-/**
- * Il corpo del comando: parsa, gira, chiude Redis, **dice il codice di uscita**.
- *
- * Il codice è il contratto con `ops/yaca-doppiaggi.sh` (passo 8), che in base a questo numero
- * stampa o "i poster cambiati sono in coda" o un errore. Quindi: 0 se ogni evento dell'artefatto
- * è in coda — spinto adesso o già in attesa, che sono la stessa cosa dal punto di vista del
- * poster che deve essere rifatto — e 1 se almeno uno non l'ho potuto mettere. Un file assente
- * o un artefatto vuoto restano 0: non c'è nessun evento da perdere, e svegliere qualcuno per
- * quello sarebbe il modo migliore per farsi ignorare al primo guasto vero.
- *
- * @param {string[]} [argv]
- * @param {object}   [env]
- * @param {object}   [dip] dipendenze per i test: `{coda, redis, log}`
- * @returns {Promise<number>} il codice di uscita
- */
 async function main(argv = process.argv.slice(2), env = process.env, dip = {}) {
     const log = dip.log || console;
 
@@ -432,15 +423,12 @@ async function main(argv = process.argv.slice(2), env = process.env, dip = {}) {
     }
 
     const redis = dip.redis === undefined ? redisClient : dip.redis;
-    const coda = dip.coda === undefined ? codaEventi : dip.coda;
 
     try {
-        // REDIS_URL (e il resto dell'ambiente) stanno nel .env dell'app, come negli altri script.
-        try { require('dotenv').config(); } catch (_) { /* dotenv assente: si usa l'ambiente com'è */ }
-        const esito = await pushDiffInCoda({ ...opts, coda, redis, log });
+        try { require('dotenv').config(); } catch (_) { /* dotenv opzionale */ }
+        const esito = await invalidaCachePerDiff({ ...opts, redis, log, mappingStore: dip.mappingStore });
         return esito.falliti > 0 ? 1 : 0;
     } catch (err) {
-        // A questo punto è un guasto vero dello script (non un file che non c'è): si dice forte.
         log.error('[PushDiff] errore inatteso:', err);
         return 1;
     } finally {
@@ -449,22 +437,13 @@ async function main(argv = process.argv.slice(2), env = process.env, dip = {}) {
 }
 
 if (require.main === module) {
-    // Il watchdog non ref': se per un motivo qualunque il processo restasse appeso sul socket
-    // Redis, il timer deve comunque finire. `unref` così non tiene vivo il loop da solo.
-    //
-    // Il tetto del watchdog non è un numero fisso: è **l'attesa di Redis più 5 s**, perché il
-    // lavoro legittimo più lungo di questo script è proprio quell'attesa. Con i vecchi 5 s
-    // fissi il watchdog avrebbe ammazzato il processo a metà attesa e il passo 8 avrebbe
-    // stampato "i poster cambiati sono in coda" per un giro mai arrivato al primo `push`.
     let tetto = DEFAULT_ATTESA_REDIS_MS;
     try {
         tetto = parseArgs(process.argv.slice(2), process.env).attesaRedisMs;
-    } catch (_) { /* argomenti rotti: `main` lo dirà e uscirà 1 */ }
+    } catch (_) { /* argomenti invalidi gestiti da main */ }
 
     let finito = false;
     const watchdog = setTimeout(() => {
-        // Se il giro non è finito non si può dire che la push è riuscita: si esce 1. Il passo 8
-        // allora urlerebbe per un guasto vero invece di dichiarare vittoria.
         process.exit(finito ? (process.exitCode || 0) : 1);
     }, tetto + 5000);
     watchdog.unref();
@@ -474,6 +453,7 @@ if (require.main === module) {
 
 module.exports = {
     FILE_NAME,
+    CATALOG_CACHE_PREFIX,
     DEFAULT_ATTESA_REDIS_MS,
     INTERVALLO_ATTESA_REDIS_MS,
     dirDati,
@@ -482,9 +462,13 @@ module.exports = {
     leggiArtefatto,
     eventoDaCambio,
     eventiDaArtefatto,
+    chiaviMetaPerDiff,
+    invalidaCacheCataloghi,
+    invalidaCachePerDiff,
+    // Alias temporaneo per retrocompatibilità
+    pushDiffInCoda: invalidaCachePerDiff,
     aspettaRedis,
     messaggioRedisNonPronto,
     rigaRiepilogo,
-    pushDiffInCoda,
     main
 };

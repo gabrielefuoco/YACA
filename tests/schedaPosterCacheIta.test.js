@@ -182,26 +182,30 @@ function senzaErdb(meta) {
     expect(JSON.stringify(meta)).not.toContain('easyratingsdb');
 }
 
-describe('Scheda: il poster dei titoli doppiati viene dalla cache', () => {
-    test('doppiato con il file `_ITA` in cache → il file, non il poster di TMDB', async () => {
+describe('Scheda: ITA nel nome e poster TMDB (senza /erdb-poster)', () => {
+    test('doppiato → nome con suffisso · ITA e poster TMDB', async () => {
         annotazioni([{ t: 'movie', id: DOPPIATO_CON_FILE.id, ita: true }]);
         const meta = await apriScheda(DOPPIATO_CON_FILE);
-        expect(meta.poster).toBe(`${baseUrl}/erdb-poster/tmdb-movie-27205-460b8042_ITA.jpg`);
+        expect(meta.name).toBe('Inception · ITA');
+        expect(meta.poster).toBe(POSTER_TMDB(DOPPIATO_CON_FILE.id));
+        expect(meta.poster).not.toContain('/erdb-poster/');
         senzaErdb(meta);
     });
 
-    test('doppiato SENZA il file in cache → poster di TMDB, nessuna eccezione', async () => {
+    test('doppiato SENZA il file in cache → nome con · ITA e poster di TMDB', async () => {
         annotazioni([{ t: 'movie', id: DOPPIATO_SENZA_FILE.id, ita: true }]);
         const meta = await apriScheda(DOPPIATO_SENZA_FILE);
+        expect(meta.name).toBe('Interstellar · ITA');
         expect(meta.poster).toBe(POSTER_TMDB(DOPPIATO_SENZA_FILE.id));
         senzaErdb(meta);
     });
 
-    test('NON doppiato con il file liscio in cache → il file liscio', async () => {
+    test('NON doppiato → nome invariato e poster di TMDB', async () => {
         // `ita: null` = omonimia irrisolta: come `false`, non è doppiato (stessa regola dei cataloghi).
         annotazioni([{ t: 'tv', id: NON_DOPPIATO_CON_FILE.id, ita: null }]);
         const meta = await apriScheda(NON_DOPPIATO_CON_FILE);
-        expect(meta.poster).toBe(`${baseUrl}/erdb-poster/tmdb-tv-1396-85723d99.jpg`);
+        expect(meta.name).toBe('Breaking Bad');
+        expect(meta.poster).toBe(POSTER_TMDB(NON_DOPPIATO_CON_FILE.id));
         senzaErdb(meta);
     });
 
@@ -212,14 +216,13 @@ describe('Scheda: il poster dei titoli doppiati viene dalla cache', () => {
         senzaErdb(meta);
     });
 
-    test('la correzione non mostra nulla di nuovo: niente badge, nome intatto', async () => {
+    test('nessuna rotta /images/poster/ né /erdb-poster/, ITA solo nel nome', async () => {
         annotazioni([{ t: 'movie', id: DOPPIATO_CON_FILE.id, ita: true }]);
         const meta = await apriScheda(DOPPIATO_CON_FILE);
         const json = JSON.stringify(meta);
-        // Il badge ITA della griglia non deve arrivare qui: niente rotta che lo disegna, niente testo.
         expect(json).not.toContain('/images/poster/');
-        expect(json).not.toContain('"ITA"');
-        expect(meta.name).toBe('Inception');
+        expect(json).not.toContain('/erdb-poster/');
+        expect(meta.name).toBe('Inception · ITA');
         expect(meta.background).toBe(`https://image.tmdb.org/t/p/original/backdrop-${DOPPIATO_CON_FILE.id}.jpg`);
         senzaErdb(meta);
     });
@@ -275,10 +278,12 @@ describe('Scheda: fallback a due tipi per i film anime (Ticket 50)', () => {
         animeMappingStore.buildFribbIndex([]);
     });
 
-    test('film anime annotato `tv` → il poster col badge dalla cache', async () => {
+    test('film anime annotato `tv` → nome con · ITA e poster TMDB (senza /erdb-poster)', async () => {
         annotazioni([{ t: 'tv', id: FILM_ANIME.id, ita: true }]);
         const meta = await apriScheda(FILM_ANIME);
-        expect(meta.poster).toBe(`${baseUrl}/erdb-poster/tmdb-movie-823-74697101_ITA.jpg`);
+        expect(meta.name).toBe('Jin-Roh: The Wolf Brigade · ITA');
+        expect(meta.poster).toBe(POSTER_TMDB(FILM_ANIME.id));
+        expect(meta.poster).not.toContain('/erdb-poster/');
         senzaErdb(meta);
     });
 

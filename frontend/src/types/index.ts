@@ -34,6 +34,31 @@ export const DEFAULT_ENGINE_SLIDERS: EngineSliders = {
   canone: 0.0,
 };
 
+export interface ArtPatterns {
+  poster: string;
+  background: string;
+  landscape: string;
+  logo: string;
+  thumbnail: string;
+}
+
+export interface ArtProviderKeys {
+  pictorium_u?: string;
+  pictorium_key?: string;
+  rpdb_key?: string;
+  top_key?: string;
+}
+
+export interface ArtConfig {
+  preset?: string;
+  patterns: ArtPatterns;
+  keys: ArtProviderKeys;
+  language?: string;
+  blur?: string;
+  rv?: string;
+  badge?: string;
+}
+
 export interface ProfileSettings {
   fastRefresh?: boolean;
   tmdbKey?: string;

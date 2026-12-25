@@ -31,6 +31,27 @@ const userAccountSchema = new mongoose.Schema({
         traktRefreshToken: String,
         traktExpiresAt: Date
     },
+    // Configurazione arte globale dell'account (URL pattern, Q15)
+    artConfig: {
+        preset: { type: String, default: '' },
+        patterns: {
+            poster: { type: String, default: '' },
+            background: { type: String, default: '' },
+            landscape: { type: String, default: '' },
+            logo: { type: String, default: '' },
+            thumbnail: { type: String, default: '' }
+        },
+        keys: {
+            pictorium_u: { type: String, default: '' },
+            pictorium_key: { type: String, default: '' },
+            rpdb_key: { type: String, default: '' },
+            top_key: { type: String, default: '' }
+        },
+        language: { type: String, default: 'it-IT' },
+        blur: { type: String, default: 'false' },
+        rv: { type: String, default: '' },
+        badge: { type: String, default: '' }
+    },
     // Blocco unico credenziali e salute Trakt (Ticket 26, Decisione 5)
     trakt: {
         accessToken: String,

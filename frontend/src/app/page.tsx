@@ -13,7 +13,7 @@ import { LoginPage } from '@/components/pages/LoginPage';
 import { DashboardPage } from '@/components/pages/DashboardPage';
 import { SettingsPage } from '@/components/pages/SettingsPage';
 import { DashboardSkeleton } from '@/components/dashboard/DashboardSkeleton';
-import { MyList, StremioAuth, Profile, Catalog, DEFAULT_ENGINE_SLIDERS } from '@/types';
+import { MyList, StremioAuth, Profile, Catalog, ArtConfig, DEFAULT_ENGINE_SLIDERS } from '@/types';
 import { LOCAL_STORAGE_KEYS, SESSION_STORAGE_KEYS, DEFAULT_PRESET_IDS, HERO_PRESET_IDS } from '@/lib/constants';
 import { api } from '@/lib/api';
 import { usePathname } from 'next/navigation';
@@ -66,6 +66,7 @@ export default function Home() {
   const [userId, setUserId] = useState<string | null>(null);
   const [configDecoded, setConfigDecoded] = useState(false);
   const [globalTmdbKey, setGlobalTmdbKey] = useState<string>('');
+  const [artConfig, setArtConfig] = useState<ArtConfig | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const autoConfigCalledRef = useRef(false);
   const pathname = usePathname();
@@ -107,6 +108,7 @@ export default function Home() {
             setInitialProfiles(mappedProfiles);
             if (data.customCatalogs) setCustomCatalogs(data.customCatalogs as Catalog[]);
             if (data.configVersion) setConfigVersion(String(data.configVersion));
+            if (data.artConfig) setArtConfig(data.artConfig as ArtConfig);
             if (data.apiKeys) {
               if (data.apiKeys.tmdb) setGlobalTmdbKey(data.apiKeys.tmdb);
               if (data.apiKeys.trakt) setTraktToken(data.apiKeys.trakt);
@@ -141,6 +143,8 @@ export default function Home() {
           setInitialProfiles(mappedProfiles);
           if (data.customCatalogs) setCustomCatalogs(data.customCatalogs as Catalog[]);
           if (data.configVersion) setConfigVersion(String(data.configVersion));
+
+          if (data.artConfig) setArtConfig(data.artConfig as ArtConfig);
 
           if (data.activeProfileId && typeof data.activeProfileId === 'string') {
             setInitialActiveProfileId(data.activeProfileId);
@@ -596,6 +600,8 @@ export default function Home() {
                   onSaveMyList={handleSaveMyList}
                   onConfigChanged={(ver) => setConfigVersion(ver)}
                   cataloghiData={cataloghiData}
+                  artConfig={artConfig}
+                  onArtConfigSaved={setArtConfig}
                 />
               ) : (
                 <DashboardPage

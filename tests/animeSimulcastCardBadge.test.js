@@ -120,8 +120,9 @@ describe('Causa 1 — il badge viene dalla home, non dai nostri campi', () => {
         });
 
         expect(result.metas.map((m) => m.id)).toEqual(['kitsu:48239', 'kitsu:48239_ita_offset']);
-        expect(result.metas[0].poster).toContain('EP%207');
-        expect(result.metas[1].poster).toContain('ITA%205');
+        // Decisione aperta EP 12 / ITA 8: nessun badge disegnato sul poster con ERDB spento.
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
+        expect(result.metas[1].poster).not.toContain('/erdb-poster/');
     });
 
     test('la home ha visto solo il sub (il dub è fermo): una card sola, niente clone ITA', async () => {
@@ -139,7 +140,7 @@ describe('Causa 1 — il badge viene dalla home, non dai nostri campi', () => {
 
         expect(result.metas).toHaveLength(1);
         expect(result.metas[0].id).toBe('kitsu:49444');
-        expect(result.metas[0].poster).toContain('EP%2024');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('i nostri campi non fabbricano badge: la home dice la sua, e solo quella', () => {
@@ -252,8 +253,8 @@ describe('Causa 2 — il documento viaggia con la card', () => {
         });
 
         expect(pass2.metas.map((m) => m.id)).toEqual(['kitsu:50024', 'kitsu:50024_ita_offset']);
-        expect(pass2.metas[0].poster).toContain('EP%201');
-        expect(pass2.metas[1].poster).toContain('ITA%20120');
+        expect(pass2.metas[0].poster).not.toContain('/erdb-poster/');
+        expect(pass2.metas[1].poster).not.toContain('/erdb-poster/');
 
         // Il campo è interno: nel JSON servito non c'è.
         const json = JSON.stringify(pass2);
@@ -427,14 +428,11 @@ describe('Episodio 0 — la serie annunciata non entra, e non può mostrare EP 0
         expect(perId.get('kitsu:49883').poster).toBe('https://image.tmdb.org/t/p/w500/kitsu_49883.jpg');
 
         // La serie normale è intatta.
-        expect(perId.get('kitsu:48269').poster).toContain('EP%2012');
-        expect(perId.get('kitsu:48269_ita_offset').poster).toContain('ITA%208');
+        expect(perId.get('kitsu:48269').poster).not.toContain('/erdb-poster/');
+        expect(perId.get('kitsu:48269_ita_offset').poster).not.toContain('/erdb-poster/');
     });
 
-    test('il badge TMDB calcolato alla costruzione del catalogo viene tolto alle card annunciate', async () => {
-        // TMDB sa già quando uscirà l'episodio 1 e `showEpisodeBadge` è true su questo preset:
-        // alla costruzione la card si compone con `S2 E1`. La fonte non ha detto niente, quindi
-        // quel badge è inventato e sparisce.
+    test('nessun badge TMDB inventato sulle card annunciate (né prima né dopo airing)', async () => {
         const built = formatStremioCatalog([{
             ...card('kitsu:49883', 'Aoashi'),
             _airingDocTmdbId: '126437',
@@ -445,7 +443,7 @@ describe('Episodio 0 — la serie annunciata non entra, e non può mostrare EP 0
             }
         }], 'preset_anime_simulcast', 'series', USER_CONFIG, false, HOST, CATALOG_META);
 
-        expect(built.metas[0].poster).toContain('S2%20E1'); // il difetto: la card "annunciata" ha un badge
+        expect(built.metas[0].poster).toBe('https://image.tmdb.org/t/p/w500/kitsu_49883.jpg');
 
         const result = await applyAiringStateBadges(built.metas, {
             userConfig: USER_CONFIG,
@@ -497,8 +495,8 @@ describe('Episodio 0 — la serie annunciata non entra, e non può mostrare EP 0
         });
 
         const perId = new Map(pass2.metas.map((m) => [m.id, m]));
-        expect(perId.get('kitsu:48269').poster).toContain('EP%2012');
-        expect(perId.get('kitsu:48269_ita_offset').poster).toContain('ITA%208');
+        expect(perId.get('kitsu:48269').poster).not.toContain('/erdb-poster/');
+        expect(perId.get('kitsu:48269_ita_offset').poster).not.toContain('/erdb-poster/');
 
         // Il riferimento interno non finisce mai nel JSON.
         expect(JSON.stringify(pass2)).not.toContain('_airingDocTmdbId');

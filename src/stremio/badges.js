@@ -4,7 +4,6 @@
  * Applicazione badge post-cache (Ticket 41 - Serving su moduli).
  */
 
-const { EPISODE_CATALOG_IDS } = require('./constants');
 const itaAnnotations = require('../catalog/itaAnnotations');
 const indice = require('../indice');
 const {
@@ -104,7 +103,6 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
     const activeProfileSettings = userConfig?.profiles?.find((p) => p.id === userConfig.activeProfileId)?.settings || {};
     const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;
     const sanitizeOptions = {
-        shouldApplyEpisodeBadge: (type === 'series' || type === 'anime') && (catalogMeta?.showEpisodeBadge === true || EPISODE_CATALOG_IDS.has(baseId)),
         isLandscapeEnabled: isLandscape,
         userConfig,
         hostUrl
@@ -155,25 +153,15 @@ async function applyPostCacheBadges(cachedData, userConfig, hostUrl, catalogMeta
             const doc = animeSnapshot ? findAiringStateDocument(animeSnapshot, item) : null;
             const animeTmdbId = (doc && doc.tmdbId) || extractTmdbId(item);
             const animeDubbed = await itaDubbed(item.type === 'movie' ? 'movie' : 'tv', animeTmdbId);
-            const animeItem = { ...item, _itaBadge: animeDubbed, _itaOnlyBadge: true };
-
-            if (sanitizeOptions.shouldApplyEpisodeBadge || animeDubbed) {
-                processedMetas.push(sanitizeCatalogMeta(animeItem, sanitizeOptions));
-            } else {
-                processedMetas.push(animeItem);
-            }
+            const animeItem = { ...item, _itaBadge: animeDubbed };
+            processedMetas.push(sanitizeCatalogMeta(animeItem, sanitizeOptions));
             continue;
         }
 
         const key = annotationKeyFor(item, imdbMap);
         const dubbed = key ? await itaDubbed(key.type, key.id) : false;
         const outItem = { ...item, _itaBadge: dubbed };
-
-        if (dubbed || sanitizeOptions.shouldApplyEpisodeBadge) {
-            processedMetas.push(sanitizeCatalogMeta(outItem, sanitizeOptions));
-        } else {
-            processedMetas.push(outItem);
-        }
+        processedMetas.push(sanitizeCatalogMeta(outItem, sanitizeOptions));
     }
 
     return { metas: processedMetas };

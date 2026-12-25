@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -61,3 +61,14 @@ senza toccare codice. È il ticket che spegne la composizione locale del poster 
 - Prova viva: catalogo servito con pattern Pictorium ⇒ le `poster` degli item sono URL
   Pictorium che rispondono 200; `landscapePoster` presente sul meta.
 - Pattern vuoto ⇒ poster = TMDB come oggi.
+
+## Esito
+
+- Implementato il motore puro di risoluzione URL pattern in `src/stremio/artPatterns.js`: grammatica `{x}`, `{x?}`, `{a|b}`, `{a|b?}`, `{shape}`, placeholder completi (id, lingua, episodio, extra, chiavi), regola d'oro "placeholder obbligatorio senza valore ⇒ `null` ⇒ fallback arte normale (TMDB)", encoding solo sui placeholder testuali (`title`, `thumbnail`, `badge`, `release_date`), preset `pictorium` (default con `fmt=jpeg`, `{thumbnail?}`, `{rv?}`), `rpdb` e `top`.
+- Aggiunta configurazione arte globale a livello di account (`UserAccount.artConfig`, merge in `UserConfig.saveUser`, esposta in `UserConfig.resolveUserConfig` / `GET /api/profilo`, salvata via `POST /api/configurazione`).
+- Collegato `resolveArtForMeta` in `sanitizeCatalogMeta` (`src/stremio/formatters/StremioFormatter.js`) al posto di `urlPosterComposto` / `urlPosterInCache` / `getErdbId`; aggiunto `landscapePoster` (da pattern `landscape` o da `{shape}` nel pattern `poster`); `{blur}` passato direttamente al pattern senza logica locale.
+- Gli export legacy (`getErdbId`, `urlPosterComposto`, `urlPosterDaRottaLegacy`, `BADGE_IMG_VERSION`) restano esposti temporaneamente per `src/api/stremio.js` fino al ticket 03 (eviscerazione ERDB).
+- Aggiunta UI di configurazione in `frontend/src/components/settings/ArtProviderSettings.tsx` e collegata in `SettingsPage.tsx`, `page.tsx`, `types/index.ts`.
+- **File toccati**: `src/stremio/artPatterns.js`, `src/models/UserAccount.js`, `src/models/UserConfig.js`, `src/api/configure/index.js`, `src/api/profilo.js`, `src/stremio/formatters/StremioFormatter.js`, `frontend/src/types/index.ts`, `frontend/src/components/settings/ArtProviderSettings.tsx`, `frontend/src/components/pages/SettingsPage.tsx`, `frontend/src/app/page.tsx`, `tests/artPatterns.test.js`.
+- **Verifica**: `npx jest tests/artPatterns.test.js` (16/16 verdi), `frontend npx tsc --noEmit` (exit 0). ESLint pulito sui nuovi file (le 7 segnalazioni residue in `StremioFormatter.js` riguardano `badgeText`/`tlBadge` che vengono rimossi dal ticket 02).
+- **Punti aperti**: prova viva su catalogo con chiave Pictorium reale da eseguire in ambiente con chiavi; rimozione degli export legacy ERDB rimandata al ticket 03; invalidazione cache al salvataggio della config arte rimandata al ticket 05 (Q24).

@@ -100,9 +100,8 @@ describe('Badge sulle copertine degli anime (fuori dal catalogo novità)', () =>
         expect(item.id).toBe('kitsu:48269');           // card singola, id invariato
         expect(item._itaBadge).toBe(true);             // la colonna `ita` dice sì
         expect(item._forceBadgeText).toBeUndefined();  // niente numero di episodio
-        expect(item._itaOnlyBadge).toBe(true);         // niente badge episodio/stagione
-        expect(String(item.poster)).toContain('/erdb-poster/'); // il badge c'è, sulla copertina
-        expect(String(item.poster)).toContain('_ITA.jpg');
+        expect(item.name).toBe('Serie di prova · ITA'); // ITA nel nome (ticket 02)
+        expect(String(item.poster)).not.toContain('/erdb-poster/'); // nessun badge disegnato sul poster
     });
 
     test('anime NON doppiato: nessun badge sulla copertina (mai il badge episodio)', async () => {
@@ -111,7 +110,7 @@ describe('Badge sulle copertine degli anime (fuori dal catalogo novità)', () =>
 
         expect(item._forceBadgeText).toBeUndefined();
         expect(item._itaBadge).toBe(false);
-        expect(item._itaOnlyBadge).toBe(true);
+        expect(item.name).toBe('Serie di prova');
         // La copertina NON viene riscritta: nessun badge disegnato sopra
         expect(String(item.poster)).not.toContain('/erdb-poster/');
         expect(String(item.poster)).not.toContain('/images/poster/');

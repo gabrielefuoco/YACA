@@ -142,8 +142,8 @@ describe('Ticket 50 — il fallback in lettura a due tipi ripara i film anime', 
         expect(result.metas).toHaveLength(2);
         for (const meta of result.metas) {
             expect(meta._itaBadge).toBe(true);
-            expect(meta.poster).toContain('/erdb-poster/');
-            expect(meta.poster).toContain('_ITA.jpg');
+            expect(meta.name).toMatch(/ · ITA$/);
+            expect(meta.poster).not.toContain('/erdb-poster/');
         }
     });
 
@@ -159,8 +159,8 @@ describe('Ticket 50 — il fallback in lettura a due tipi ripara i film anime', 
         );
 
         expect(result.metas[0]._itaBadge).toBe(true);
-        expect(result.metas[0].poster).toContain('/erdb-poster/');
-        expect(result.metas[0].poster).toContain('_ITA.jpg');
+        expect(result.metas[0].name).toBe('Jin-Roh senza metadati · ITA');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('3. GUARDIA: un film che non è un film anime NON prende il badge', async () => {

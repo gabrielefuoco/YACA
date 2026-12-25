@@ -74,18 +74,21 @@ afterAll(() => {
     if (rootDir) fs.rmSync(rootDir, { recursive: true, force: true });
 });
 
-describe('Formatter: preferisce il poster già composto quando il file c\'è', () => {
-    test('senza badge, il file presente porta all\'URL statico col nome esatto', () => {
+describe('Formatter: nessuna cache locale /erdb-poster, fallback TMDB senza pattern', () => {
+    test('senza pattern, anche se esiste un file in cache, resta sul poster TMDB', () => {
         const meta = sanitizeCatalogMeta(film(), OPZIONI);
-        expect(meta.poster).toBe(`${HOST}/erdb-poster/tmdb-movie-27205-9dd1156a.jpg`);
+        expect(meta.poster).toBe(RAW_POSTER);
+        expect(meta.poster).not.toContain('/erdb-poster/');
     });
 
-    test('titolo doppiato col solo badge ITA: nome col suffisso, non quello liscio', () => {
+    test('titolo doppiato: ITA nel nome, poster resta TMDB', () => {
         const meta = sanitizeCatalogMeta(film({ _itaBadge: true }), OPZIONI);
-        expect(meta.poster).toBe(`${HOST}/erdb-poster/tmdb-movie-27205-460b8042_ITA.jpg`);
+        expect(meta.name).toBe('Inception · ITA');
+        expect(meta.poster).toBe(RAW_POSTER);
+        expect(meta.poster).not.toContain('/erdb-poster/');
     });
 
-    test('il resto del meta non cambia: solo il poster', () => {
+    test('il resto del meta non cambia', () => {
         const meta = sanitizeCatalogMeta(film(), OPZIONI);
         expect(meta.id).toBe('tmdb:27205');
         expect(meta.type).toBe('movie');
@@ -118,38 +121,37 @@ describe('Formatter: senza file (o cartella assente) l\'URL è quello di prima',
         expect(meta.poster).toBe(urlDiPrima());
     });
 
-    test('senza ERDB configurato la cache locale basta: il file c\'è e viene servito', () => {
-        // La cache è NOSTRA: non chiede niente all'istanza ERDB, quindi non ha bisogno
-        // che ERDB sia configurato per essere guardata.
+    test('senza ERDB configurato si resta sul poster TMDB', () => {
         const precedente = process.env.ERDB_CONFIG;
         delete process.env.ERDB_CONFIG;
         try {
             const meta = sanitizeCatalogMeta(film(), OPZIONI);
-            expect(meta.poster).toBe(`${HOST}/erdb-poster/tmdb-movie-27205-9dd1156a.jpg`);
+            expect(meta.poster).toBe(RAW_POSTER);
         } finally {
             process.env.ERDB_CONFIG = precedente;
         }
     });
 });
 
-describe('Formatter: i badge composti al volo usano la rotta statica erdb-poster (rendering on-miss)', () => {
-    test('con badge episodio l\'URL punta alla rotta /erdb-poster con rendering on-miss', () => {
+describe('Formatter: nessun badge composto su poster (ticket 01+02)', () => {
+    test('con _forceBadgeText l\'URL resta TMDB (niente /erdb-poster né /images/poster)', () => {
         const meta = sanitizeCatalogMeta(film({ _forceBadgeText: 'EP 12' }), {
             ...OPZIONI,
             shouldApplyEpisodeBadge: true
         });
-        expect(meta.poster).toContain('/erdb-poster/');
-        expect(meta.poster).toContain('EP%2012');
+        expect(meta.poster).toBe(RAW_POSTER);
+        expect(meta.poster).not.toContain('/erdb-poster/');
         expect(meta.poster).not.toContain('/images/poster/');
     });
 
-    test('con badge ITA + episodio (la card doppiata del catalogo novità) punta a /erdb-poster', () => {
+    test('con _itaBadge + _forceBadgeText: ITA va nel nome, poster resta TMDB', () => {
         const meta = sanitizeCatalogMeta(film({ _itaBadge: true, _forceBadgeText: 'ITA 8' }), {
             ...OPZIONI,
             shouldApplyEpisodeBadge: true
         });
-        expect(meta.poster).toContain('/erdb-poster/');
-        expect(meta.poster).toContain('ITA%208');
+        expect(meta.name).toBe('Inception · ITA');
+        expect(meta.poster).toBe(RAW_POSTER);
+        expect(meta.poster).not.toContain('/erdb-poster/');
         expect(meta.poster).not.toContain('/images/poster/');
     });
 

@@ -179,11 +179,11 @@ describe('Badge ITA su tutti i cataloghi per gli anime (Ticket 25)', () => {
         expect(item.id).toBe('kitsu:48269');
         expect(item.id).not.toContain('_ita_offset');
 
-        // Badge ITA secco: la colonna `ita` dice sì, e l'episodio non compare
+        // ITA nel nome: la colonna `ita` dice sì, e l'episodio non compare
         expect(item._itaBadge).toBe(true);
         expect(item._forceBadgeText).toBeUndefined();
-        expect(item.poster).toContain('ITA');
-        expect(item.poster).not.toContain('ITA%208');
+        expect(item.name).toContain('· ITA');
+        expect(item.poster).not.toContain('/erdb-poster/');
     });
 
     test('2. Anime concluso doppiato (fuori finestra novità) ha il badge ITA nei cataloghi standard', async () => {
@@ -214,7 +214,8 @@ describe('Badge ITA su tutti i cataloghi per gli anime (Ticket 25)', () => {
         expect(item.id).toBe('kitsu:30');
         expect(item._itaBadge).toBe(true);
         expect(item._forceBadgeText).toBeUndefined();
-        expect(item.poster).toContain('ITA');
+        expect(item.name).toContain('· ITA');
+        expect(item.poster).not.toContain('/erdb-poster/');
     });
 
     test('3. Anime NON doppiato: nessun badge ITA, nessuna clonazione', async () => {
@@ -288,7 +289,8 @@ describe('Badge ITA su tutti i cataloghi per gli anime (Ticket 25)', () => {
         expect(result.metas[0].id).toBe('kitsu:11614');
         expect(result.metas[0]._itaBadge).toBe(true);
         expect(result.metas[0]._forceBadgeText).toBeUndefined();
-        expect(result.metas[0].poster).toContain('ITA');
+        expect(result.metas[0].name).toContain('· ITA');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
     });
 
     test('5. Supporto per ID TMDB differenti (tmdb:id, tmdb:tv:id)', async () => {
@@ -323,9 +325,11 @@ describe('Badge ITA su tutti i cataloghi per gli anime (Ticket 25)', () => {
 
         expect(result.metas).toHaveLength(2);
         expect(result.metas[0]._itaBadge).toBe(true);
-        expect(result.metas[0].poster).toContain('ITA');
+        expect(result.metas[0].name).toContain('· ITA');
+        expect(result.metas[0].poster).not.toContain('/erdb-poster/');
         expect(result.metas[1]._itaBadge).toBe(true);
-        expect(result.metas[1].poster).toContain('ITA');
+        expect(result.metas[1].name).toContain('· ITA');
+        expect(result.metas[1].poster).not.toContain('/erdb-poster/');
     });
 
     test('6. Catalogo misto: anime e non-anime leggono la stessa fonte (la colonna `ita`)', async () => {

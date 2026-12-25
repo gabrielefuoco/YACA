@@ -347,7 +347,8 @@ describe('Ticket 14: Policy IT -> EN -> JA nel dump TMDB e DuckDB Provider', () 
                 hostUrl: 'http://localhost:7000'
             });
             expect(formatted.name).toBe('Attack on Titan');
-            expect(formatted.poster).toContain('tlBadge=S2');
+            expect(formatted.poster).not.toContain('tlBadge');
+            expect(formatted.poster).not.toContain('/erdb-poster/');
             expect(formatted._rawName).toBe('Attack on Titan');
         });
     });
