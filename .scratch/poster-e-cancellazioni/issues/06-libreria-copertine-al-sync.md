@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -35,3 +35,14 @@ con il pattern non serve più.
 - `npx jest tests/libraryPosterRefresh.test.js` verde.
 - Prova viva: un item di libreria con copertina `/erdb-poster/...` dopo un giro di sync
   contiene l'URL del pattern e la copertina si carica.
+
+## Esito
+
+Semplificato `src/posters/libraryPosterRefresh.js` e aggiornato `LibrarySyncService.refreshSyncPosters` per riscrivere al sync le copertine YACA legacy (`/erdb-poster/...` e `/images/poster/...`) usando il pattern arte corrente dell'account (`resolveArtForMeta`, ticket 01). Nessuna rotta 302 ponte.
+
+- **`src/posters/libraryPosterRefresh.js`**: rimossi il parsing di versione/`mtime`/`original`/`fallback` e gli import morti (`posterBadgeVersion`, `posterDaEvento`, `erdb/build`, `sorgenti`, `normalizeLegacyPosterHost`). Ora espone `refreshLibraryPoster`, `isYacaPosterUrl`, `extractItemFromYacaUrl`, `STATIC_PREFIX`, `COMPOSED_PREFIX`.
+  - Se l'URL è YACA e `artConfig` risolve un pattern valido ⇒ riscrive con l'URL del pattern.
+  - Se l'URL è esterna (TMDB, Kitsu, custom) oppure manca un pattern/placeholder obbligatorio ⇒ lascia l'URL invariata.
+- **`src/library/ingestion/LibrarySyncService.js`**: `refreshSyncPosters` passa `item: set`, `artConfig` dell'account e `tmdbKey`, e logga `[LibrarySync] Copertine YACA riscritte dal pattern: <riscritte>/<trovate>` (segnalando che le rimanenti restano invariate fino al prossimo sync con pattern valido).
+- **Test**: riscritti `tests/libraryPosterRefresh.test.js` e `tests/librarySyncPosterRefresh.test.js` sul nuovo contratto (entrambi verdi).
+- **Da verificare dopo il deploy**: giro di sync reale su un account con `artConfig` configurato e copertine `/erdb-poster/...` in libreria.
