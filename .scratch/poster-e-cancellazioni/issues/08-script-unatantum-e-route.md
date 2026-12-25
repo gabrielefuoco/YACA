@@ -1,4 +1,4 @@
-Status: done
+Status: resolved
 Type: task
 Blocked by: —
 
