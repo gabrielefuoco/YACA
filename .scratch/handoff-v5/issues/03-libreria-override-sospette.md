@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by:
 
@@ -43,3 +43,16 @@ stesso titolo, due schede, nessun avviso). Specifica: [`../handoff-v5.md`](../ha
   `risoluzioniSospette` in `leggiStato`, `src/cura/letture.js`), `src/api/configurazione.js`,
   `services/graph/`.
 - Nessuna nuova dipendenza, nessun LLM.
+
+## Esito
+
+Chiuso il ticket 03 (handoff-v5) con le scelte seguenti:
+
+1. **Override e rimozione di un item di libreria** (`src/api/profilo.js`, riusando `richiedeSessione` che accetta sia sessione cookie del pannello sia Bearer dell'agente):
+   - **`POST /api/profilo/libreria/:itemId/override`** con body `{ profileId?, medium?, tmdbId?, a?, motivo? }`: risolve il profilo dell'account (404 `non_trovato` se altrui), individua l'item anche per chiave canonica (`movie:<id>`/`tv:<id>`) via `trovaItemLibreriaCanonico`, e registra una regola `ProfileSeedRule` (`kind: 'override'`) tramite `overrideSeme`. Non muta il documento raw di Stremio: `GET /api/profilo/libreria` e `GET /api/agent/v1/seeds`/`/state` applicano entrambi gli override del profilo, quindi la correzione è reversibile e resiste ai sync successivi.
+   - **`DELETE /api/profilo/libreria/:itemId`** con `profileId` opzionale in query/body (404 se altrui): soft-delete (`removed: true`) sull'item trovato anche per chiave canonica, sincronizzazione verso Stremio se la chiave è presente, e registrazione di `ignoraSeme` (`motivo: 'rimosso-da-libreria'`) sulla chiave canonica quando nota, così anche gli item già visti (che `visioniDaItemsLibreria` mantiene intenzionalmente nonostante `removed: true`) spariscono da `/seeds` e `/state`.
+   - **`GET /api/profilo/libreria`** accetta anche `?profileId=` (404 se altrui) e applica `normalizzaVoceLibreria` + `applicaOverrideLibreria` + `arricchisciConTipoIncoerente` (da `src/library/diagnostica.js`).
+2. **`risoluzioniSospette` in `GET /api/agent/v1/state`**: `calcolaRisoluzioniSospette` (`src/library/diagnostica.js`, esportata come `library.risoluzioniSospette`) produce `[{ itemId, rawItemId, titolo, motivo, chiaveSuggerita?, alternative?, ignorato? }]` per gli item con `risoluzione.ok === false` (inclusi `titolo-ambiguo`, `tipo-incoerente` con `chiaveSuggerita`, `doppio-prefisso`, `kitsu-senza-mappa`, `imdb-non-mappato`, `id-non-risolto`) e per gli item ignorati come seme. Gli item corretti da override escono dall'elenco.
+3. **`titolo-ambiguo` nell'ingest Stremio**: aggiunto `risoluzione: { type: Mixed, default: null }` in `UserLibraryItem`. `LibrarySyncService.rilevaTitoliAmbigui` raggruppa gli item attivi per titolo normalizzato e, quando ci sono ≥ 2 identità canoniche `(medium, tmdbId)` distinte (es. *Scrubs* `tv:295778` 2026 vs `tv:4556` 2001), mantiene entrambi in libreria marcando `risoluzione: { ok: false, motivo: 'titolo-ambiguo', alternative: [...] }`.
+4. **Scelta dichiarata per `ignora_seme`**: un item ignorato come seme **resta visibile in libreria** (si esclude solo dai gusti e dai semi); `risoluzioniSospette` in `/state` lo cita comunque con `ignorato: true` (`motivo: 'ignorato-come-seme'` se la risoluzione era `ok: true`, altrimenti il motivo di errore esistente).
+5. **Test**: aggiunto `tests/v5LibreriaOverrideSospette.test.js` (6 test su override, delete, isolamento 404, `risoluzioniSospette`, `ignora_seme`, `rilevaTitoliAmbigui`).
