@@ -203,7 +203,7 @@ function eseguiRotta(handler) {
             return res.json(esito);
         } catch (err) {
             if (err && err.name === 'ErroreCura' && err.code) {
-                return erroreDominio(res, err.status || 400, err.code, err.message);
+                return erroreDominio(res, err.status || 400, err.code, err.message, err.details || null);
             }
             console.error(`[AgentCura] ${req.method} ${req.path} fallita:`, err?.message || err);
             return erroreDominio(res, 500, 'non_disponibile', 'Servizio non disponibile.');
@@ -217,16 +217,38 @@ function profiloDaRichiesta(req) {
     return dallaQuery !== undefined ? dallaQuery : dalCorpo;
 }
 
+function origineDaRichiesta(req) {
+    return req.agentTokenHash ? 'agente' : 'pannello';
+}
+
 router.get('/cure', richiedeSessione, eseguiRotta(req => cura.leggiCura({
     userId: req.utenteId,
     profileId: profiloDaRichiesta(req)
+})));
+
+router.get('/cure/storico', richiedeSessione, eseguiRotta(req => cura.leggiStoricoCura({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req),
+    limit: req.query ? req.query.limit : undefined
 })));
 
 router.put('/cure', richiedeSessione, eseguiRotta(req => cura.scriviCura({
     userId: req.utenteId,
     profileId: profiloDaRichiesta(req),
     operazioni: req.body ? req.body.operazioni : undefined,
-    expectedVersion: req.body ? req.body.expectedVersion : undefined
+    expectedVersion: req.body ? req.body.expectedVersion : undefined,
+    origine: origineDaRichiesta(req)
+})));
+
+router.patch('/cure', richiedeSessione, eseguiRotta(req => cura.patchCura({
+    userId: req.utenteId,
+    profileId: profiloDaRichiesta(req),
+    expectedVersion: req.body ? req.body.expectedVersion : undefined,
+    aggiungi: req.body ? req.body.aggiungi : undefined,
+    aggiorna: req.body ? req.body.aggiorna : undefined,
+    rimuovi: req.body ? req.body.rimuovi : undefined,
+    ordina: req.body ? req.body.ordina : undefined,
+    origine: origineDaRichiesta(req)
 })));
 
 router.post('/compile', richiedeSessione, eseguiRotta(req => cura.compila({

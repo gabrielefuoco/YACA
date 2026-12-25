@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 
@@ -34,3 +34,11 @@ indistinguibile da una scrittura concorrente (v11→v12→v13→v14 senza scritt
 `npx jest` verde + test nuovi; prova viva: scrivi cura → compila (con migrazione) → rileggi
 `GET /cure`: `versione` invariata, `migrazione` valorizzata; `PUT` con la stessa `expectedVersion`
 passa.
+
+## Esito
+
+- `src/cura/models/Cura.js`: aggiunti `revisioneMigrazione` (contatore separato), `migrazione` (`{ il, da, a }`), `ultimaScrittura` (`{ origine, il }`) e `storico` (array limitato a 50 voci nel documento per atomicità e zero collezioni nuove).
+- `src/cura/compila.js`: la persistenza della migrazione automatica non incrementa più `versione`; incrementa `revisioneMigrazione`, aggiorna `migrazione: { il, da, a }` e registra una voce in `storico` con `origine: 'migrazione'` e `soloId: true`.
+- `src/cura/errori.js` e `src/api/middleware/sessione.js`: `ErroreCura` e `erroreDominio` accettano campi diagnostici extra dentro `error` (retrocompatibile con `{ error: { code, message } }`).
+- `src/cura/cura.js` e `src/api/agent/index.js`: `409 conflitto_versione` include `versioneAttuale`, `origine`, `aggiornataIl`, `soloId`, `operazioniCambiate`; `GET /cure` espone `migrazione` e `ultimaScrittura`; aggiunto `GET /cure/storico?limit=20` (fino a 50 voci, ordine inverso cronologico).
+- Test: `tests/versioneECuraDeltaV4.test.js` (55/55 verdi sulle 4 suite `cura`).

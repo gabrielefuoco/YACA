@@ -21,8 +21,9 @@ const LIMITI = Object.freeze({
     NOME_RIGA_MAX: 32,
     // Una riga con più di 20 semi non è più un tema: è la storia intera.
     SEMI_PER_RIGA_MAX: 20,
-    // Una richiesta che modifica più di 30 cose non è una cura: è una riscrittura.
-    OPERAZIONI_PER_RICHIESTA_MAX: 30,
+    // Tetto alzato da 30 a 60 (handoff v4 §6): con 15-20 righe curate il vecchio margine
+    // era quasi nullo anche senza riscritture complete.
+    OPERAZIONI_PER_RICHIESTA_MAX: 60,
     // Il tetto di tempo della compilazione sincrona (ticket 14): oltre, il motore è giù.
     TEMPO_MASSIMO_COMPILAZIONE_MS: 20000,
     // Le compilazioni conservate per tornare indietro (più quella viva).

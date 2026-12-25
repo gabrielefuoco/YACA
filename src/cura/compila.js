@@ -313,16 +313,43 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             const esitoMigrazione = migraOperazioni(operazioni, migrazioniRighe);
             if (esitoMigrazione.migrate) {
                 operazioniFinali = esitoMigrazione.operazioni;
-                // Persiste la cura migrata così le prossime letture e compilazioni vedono i nuovi id.
+                // Persiste la cura migrata senza incrementare `versione`: la riconciliazione
+                // automatica aggiorna solo `revisioneMigrazione` e `migrazione` così
+                // `expectedVersion` del client resta valida (handoff v4 §2).
                 if (typeof Cura.findOneAndUpdate === 'function') {
+                    const revPrima = Number(curaDoc?.revisioneMigrazione) || 0;
+                    const revDopo = revPrima + 1;
+                    const migrataIl = new Date();
+                    let opMigrateCount = 0;
+                    for (let i = 0; i < operazioni.length; i += 1) {
+                        if (JSON.stringify(operazioni[i]) !== JSON.stringify(operazioniFinali[i])) {
+                            opMigrateCount += 1;
+                        }
+                    }
+                    const voceStorico = {
+                        versione: Number(curaDoc?.versione) || 0,
+                        revisioneMigrazione: revDopo,
+                        origine: 'migrazione',
+                        il: migrataIl,
+                        soloId: true,
+                        operazioniCambiate: opMigrateCount
+                    };
                     await Cura.findOneAndUpdate(
                         { owner: userId, profilo: profilo.id },
                         {
                             $set: {
                                 operazioni: operazioniFinali,
-                                aggiornataIl: new Date()
+                                aggiornataIl: migrataIl,
+                                migrazione: {
+                                    il: migrataIl,
+                                    da: revPrima,
+                                    a: revDopo
+                                }
                             },
-                            $inc: { versione: 1 }
+                            $inc: { revisioneMigrazione: 1 },
+                            $push: {
+                                storico: { $each: [voceStorico], $slice: -50 }
+                            }
                         },
                         { new: true }
                     );

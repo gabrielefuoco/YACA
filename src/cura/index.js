@@ -11,7 +11,7 @@
 const { LIMITI } = require('./limiti');
 const { OPERAZIONI_AMMESSE } = require('./operazioni');
 const { ErroreCura } = require('./errori');
-const { leggiCura, scriviCura } = require('./cura');
+const { leggiCura, leggiStoricoCura, scriviCura, patchCura } = require('./cura');
 const { compila, elencaIstantanee, tornaAIstantanea } = require('./compila');
 const { leggiStato, leggiSemi, leggiRighe, leggiDettagliSemi, leggiMetaSemiBatch, svuotaCacheMetaSemi } = require('./letture');
 
@@ -67,7 +67,9 @@ module.exports = {
     OPERAZIONI_AMMESSE,
     ErroreCura,
     leggiCura,
+    leggiStoricoCura,
     scriviCura,
+    patchCura,
     compila,
     istantaneaViva,
     elencaIstantanee,

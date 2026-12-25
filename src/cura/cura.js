@@ -44,58 +44,188 @@ async function leggiUltima(owner, profilo) {
     return Array.isArray(trovate) && trovate.length > 0 ? trovate[0] : null;
 }
 
+const STORICO_MAX_VOCI = 50;
+const ORIGINI_AMMESSE = new Set(['agente', 'pannello', 'migrazione', 'sistema']);
+
+function normalizzaOrigine(origine) {
+    return typeof origine === 'string' && ORIGINI_AMMESSE.has(origine) ? origine : 'agente';
+}
+
 /**
- * GET /cure — la cura del profilo (istruzioni, versione, data). Senza cura salvata
- * risponde con versione 0 e lista vuota: è lo stato «automatico», non un 404.
+ * Conta quante operazioni differiscono tra la lista precedente e la nuova (differenza
+ * simmetrica su multiset canonicalizzato).
  */
-async function leggiCura({ userId, profileId } = {}) {
-    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const [doc, viva] = await Promise.all([
-        leggiCuraDoc(userId, profilo.id),
-        leggiViva(userId, profilo.id)
-    ]);
+function contaOperazioniCambiate(vecchie, nuove) {
+    const conta = (lista) => {
+        const mappa = new Map();
+        for (const op of Array.isArray(lista) ? lista : []) {
+            const k = JSON.stringify(op);
+            mappa.set(k, (mappa.get(k) || 0) + 1);
+        }
+        return mappa;
+    };
+    const m1 = conta(vecchie);
+    const m2 = conta(nuove);
+    const chiavi = new Set([...m1.keys(), ...m2.keys()]);
+    let diff = 0;
+    for (const k of chiavi) {
+        diff += Math.abs((m1.get(k) || 0) - (m2.get(k) || 0));
+    }
+    return diff;
+}
+
+function formattaMigrazione(doc) {
+    if (!doc?.migrazione || typeof doc.migrazione !== 'object') return null;
+    return {
+        il: isoData(doc.migrazione.il),
+        da: Number(doc.migrazione.da) || 0,
+        a: Number(doc.migrazione.a) || 0
+    };
+}
+
+function formattaUltimaScrittura(doc) {
+    if (!doc?.ultimaScrittura || typeof doc.ultimaScrittura !== 'object') return null;
+    return {
+        origine: doc.ultimaScrittura.origine || 'sistema',
+        il: isoData(doc.ultimaScrittura.il)
+    };
+}
+
+function costruisciDettagliConflitto(doc) {
+    const versioneAttuale = Number(doc?.versione) || 0;
+    const storico = Array.isArray(doc?.storico) ? doc.storico : [];
+    const ultimaVoce = storico.length > 0 ? storico[storico.length - 1] : null;
+    const origine = ultimaVoce?.origine
+        || doc?.ultimaScrittura?.origine
+        || (doc?.migrazione ? 'migrazione' : 'sistema');
+    const soloId = ultimaVoce ? Boolean(ultimaVoce.soloId) : false;
+    return {
+        versioneAttuale,
+        origine,
+        aggiornataIl: doc ? isoData(doc.aggiornataIl) : null,
+        soloId,
+        operazioniCambiate: !soloId
+    };
+}
+
+function formattaRispostaCura({ doc, viva, profilo, operazioniFallback = [], versioneFallback = 0, aggiornataFallback = null }) {
     return {
         versioni: versioniDi({ living: viva }),
         profileId: profilo.id,
-        versione: doc ? Number(doc.versione) || 0 : 0,
-        operazioni: doc && Array.isArray(doc.operazioni) ? compattaOperazioniInLettura(doc.operazioni) : [],
-        aggiornataIl: doc ? isoData(doc.aggiornataIl) : null
+        versione: doc ? Number(doc.versione) || 0 : versioneFallback,
+        migrazione: formattaMigrazione(doc),
+        ultimaScrittura: formattaUltimaScrittura(doc),
+        operazioni: doc && Array.isArray(doc.operazioni)
+            ? compattaOperazioniInLettura(doc.operazioni)
+            : compattaOperazioniInLettura(operazioniFallback),
+        aggiornataIl: doc ? isoData(doc.aggiornataIl) : (aggiornataFallback ? isoData(aggiornataFallback) : null)
     };
 }
 
 /**
- * PUT /cure — sostituisce le istruzioni, valida tutto e alza la versione.
- *
- * `expectedVersion` è il testimone del conflitto: se c'è e non è la versione corrente,
- * `409 conflitto_versione`. Senza `expectedVersion` la scrittura è incondizionata (ma
- * comunque atomica sul numero di versione).
+ * Valida `expectedVersion` (intero >= 0 se presente) e restituisce `null` se omesso.
  */
-async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {}) {
-    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+function parseExpectedVersion(expectedVersion) {
+    if (expectedVersion === undefined || expectedVersion === null) return null;
+    if (typeof expectedVersion !== 'number' || !Number.isInteger(expectedVersion) || expectedVersion < 0) {
+        throw richiestaNonValida('Il campo `expectedVersion` deve essere un intero non negativo.');
+    }
+    return expectedVersion;
+}
 
-    const operazioniNormalizzate = validaOperazioniStruttura(operazioni);
-    let attesa = null;
-    if (expectedVersion !== undefined && expectedVersion !== null) {
-        if (typeof expectedVersion !== 'number' || !Number.isInteger(expectedVersion) || expectedVersion < 0) {
-            throw richiestaNonValida('Il campo `expectedVersion` deve essere un intero non negativo.');
+/**
+ * Applica un delta `{ aggiungi?, aggiorna?, rimuovi?, ordina? }` a una copia delle
+ * operazioni correnti della cura.
+ */
+function applicaDeltaOperazioni(correnti, { aggiungi, aggiorna, rimuovi, ordina } = {}) {
+    const prossime = (Array.isArray(correnti) ? correnti : []).map(o => (
+        o && typeof o === 'object' ? JSON.parse(JSON.stringify(o)) : o
+    ));
+
+    if (rimuovi !== undefined) {
+        if (!Array.isArray(rimuovi)) {
+            throw richiestaNonValida('Il campo `rimuovi` deve essere una lista di `{ op, rowId }`.');
         }
-        attesa = expectedVersion;
+        for (const voce of rimuovi) {
+            if (!voce || typeof voce !== 'object' || typeof voce.op !== 'string' || !voce.op.trim()) {
+                throw richiestaNonValida('Ogni elemento di `rimuovi` deve specificare il campo `op`.');
+            }
+            const opNome = voce.op.trim();
+            if (opNome === 'riga.ordina') {
+                for (let i = prossime.length - 1; i >= 0; i -= 1) {
+                    if (prossime[i]?.op === 'riga.ordina') prossime.splice(i, 1);
+                }
+                continue;
+            }
+            if (typeof voce.rowId !== 'string' || !voce.rowId.trim()) {
+                throw richiestaNonValida(`Per rimuovere \`${opNome}\` serve il campo \`rowId\`.`);
+            }
+            const targetId = voce.rowId.trim();
+            for (let i = prossime.length - 1; i >= 0; i -= 1) {
+                const cur = prossime[i];
+                if (cur && cur.op === opNome && String(cur.rowId) === targetId) {
+                    prossime.splice(i, 1);
+                }
+            }
+        }
     }
 
-    const [esistente, viva] = await Promise.all([
-        leggiCuraDoc(userId, profilo.id),
-        leggiViva(userId, profilo.id)
-    ]);
+    if (aggiorna !== undefined) {
+        if (!Array.isArray(aggiorna)) {
+            throw richiestaNonValida('Il campo `aggiorna` deve essere una lista di operazioni.');
+        }
+        for (const op of aggiorna) {
+            if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
+                throw richiestaNonValida('Ogni elemento di `aggiorna` deve essere un\'operazione valida.');
+            }
+            let idx = -1;
+            if (op.op === 'riga.ordina') {
+                idx = prossime.findIndex(cur => cur && cur.op === 'riga.ordina');
+            } else if (op.rowId !== undefined && op.rowId !== null) {
+                const targetId = String(op.rowId).trim();
+                idx = prossime.findIndex(cur => cur && cur.op === op.op && String(cur.rowId) === targetId);
+            } else if (op.op === 'riga.sposta') {
+                idx = prossime.findIndex(cur => cur && cur.op === 'riga.sposta' && cur.seme === op.seme && String(cur.da) === String(op.da));
+            } else if (op.op === 'riga.unisci') {
+                const key = JSON.stringify(op.righe);
+                idx = prossime.findIndex(cur => cur && cur.op === 'riga.unisci' && JSON.stringify(cur.righe) === key);
+            }
+            if (idx >= 0) {
+                prossime[idx] = op;
+            } else {
+                prossime.push(op);
+            }
+        }
+    }
 
-    // Controllo di `expectedVersion` PRIMA della risoluzione semantica: se la cura è
-    // cambiata nel frattempo, il client deve ricevere 409 `conflitto_versione` subito
-    // invece di un 400 ingannevole su operazioni già accettate.
+    if (aggiungi !== undefined) {
+        if (!Array.isArray(aggiungi)) {
+            throw richiestaNonValida('Il campo `aggiungi` deve essere una lista di operazioni.');
+        }
+        for (const op of aggiungi) {
+            prossime.push(op);
+        }
+    }
+
+    if (ordina !== undefined && ordina !== null) {
+        if (!Array.isArray(ordina)) {
+            throw richiestaNonValida('Il campo `ordina` deve essere una lista di id di riga.');
+        }
+        const opOrdina = { op: 'riga.ordina', ids: ordina };
+        const idx = prossime.findIndex(cur => cur && cur.op === 'riga.ordina');
+        if (idx >= 0) prossime[idx] = opOrdina;
+        else prossime.push(opOrdina);
+    }
+
+    return prossime;
+}
+
+/**
+ * Validazione semantica e salvataggio atomico condivisi fra `PUT /cure` e `PATCH /cure`.
+ */
+async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNormalizzate, attesa, origine }) {
     const versioneAttuale = Number(esistente?.versione) || 0;
-    if (attesa !== null && attesa !== versioneAttuale) {
-        throw conflittoVersione(
-            `La cura è alla versione ${versioneAttuale}, non ${attesa}: rileggila e riprova.`
-        );
-    }
+    const origineNorm = normalizzaOrigine(origine);
 
     // I semi già noti del profilo (istantanea viva + cronologia) determinano il medium di
     // un tmdbId numerico; quelli espliciti vanno comunque verificati contro l'indice.
@@ -135,6 +265,15 @@ async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {
     validaRisultatoRisoluzione(risolto);
 
     const aggiornataIl = new Date();
+    const ultimaScrittura = { origine: origineNorm, il: aggiornataIl };
+    const voceStorico = {
+        versione: versioneAttuale + 1,
+        origine: origineNorm,
+        il: aggiornataIl,
+        soloId: false,
+        operazioniCambiate: contaOperazioniCambiate(esistente?.operazioni || [], operazioniNormalizzate)
+    };
+
     let doc;
     try {
         doc = await Cura.findOneAndUpdate(
@@ -144,35 +283,190 @@ async function scriviCura({ userId, profileId, operazioni, expectedVersion } = {
                     owner: userId,
                     profilo: profilo.id,
                     operazioni: operazioniNormalizzate,
-                    aggiornataIl
+                    aggiornataIl,
+                    ultimaScrittura
                 },
-                $inc: { versione: 1 }
+                $inc: { versione: 1 },
+                $push: {
+                    storico: { $each: [voceStorico], $slice: -STORICO_MAX_VOCI }
+                }
             },
             { upsert: true, new: true }
         ).lean();
     } catch (err) {
         // L'indice unico (owner, profilo) è la rete dell'upsert: due scritture insieme, una vince.
         if (err && (err.code === 11000 || err.code === 11001)) {
-            throw conflittoVersione('La cura è stata modificata nel frattempo.');
+            const corrente = await leggiCuraDoc(userId, profilo.id);
+            const details = costruisciDettagliConflitto(corrente || esistente);
+            throw conflittoVersione(
+                attesa !== null
+                    ? `La cura è alla versione ${details.versioneAttuale}, non ${attesa}: rileggila e riprova.`
+                    : 'La cura è stata modificata nel frattempo.',
+                details
+            );
         }
         throw err;
     }
     if (!doc) {
-        throw conflittoVersione('La cura è stata modificata nel frattempo.');
+        const corrente = await leggiCuraDoc(userId, profilo.id);
+        const details = costruisciDettagliConflitto(corrente || esistente);
+        throw conflittoVersione('La cura è stata modificata nel frattempo.', details);
     }
 
+    return formattaRispostaCura({
+        doc,
+        viva,
+        profilo,
+        operazioniFallback: operazioniNormalizzate,
+        versioneFallback: versioneAttuale + 1,
+        aggiornataFallback: aggiornataIl
+    });
+}
+
+/**
+ * GET /cure — la cura del profilo (istruzioni, versione, migrazione, ultima scrittura, data).
+ * Senza cura salvata risponde con versione 0 e lista vuota: è lo stato «automatico», non un 404.
+ */
+async function leggiCura({ userId, profileId } = {}) {
+    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+    const [doc, viva] = await Promise.all([
+        leggiCuraDoc(userId, profilo.id),
+        leggiViva(userId, profilo.id)
+    ]);
+    return formattaRispostaCura({ doc, viva, profilo });
+}
+
+/**
+ * GET /cure/storico?limit=20 — elenco breve delle scritture e migrazioni recenti, dalla più recente.
+ */
+async function leggiStoricoCura({ userId, profileId, limit = 20 } = {}) {
+    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+    let limite = 20;
+    if (limit !== undefined && limit !== null && String(limit).trim() !== '') {
+        const n = Number(limit);
+        if (!Number.isInteger(n) || n < 1) {
+            throw richiestaNonValida('Il parametro `limit` deve essere un intero positivo.');
+        }
+        limite = Math.min(n, STORICO_MAX_VOCI);
+    }
+    const [doc, viva] = await Promise.all([
+        leggiCuraDoc(userId, profilo.id),
+        leggiViva(userId, profilo.id)
+    ]);
+    const raw = Array.isArray(doc?.storico) ? doc.storico : [];
+    const storico = raw
+        .slice(-limite)
+        .reverse()
+        .map(v => ({
+            versione: Number(v?.versione) || 0,
+            ...(v?.revisioneMigrazione !== undefined ? { revisioneMigrazione: Number(v.revisioneMigrazione) } : {}),
+            origine: v?.origine || 'sistema',
+            il: isoData(v?.il),
+            soloId: Boolean(v?.soloId),
+            operazioniCambiate: Number(v?.operazioniCambiate) || 0
+        }));
     return {
         versioni: versioniDi({ living: viva }),
         profileId: profilo.id,
-        versione: Number(doc.versione) || versioneAttuale + 1,
-        operazioni: doc.operazioni || operazioniNormalizzate,
-        aggiornataIl: isoData(doc.aggiornataIl || aggiornataIl)
+        versione: doc ? Number(doc.versione) || 0 : 0,
+        storico
     };
+}
+
+/**
+ * PUT /cure — sostituisce le istruzioni, valida tutto e alza la versione.
+ *
+ * `expectedVersion` è il testimone del conflitto: se c'è e non è la versione corrente,
+ * `409 conflitto_versione` con i dettagli diagnostici. Senza `expectedVersion` la scrittura
+ * è incondizionata (ma comunque atomica sul numero di versione).
+ */
+async function scriviCura({ userId, profileId, operazioni, expectedVersion, origine = 'agente' } = {}) {
+    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+
+    const operazioniNormalizzate = validaOperazioniStruttura(operazioni);
+    const attesa = parseExpectedVersion(expectedVersion);
+
+    const [esistente, viva] = await Promise.all([
+        leggiCuraDoc(userId, profilo.id),
+        leggiViva(userId, profilo.id)
+    ]);
+
+    // Controllo di `expectedVersion` PRIMA della risoluzione semantica: se la cura è
+    // cambiata nel frattempo, il client deve ricevere 409 `conflitto_versione` subito
+    // invece di un 400 ingannevole su operazioni già accettate.
+    const versioneAttuale = Number(esistente?.versione) || 0;
+    if (attesa !== null && attesa !== versioneAttuale) {
+        throw conflittoVersione(
+            `La cura è alla versione ${versioneAttuale}, non ${attesa}: rileggila e riprova.`,
+            costruisciDettagliConflitto(esistente)
+        );
+    }
+
+    return validaESalvaCura({
+        userId,
+        profilo,
+        esistente,
+        viva,
+        operazioniNormalizzate,
+        attesa,
+        origine
+    });
+}
+
+/**
+ * PATCH /cure — applica un delta atomico `{ expectedVersion, aggiungi?, aggiorna?, rimuovi?, ordina? }`
+ * alla cura corrente, valida come `PUT` e alza `versione` di 1.
+ */
+async function patchCura({
+    userId,
+    profileId,
+    expectedVersion,
+    aggiungi,
+    aggiorna,
+    rimuovi,
+    ordina,
+    origine = 'agente'
+} = {}) {
+    const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
+    const attesa = parseExpectedVersion(expectedVersion);
+
+    const [esistente, viva] = await Promise.all([
+        leggiCuraDoc(userId, profilo.id),
+        leggiViva(userId, profilo.id)
+    ]);
+
+    const versioneAttuale = Number(esistente?.versione) || 0;
+    if (attesa !== null && attesa !== versioneAttuale) {
+        throw conflittoVersione(
+            `La cura è alla versione ${versioneAttuale}, non ${attesa}: rileggila e riprova.`,
+            costruisciDettagliConflitto(esistente)
+        );
+    }
+
+    const unite = applicaDeltaOperazioni(esistente?.operazioni || [], {
+        aggiungi,
+        aggiorna,
+        rimuovi,
+        ordina
+    });
+    const operazioniNormalizzate = validaOperazioniStruttura(unite);
+
+    return validaESalvaCura({
+        userId,
+        profilo,
+        esistente,
+        viva,
+        operazioniNormalizzate,
+        attesa,
+        origine
+    });
 }
 
 module.exports = {
     leggiCura,
+    leggiStoricoCura,
     scriviCura,
+    patchCura,
     leggiViva,
     leggiCuraDoc,
     leggiUltima

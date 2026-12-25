@@ -126,14 +126,13 @@ async function richiedeSessione(req, res, next) {
     return next();
 }
 
-/** Risponde con il contratto di errore unico di dominio: `{ error: { code, message } }`. */
-function erroreDominio(res, status, code, message) {
-    return res.status(status).json({
-        error: {
-            code,
-            message
-        }
-    });
+/** Risponde con il contratto di errore unico di dominio: `{ error: { code, message, ...extra } }`. */
+function erroreDominio(res, status, code, message, extra = null) {
+    const error = { code, message };
+    if (extra && typeof extra === 'object') {
+        Object.assign(error, extra);
+    }
+    return res.status(status).json({ error });
 }
 
 module.exports = {
