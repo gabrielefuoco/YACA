@@ -10,7 +10,6 @@ const path = require('path');
 const fs = require('fs');
 const rateLimit = require('express-rate-limit');
 
-const UserConfig = require('./src/models/UserConfig');
 const connectDB = require('./src/db/connection');
 const {
     loginHandler,
@@ -23,7 +22,6 @@ const {
     traktTokenHandler
 } = require('./src/api/auth/index.js');
 const { richiedeSessione } = require('./src/api/middleware/sessione');
-const { inputSanitizer } = require('./src/api/middleware/inputSanitizer');
 const { attachRequestContext } = require('./src/api/middleware/requestContext');
 const errorMiddleware = require('./src/api/middleware/errorMiddleware');
 
@@ -64,34 +62,6 @@ app.use(cors(corsOptions));
 app.use(express.json({ limit: '1mb' }));
 app.use(attachRequestContext);
 
-// 1. ASSET FAIL-SAFE (Direct routes for critical branding)
-app.get(['/fiamma_yaca.png', '/logo_yaca.png'], (req, res) => {
-    const fileName = req.path.split('/').pop();
-    const filePath = path.join(__dirname, 'public', fileName);
-    
-    console.log(`[Asset Request] ${req.path} -> checking ${filePath}`);
-
-    if (!fs.existsSync(filePath)) {
-        console.error(`[Asset Error] File not found: ${filePath}`);
-        // Fallback check in current dir or frontend/out
-        const altPath = path.join(__dirname, fileName);
-        if (fs.existsSync(altPath)) {
-            console.log(`[Asset Found] Found in root: ${altPath}`);
-            res.setHeader('Access-Control-Allow-Origin', '*');
-            res.setHeader('Content-Type', 'image/png');
-            return res.sendFile(altPath);
-        }
-        return res.status(404).json({ error: 'Asset not found', path: filePath });
-    }
-    
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.setHeader('Vary', 'Origin');
-    res.sendFile(filePath);
-});
-
- 
 // 2. STATIC ASSETS (Actual files from public/ or frontend/out/)
 const staticOptions = {
     setHeaders: (res) => {

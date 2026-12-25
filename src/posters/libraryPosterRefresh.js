@@ -27,9 +27,6 @@
  * composto di YACA (TMDB, Kitsu, URL custom dell'utente) resta identico.
  */
 
-const fs = require('fs');
-const path = require('path');
-
 const { BADGE_IMG_VERSION } = require('../stremio/formatters/posterBadgeVersion');
 // I moduli CONCRETI, non la porta: `./index` richiede questo file (lo espone come
 // `refreshLibraryPoster`), quindi chiederlo alla porta chiude un ciclo — e Node lo segnala con
@@ -114,10 +111,6 @@ function refreshComposedPoster(poster, options = {}) {
 
     // ['', 'images', 'poster', tipo, id, episodio] oppure [..., versione]
     const segments = url.pathname.split('/');
-    const tipo = decodeURIComponent(segments[3] || '');
-    const id = decodeURIComponent(segments[4] || '');
-    const rawBadge = segments[5] === '_' ? null : decodeURIComponent(segments[5] || '');
-    const source = url.searchParams.get('original') || url.searchParams.get('fallback') || '';
 
     const badgeVersion = String(options.badgeVersion ?? BADGE_IMG_VERSION);
 

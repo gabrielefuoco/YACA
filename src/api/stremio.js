@@ -1,38 +1,25 @@
 const express = require('express');
 const router = express.Router();
-const rateLimit = require('express-rate-limit');
 const {
-    stremioClient,
-    updateStremioAddonCollection,
     buildManifest,
     buildRootManifest,
     resolveCatalogType,
     getCatalogExtra,
     defaultExtra,
     presetExtra,
-    searchExtra,
     getSortByValue,
     SORT_OPTIONS,
     SORT_MAP
 } = require('../stremio');
 const { resolveProfileShelves } = require('../stremio/shelvesResolver');
 const getUserConfig = () => require('../models/UserConfig');
-const AddonConfig = require('../models/AddonConfig');
-const { accountDi, trovaAccountPerEmailOAuthKey } = require('../configurazione');
 const CacheManager = require('../cache/CacheManager');
 const axios = require('axios');
-const path = require('path');
-const crypto = require('crypto');
 
 const { urlPosterDaRottaLegacy } = require('../stremio/formatters/StremioFormatter');
 const { catalogHandler, metaHandler, isMetaDubbed } = require('../stremio');
 const { parseExtra } = require('../infra/helpers');
 const { SORT_ITA } = require('../catalog/catalogSorting');
-const { getPresets } = require('../catalog/presets');
-const { isCatalogConformant } = require('../catalog/catalogKind');
-
-const cookieParser = require('cookie-parser');
-const { utenteDallaSessione } = require('./middleware/sessione');
 
 
 
@@ -201,10 +188,6 @@ router.get(['/:userHandle/stream/:type/:id.json', '/:userHandle/:configVersion/s
     res.json({ streams: [] });
 });
 
-// Sync Status Polling endpoint (Phase 0.4: Dumb Frontend Pattern)
-// Frontend polls this every 3-5 seconds while syncStatus.isSyncing is true.
-// Requires JWT authentication to prevent unauthorized access to user sync data.
-// Uses unidirectional join: UserAccount.addonUuid → AddonConfig.uuid (no userId in AddonConfig).
 router.get('/:userHandle/configure', (_req, res) => {
     const frontendUrl = process.env.FRONTEND_URL;
     // Validate FRONTEND_URL is a well-formed URL or relative path before redirecting.

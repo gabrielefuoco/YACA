@@ -587,19 +587,4 @@ router.get('/preset', (req, res) => {
     }
 });
 
-/**
- * POST /api/configurazione/nome
- * Compone il nome di un catalogo fuso a partire dai due nomi.
- * Replaces POST /api/ai/generate-merged-name.
- */
-router.post('/nome', (req, res) => {
-    const { nameA, nameB } = req.body || {};
-    if (!nameA && !nameB) {
-        return erroreDominio(res, 400, 'richiesta_non_valida', 'Nomi cataloghi obbligatori.');
-    }
-
-    const name = `${nameA || ''} & ${nameB || ''}`.trim().replace(/^&\s*|\s*&$/g, '');
-    return res.json({ name });
-});
-
 module.exports = router;

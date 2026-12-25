@@ -3,10 +3,7 @@ const {
     TMDB_ENDPOINT,
     DEFAULT_LANGUAGE,
     DEFAULT_REGION,
-    PAGES_PER_REQUEST,
-    ITEMS_PER_PAGE,
-    SERIES_META_CACHE_TTL_MS,
-    SERIES_META_SWR_MS
+    SERIES_META_CACHE_TTL_MS
 } = require('../config');
 const { rateLimitedMap } = require('../infra/rateLimiter');
 const { logError } = require('../infra/logger');

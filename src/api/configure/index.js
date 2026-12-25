@@ -32,7 +32,7 @@ function validaDefinizioniCatalogo(definizioni) {
         throw err;
     }
 }
-const { processProfiles, createGlobalProfileInput } = require('./profileProcessor');
+const { processProfiles } = require('./profileProcessor');
 const { profiloDiPartenza } = require('../../profile/door');
 const { updateStremioAddonCollection } = require('../../stremio');
 const { getHeroUiGroups } = require('../../catalog/registry');

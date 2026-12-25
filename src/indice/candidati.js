@@ -19,7 +19,7 @@
 
 const compiler = require('./compiler');
 const duckDbStore = require('./duckDbStore');
-const { isItemAnime, ANIME_POLICY_MODES, isAnimeContent } = require('../anime');
+const { isItemAnime, ANIME_POLICY_MODES } = require('../anime');
 const { F, S } = require('./filters');
 // Il vocabolario kids è del catalogo e lo leggiamo pigramente: evita il ciclo di require
 // indice -> catalog -> indice (le decisioni della mappa prescrivono il require pigro per i cicli).

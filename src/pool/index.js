@@ -13,7 +13,7 @@
  */
 
 const cache = require('../cache');
-const { hybridRecommendationsCache, shelvesCache } = require('../cache/cacheInstances');
+const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
 const {
     flagAgenteAcceso,
@@ -25,13 +25,13 @@ const {
 const { normalizeContentId } = require('../catalog/contentId');
 const { getHeroPoolSpec, getHeroRuoli } = require('../catalog/registry');
 const { applicaDecadimento } = require('./impressioni');
-const { fetchProfileContext, selectedPresetsDi } = require('../profile');
+const { fetchProfileContext } = require('../profile');
 const { tipoDiProfilo, derivaLeve, selettoriDaLeve } = require('../profile/tipo');
 const { risolviProfiloAttivo, opzioniGrafo } = require('../profile/door');
 
-const { heroPriority: HERO_PRIORITY, slugAdditivi: SLUG_ADDITIVI } = getHeroPoolSpec();
+const { heroPriority: HERO_PRIORITY } = getHeroPoolSpec();
 const { graphClient } = require('../clients');
-const { resolveAnimePolicy, isAnimeContent } = require('../anime');
+const { isAnimeContent } = require('../anime');
 const { SEED_RECENTI_QUANTI } = require('../library');
 
 // Ticket 13: il payload delle righe hero ora porta anche classici, ultime visioni, punti d'incontro e
@@ -186,14 +186,8 @@ function isMockFunction(fn) {
 // qui si legge e basta. Una riga calcolata e poi buttata via era il difetto (i `mondo_*` sparivano
 // senza un log): ora ogni ruolo non servito finisce in `senza catalogo (dichiarate)`.
 const { hero: RUOLI_HERO, micro: RUOLI_MICRO, ponte: RUOLI_PONTE } = getHeroRuoli();
-const RUOLI_SERVITI = new Set([
-    ...RUOLI_HERO.map((r) => r.ruolo),
-    ...RUOLI_MICRO,
-    ...RUOLI_PONTE
-]);
 
 const HERO_CACHE_SCHEMA_VERSION = 8;
-const HERO_MIN_FALLBACK_ITEMS = 10;
 const HERO_MAX_ITEMS_PER_CATALOG = 100;
 const activeHeroGroupBuilds = new Map();
 

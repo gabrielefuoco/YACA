@@ -21,7 +21,7 @@ const { execSync } = require('child_process');
 const store = require('../../src/indice');
 const { getPresets } = require('../../src/catalog/presets');
 const { getDuckDbCatalogFromPreset, buildPresetFromFilters } = require('../../src/indice');
-const { F, S, G } = require('../../src/indice/filters');
+const { F, S } = require('../../src/indice/filters');
 
 // --- Helper numerici e statistici ---
 const norm = v => (typeof v === 'bigint' ? Number(v) : v);
@@ -51,12 +51,6 @@ function formatRunDirName(date = new Date()) {
 function monthsAgo(m, refDate = new Date()) {
     const d = new Date(refDate);
     d.setUTCMonth(d.getUTCMonth() - m);
-    return d.toISOString().slice(0, 10);
-}
-
-function daysAgo(days, refDate = new Date()) {
-    const d = new Date(refDate);
-    d.setUTCDate(d.getUTCDate() - days);
     return d.toISOString().slice(0, 10);
 }
 
@@ -1137,7 +1131,6 @@ function renderMarkdownReport(audit, deadKw, redundantKw, lowYieldKw) {
     const s = audit.summary;
     const f = audit.findings;
     const blocking = f.filter(x => x.level === 'blocking');
-    const warning = f.filter(x => x.level === 'warning');
 
     const md = [];
     md.push(`# Report Audit Automatico dei Cataloghi YACA`);

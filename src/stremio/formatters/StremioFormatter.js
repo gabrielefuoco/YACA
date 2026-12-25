@@ -500,16 +500,6 @@ function formatStremioCatalog(results, id, type, userConfig, isLandscapeEnabled,
     const baseId = (id || '').startsWith('yaca_preset_') ? id.replace('yaca_preset_', '') : (id || '');
     const shouldApplyEpisodeBadge = (type === 'series' || type === 'anime') && (catalogMeta?.showEpisodeBadge === true || EPISODE_CATALOG_IDS.has(baseId));
 
-    // One-shot diagnostic log
-    if (!formatStremioCatalog._loggedOnce && (type === 'series' || type === 'anime')) {
-        // console.log(`[Badge] formatStremioCatalog: id=${id}, type=${type}, hostUrl="${hostUrl}", shouldBadge=${shouldApplyEpisodeBadge}, resultsCount=${results.length}`);
-        if (results.length > 0) {
-            const sample = results[0];
-            // console.log(`[Badge] Sample item: id=${sample.id}, hasRawTMDB=${!!sample.rawTMDB}, videosCount=${Array.isArray(sample.videos) ? sample.videos.length : 0}, poster=${sample.poster ? sample.poster.substring(0, 80) : 'null'}`);
-        }
-        formatStremioCatalog._loggedOnce = true;
-    }
-
     const sanitizeOptions = {
         shouldApplyEpisodeBadge,
         isLandscapeEnabled,

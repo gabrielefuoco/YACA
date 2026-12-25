@@ -1,6 +1,6 @@
 # YACA
 
-![YACA](public/fiamma_yaca.png)
+![YACA](frontend/public/fiamma_yaca.png)
 
 Addon stateful per Stremio che risponde alle richieste di catalogo interrogando un dataset colonnare locale invece dell'endpoint di discovery di TMDB, e ordina i titoli con un servizio PageRank su cluster di film e serie correlati.
 

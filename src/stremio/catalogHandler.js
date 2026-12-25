@@ -13,7 +13,6 @@
 const { createTmdbClient } = require('../clients/tmdb');
 const cache = require('../cache');
 const { CACHE_TTL_MS, CATALOG_PAGE_SIZE } = require('../config');
-const { getPresets } = require('../catalog/presets');
 const { EPISODE_CATALOG_IDS } = require('./constants');
 
 const CatalogRouter = require('./CatalogRouter');
@@ -25,13 +24,12 @@ const {
     isItemAnime
 } = require('../anime');
 const { isCatalogConformant, isAlwaysVisible } = require('../catalog/catalogKind');
-const { applyKidsMode, isItemInappropriateForKids } = require('../catalog/kidsModeFilters');
+const { isItemInappropriateForKids } = require('../catalog/kidsModeFilters');
 const {
     BADGE_CATALOG_VERSION,
     canonicalCatalogDefinition,
     resolveCatalogDefinition,
-    buildCatalogDesc,
-    getPresetIds
+    buildCatalogDesc
 } = require('../catalog/catalogDefinition');
 const { SORT_ITA } = require('../catalog/catalogSorting');
 const { isDailyWindowCatalog, isHeroCatalogId } = require('../catalog/registry');
