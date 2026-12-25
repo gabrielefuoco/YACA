@@ -13,13 +13,17 @@
  * la chiave si legge dall'account autenticato (`req.utenteId`), le mutazioni si fanno per id
  * (`manifest.id`) o chiave canonica, le risposte sono sempre sanificate.
  */
-const { erroreDominio } = require('../middleware/sessione');
+const { richiedeSessione, erroreDominio } = require('../middleware/sessione');
 const { accountDi } = require('../../configurazione');
 const api = require('../../stremio/accountApi');
 const { ErroreStremio } = api;
 const addon = require('../../stremio/gestioneAddon');
 const libreria = require('../../stremio/libreriaStremio');
 const profili = require('../../stremio/profiliStremio');
+
+function protetta(handler) {
+    return [richiedeSessione, esegui(handler)];
+}
 
 function esegui(handler) {
     return async (req, res) => {
@@ -79,22 +83,22 @@ function body(req) {
 function registraRotteStremio(router, { profiloDiAccount }) {
     // --- §1 Addon ---------------------------------------------------------
 
-    router.get('/stremio/addon', esegui(async (req) => {
+    router.get('/stremio/addon', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.elencaAddon({ userId: req.utenteId, authKey });
     }));
 
-    router.post('/stremio/addon/yaca/installa', esegui(async (req) => {
+    router.post('/stremio/addon/yaca/installa', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.installaOAggiornaYaca({ userId: req.utenteId, authKey, hostUrl: hostDaRichiesta(req) });
     }));
 
-    router.post('/stremio/addon/yaca/aggiorna', esegui(async (req) => {
+    router.post('/stremio/addon/yaca/aggiorna', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.installaOAggiornaYaca({ userId: req.utenteId, authKey, hostUrl: hostDaRichiesta(req) });
     }));
 
-    router.post('/stremio/addon/installa', esegui(async (req) => {
+    router.post('/stremio/addon/installa', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         const id = corpo.id !== undefined && corpo.id !== null ? String(corpo.id).trim() : '';
@@ -109,38 +113,38 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         throw new ErroreStremio('richiesta_non_valida', 'Indicare `url` del manifest oppure `id` di YACA.', { status: 400 });
     }));
 
-    router.post('/stremio/addon/collezione-ripara', esegui(async (req) => {
+    router.post('/stremio/addon/collezione-ripara', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         return addon.riparaCollezioneVuota({ userId: req.utenteId, authKey, conferma: corpo.conferma === true || corpo.confirm === true });
     }));
 
-    router.post('/stremio/addon/snapshot', esegui(async (req) => {
+    router.post('/stremio/addon/snapshot', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.creaSnapshotAddon({ userId: req.utenteId, authKey, causa: body(req).causa || 'manuale' });
     }));
 
-    router.get('/stremio/addon/snapshot', esegui(async (req) => addon.elencaSnapshotAddon({
+    router.get('/stremio/addon/snapshot', ...protetta(async (req) => addon.elencaSnapshotAddon({
         userId: req.utenteId,
         limit: interoDaQuery(req.query?.limit, 20)
     })));
 
-    router.post('/stremio/addon/snapshot/:id/ripristina', esegui(async (req) => {
+    router.post('/stremio/addon/snapshot/:id/ripristina', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.ripristinaSnapshotAddon({ userId: req.utenteId, authKey, snapshotId: req.params.id });
     }));
 
-    router.get('/stremio/addon/salute', esegui(async (req) => {
+    router.get('/stremio/addon/salute', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.saluteAddon({ userId: req.utenteId, authKey });
     }));
 
-    router.post('/stremio/addon/:id/aggiorna', esegui(async (req) => {
+    router.post('/stremio/addon/:id/aggiorna', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return addon.aggiornaAddon({ userId: req.utenteId, authKey, id: req.params.id });
     }));
 
-    router.patch('/stremio/addon/:id', esegui(async (req) => {
+    router.patch('/stremio/addon/:id', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         return addon.modificaAddon({
@@ -152,7 +156,7 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
-    router.delete('/stremio/addon/:id', esegui(async (req) => {
+    router.delete('/stremio/addon/:id', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const force = body(req).force === true || booleanoDaQuery(req.query?.force);
         return addon.rimuoviAddon({ userId: req.utenteId, authKey, id: req.params.id, force });
@@ -160,7 +164,7 @@ function registraRotteStremio(router, { profiloDiAccount }) {
 
     // --- §2 Libreria Stremio (Datastore) ---------------------------------
 
-    router.get('/stremio/libreria', esegui(async (req) => {
+    router.get('/stremio/libreria', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const profilo = await profiloDiAccount(req.utenteId, req.query?.profileId);
         return libreria.elencaLibreria({
@@ -173,7 +177,7 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
-    router.get('/stremio/libreria/diagnostica', esegui(async (req) => {
+    router.get('/stremio/libreria/diagnostica', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const profilo = await profiloDiAccount(req.utenteId, req.query?.profileId);
         return libreria.diagnosticaLibreria({
@@ -183,34 +187,34 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
-    router.get('/stremio/libreria/meta', esegui(async (req) => {
+    router.get('/stremio/libreria/meta', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return libreria.metaLibreria({ userId: req.utenteId, authKey });
     }));
 
-    router.post('/stremio/libreria/snapshot', esegui(async (req) => {
+    router.post('/stremio/libreria/snapshot', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return libreria.creaSnapshotLibreria({ userId: req.utenteId, authKey, causa: body(req).causa || 'manuale' });
     }));
 
-    router.get('/stremio/libreria/snapshot', esegui(async (req) => libreria.elencaSnapshotLibreria({
+    router.get('/stremio/libreria/snapshot', ...protetta(async (req) => libreria.elencaSnapshotLibreria({
         userId: req.utenteId,
         limit: interoDaQuery(req.query?.limit, 20)
     })));
 
-    router.post('/stremio/libreria/snapshot/:id/ripristina', esegui(async (req) => {
+    router.post('/stremio/libreria/snapshot/:id/ripristina', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return libreria.ripristinaSnapshotLibreria({ userId: req.utenteId, authKey, snapshotId: req.params.id });
     }));
 
-    router.post('/stremio/libreria/ripara', esegui(async (req) => {
+    router.post('/stremio/libreria/ripara', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         const dryRun = corpo.dryRun === undefined ? false : corpo.dryRun === true;
         return libreria.riparaLibreria({ userId: req.utenteId, authKey, dryRun });
     }));
 
-    router.post('/stremio/libreria/:chiave/correggi', esegui(async (req) => {
+    router.post('/stremio/libreria/:chiave/correggi', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         const profilo = await profiloDiAccount(req.utenteId, corpo.profileId ?? req.query?.profileId);
@@ -225,7 +229,7 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
-    router.delete('/stremio/libreria/:chiave', esegui(async (req) => {
+    router.delete('/stremio/libreria/:chiave', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         const profilo = await profiloDiAccount(req.utenteId, corpo.profileId ?? req.query?.profileId);
@@ -241,17 +245,17 @@ function registraRotteStremio(router, { profiloDiAccount }) {
 
     // --- §3 Sotto-profili Stremio ----------------------------------------
 
-    router.get('/stremio/profili', esegui(async (req) => {
+    router.get('/stremio/profili', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return profili.elencaProfili({ userId: req.utenteId, authKey });
     }));
 
-    router.get('/stremio/profili/:id/addon', esegui(async (req) => {
+    router.get('/stremio/profili/:id/addon', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         return profili.leggiAddonProfilo({ userId: req.utenteId, authKey, stremioProfiloId: req.params.id });
     }));
 
-    router.put('/stremio/profili/:id/addon', esegui(async (req) => {
+    router.put('/stremio/profili/:id/addon', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         return profili.modificaAddonProfilo({
@@ -268,7 +272,7 @@ function registraRotteStremio(router, { profiloDiAccount }) {
         });
     }));
 
-    router.put('/profilo/profili/:profileId/stremio', esegui(async (req) => {
+    router.put('/profilo/profili/:profileId/stremio', ...protetta(async (req) => {
         const authKey = await chiaveStremio(req.utenteId);
         const corpo = body(req);
         return profili.collegaProfilo({

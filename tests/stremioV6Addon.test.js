@@ -31,6 +31,21 @@ jest.mock('../src/stremio/client', () => ({
 
 jest.mock('axios', () => ({ get: jest.fn() }));
 
+// `richiedeSessione` vero (401 senza cookie/Bearer); l'identità del test arriva da `x-test-user`.
+jest.mock('../src/api/middleware/sessione', () => {
+    const actual = jest.requireActual('../src/api/middleware/sessione');
+    return {
+        ...actual,
+        richiedeSessione: (req, res, next) => {
+            if (req.headers['x-no-auth'] === '1') {
+                return res.status(401).json({ error: { code: 'non_autenticato', message: 'Sessione assente o scaduta.' } });
+            }
+            req.utenteId = req.headers['x-test-user'] || 'utente-a';
+            return next();
+        }
+    };
+});
+
 jest.mock('../src/stremio/snapshotStremio', () => {
     const store = [];
     let contatore = 0;
@@ -137,10 +152,10 @@ function backendFinto({ errore401 = false } = {}) {
 let server;
 let port;
 
-function richiesta(method, path, body = null) {
+function richiesta(method, path, body = null, extraHeaders = {}) {
     return new Promise((resolve, reject) => {
         const payload = body ? JSON.stringify(body) : null;
-        const headers = {};
+        const headers = { ...extraHeaders };
         if (payload) {
             headers['Content-Type'] = 'application/json';
             headers['Content-Length'] = Buffer.byteLength(payload);
@@ -164,10 +179,6 @@ beforeAll(async () => {
     const app = express();
     app.use(express.json());
     const router = express.Router();
-    router.use((req, _res, next) => {
-        req.utenteId = UTENTE;
-        next();
-    });
     registraRotteStremio(router, { profiloDiAccount: jest.fn().mockResolvedValue({ id: 'global' }) });
     app.use('/api/agent/v1', router);
     server = http.createServer(app);
@@ -418,6 +429,13 @@ describe('§1 Addon — errori e rotta HTTP', () => {
         expect(res.raw).not.toContain('transportUrl');
         expect(res.body.addon).toHaveLength(3);
         expect(res.body.yaca.aggiornabile).toBe(false);
+    });
+
+    test('le rotte Stremio pretendono la sessione: senza identità ⇒ 401 non_autenticato', async () => {
+        const res = await richiesta('GET', '/api/agent/v1/stremio/addon', null, { 'x-no-auth': '1' });
+        expect(res.status).toBe(401);
+        expect(res.body.error.code).toBe('non_autenticato');
+        expect(stremioClient.post).not.toHaveBeenCalled();
     });
 
     test('DELETE addon con shrink guard ⇒ 409 in formato errore di dominio', async () => {
