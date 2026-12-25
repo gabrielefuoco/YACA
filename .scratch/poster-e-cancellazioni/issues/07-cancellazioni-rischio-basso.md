@@ -14,7 +14,7 @@ Nessuna riscrittura: solo cancellazioni e, dove serve, una riga di import in men
 
 Nell'ordine del report (righe) — spuntare man mano:
 
-- [ ] `scripts/tabula-rasa-profili.js:1-126` — 126L · **SALTATA** (vedi Esito: conflitto con `tests/tabulaRasaProfili.test.js` + conferma reset sul server mancante)
+- [x] `scripts/tabula-rasa-profili.js:1-126` — 126L · **risolta dal ticket 10** (cancellata insieme a `tests/tabulaRasaProfili.test.js` dopo conferma che il reset sul server è già stato eseguito)
 - [x] `src/api/middleware/inputSanitizer.js:1-40` + `index.js:26` — 42L · middleware morto
 - [x] `frontend/src/components/ui/badge.tsx:1-34` — 34L · componente orfano (0 import)
 - [x] `index.js:68-92` + `public/fiamma_yaca.png` — 25L + 180 KB · route `/logo_yaca.png`

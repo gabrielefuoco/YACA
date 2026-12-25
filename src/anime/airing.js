@@ -752,7 +752,6 @@ async function applyAiringStateBadges(metas, {
     userConfig,
     hostUrl,
     catalogMeta,
-    type,
     snapshot = null,
     mappingStore = null
 } = {}) {
@@ -763,7 +762,6 @@ async function applyAiringStateBadges(metas, {
         const activeProfileSettings = userConfig?.profiles?.find((p) => p.id === userConfig.activeProfileId)?.settings || {};
         const isLandscape = activeProfileSettings.isLandscapeEnabled || catalogMeta?.isLandscape || false;
         const sanitizeOptions = {
-            shouldApplyEpisodeBadge: type === 'series' || type === 'anime',
             isLandscapeEnabled: isLandscape,
             userConfig,
             hostUrl
@@ -779,31 +777,18 @@ async function applyAiringStateBadges(metas, {
             }
             const doc = findAiringStateDocument(state, item, mStore);
             const info = getCardInfo(doc);
-            if (!info) {
-                processed.push(senzaRiferimentoAiring(sanitizeCatalogMeta(
-                    { ...item, _itaBadge: false },
-                    { ...sanitizeOptions, shouldApplyEpisodeBadge: false }
-                )));
-                continue;
-            }
+            // Ticket 10: i testi `EP n` / `ITA n` (`_forceBadgeText`) sono stati dismessi come `tlBadge`.
+            // Resta il clone `_ita_offset` quando `info.dub` è presente.
+            processed.push(senzaRiferimentoAiring(sanitizeCatalogMeta(
+                { ...item, _itaBadge: false },
+                sanitizeOptions
+            )));
 
-            processed.push(senzaRiferimentoAiring(info.sub
-                ? sanitizeCatalogMeta({
-                    ...item,
-                    _itaBadge: false,
-                    _forceBadgeText: `EP ${info.sub.episode}`
-                }, sanitizeOptions)
-                : sanitizeCatalogMeta(
-                    { ...item, _itaBadge: false },
-                    { ...sanitizeOptions, shouldApplyEpisodeBadge: false }
-                )));
-
-            if (info.dub) {
+            if (info && info.dub) {
                 processed.push(senzaRiferimentoAiring(sanitizeCatalogMeta({
                     ...item,
                     id: `${item.id}_ita_offset`,
-                    _itaBadge: false,
-                    _forceBadgeText: `ITA ${info.dub.episode}`
+                    _itaBadge: false
                 }, sanitizeOptions)));
             }
         }

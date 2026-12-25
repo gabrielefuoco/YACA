@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -33,3 +33,15 @@ di testo che non consuma più nessuno; il secondo è l'unica voce saltata dal ti
 - `npx jest` — baseline prima e dopo: stessi rossi preesistenti.
 - `npm run lint` pulito sui file toccati.
 - `git grep _forceBadgeText` (o il nome del campo): 0 consumatori.
+
+## Esito
+
+- **`src/anime/airing.js` (`applyAiringStateBadges`)**: rimossi `_forceBadgeText` (`EP n` / `ITA n`), `shouldApplyEpisodeBadge` e il parametro `type` inutilizzato; mantenuti `getCardInfo(doc)`, i cloni `_ita_offset` quando `info && info.dub`, `_itaBadge: false` e la rimozione di `_airingDocTmdbId` (`senzaRiferimentoAiring`).
+- **`tests/animeAiringCatalogBadges.test.js`**: aggiunte asserzioni `expect(sub._forceBadgeText).toBeUndefined()` e `expect(dub._forceBadgeText).toBeUndefined()`, mantenendo le verifiche sul clone `_ita_offset`.
+- **Rimossi**: `scripts/tabula-rasa-profili.js` e `tests/tabulaRasaProfili.test.js` (`git rm`).
+- **Allineati i ticket**: chiusa la voce in `07-cancellazioni-rischio-basso.md` (spuntata come risolta dal ticket 10) e annotata la decisione su `EP 12` / `ITA 8` in `02-ita-nel-nome.md`.
+- **Verifica**:
+  - `git grep -n "_forceBadgeText\|shouldApplyEpisodeBadge" -- src/`: 0 consumatori (solo il commento in `src/anime/airing.js:780`).
+  - `eslint src/anime/airing.js tests/animeAiringCatalogBadges.test.js`: 0 errori, 0 warning.
+  - `jest` sulle 6 suite interessate (`animeAiringCatalogBadges`, `animeSimulcastCardBadge`, `animeSimulcastHomeSource`, `animeAiringState`, `itaNelNome`, `formatterPosterCacheStatica`): 6/6 suite verdi, 95/95 test passati.
+  - Suite completa baseline prima della modifica: 6 suite rosse / 13 test falliti / 2187 passati (1 skipped, 244 totali). Suite completa eseguita anche a fine ticket 09.
