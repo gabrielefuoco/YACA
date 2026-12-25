@@ -171,7 +171,6 @@ La promozione Tier 2 → Tier 1 ([tier1Promotion.js](../src/indice/tier1Promotio
 
 - **Ingestione**: [`TmdbDumpClient`](../services/tmdb-daemon/tmdbDumpClient.js#L294) richiede `translations` in `append_to_response` (anche per le serie a [riga 315](../services/tmdb-daemon/tmdbDumpClient.js#L315)); [`resolveIngestTitle`](../services/tmdb-daemon/tmdbDumpClient.js#L100-L140) seleziona italiano (se presente o latino) → inglese (`title_en`/`name_en`) → originale, salvando le colonne dedicate `title_en` (film) e `name_en` (serie).
 - **Lettura**: [`DuckDbProvider.resolveDisplayTitle`](../src/indice/duckDbProvider.js#L264-L281) sceglie il primo titolo non-CJK tra italiano, inglese e originale.
-- **Backfill**: [`scripts/backfill-cjk-titles.js`](../scripts/backfill-cjk-titles.js) rigenera i titoli compromessi da caratteri CJK (`--visible-only` di default).
 - **Colonna `ita` (doppiaggio italiano)**: [`convert_to_parquet.js:77-87`](../scripts/convert_to_parquet.js#L77-L87) esegue una `LEFT JOIN` su `ita_annotations.jsonl` preservando i tre stati (`true`, `null`, `false`; riga assente = `false`). In DuckDB, [`ensureItaColumn`](../src/indice/duckDbStore.js#L769-L790) non copia più righe a caldo dal JSONL: aggiunge la colonna (`DEFAULT false`) solo per retrocompatibilità coi parquet vecchi ed esegue `CHECKPOINT;` per evitare replay di WAL obsoleti su DB scambiati.
 
 ---

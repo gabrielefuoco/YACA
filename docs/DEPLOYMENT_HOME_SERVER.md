@@ -75,7 +75,6 @@ Internet ──HTTPS──> Tailscale Funnel (*.ts.net) ──> host 127.0.0.1:7
 Atlas M0 (dati utente)  ◄── app, anime-source, via WAN (TLS)
 GitHub main ──Actions──> GHCR (3 immagini) ──pull──> Watchtower (poll 3600 s)
 Volumi Docker: yaca_tmdb (/data/tmdb) · yaca_badges (/data/badges)
-               yaca_erdb_cache (/data/erdb-cache, GC 60 gg)
                yaca_anime_source_cache (/app/.cache su anime-source, /data/anime-source:ro su app)
 Bind host:     /srv/yaca/services/graph/data ──:ro──> graph:/app/services/graph/data
                ./services/graph/data/collocatore ──:ro──> app:/app/services/graph/data/collocatore
@@ -93,16 +92,14 @@ Bind host:     /srv/yaca/services/graph/data ──:ro──> graph:/app/service
 
 ### 1.1 Job Batch e Produttori Schedulati da Systemd Timer (Zero RAM a Regime)
 
-Oltre ai 6 container permanenti orchestrati da Compose, l'infrastruttura sul server casalingo usa **7 Systemd Timers + Oneshot Services** in [`ops/`](../ops) per carichi periodici o batch. Tenere container dedicati sempre attivi per lavori che durano pochi secondi o minuti al giorno sprecherebbe centinaia di MB di RAM.
+Oltre ai 6 container permanenti orchestrati da Compose, l'infrastruttura sul server casalingo usa **5 Systemd Timers + Oneshot Services** in [`ops/`](../ops) per carichi periodici o batch. Tenere container dedicati sempre attivi per lavori che durano pochi secondi o minuti al giorno sprecherebbe centinaia di MB di RAM.
 
 > [!IMPORTANT]
 > **Watchtower aggiorna i container, non il clone `/srv/yaca/ops/` né `/etc/systemd/system/`.** I timer sull'host eseguono gli script dal checkout `/srv/yaca` usando le unit copiate in `/etc/systemd/system/`. Dopo modifiche in `ops/`, servono `git -C /srv/yaca pull` e (se cambiano `.service`/`.timer`) `sudo cp` + `sudo systemctl daemon-reload`.
 
 | Timer (`ops/`) | Cadenza nel repo | Dove gira & Lock | Cosa fa e dove scrive | Stato / Note |
 |---|---|---|---|---|
-| [`yaca-doppiaggi.timer`](../ops/yaca-doppiaggi.timer) | 04:00 e 16:00 (`RandomizedDelaySec=60`) | Host (Node via [`yaca-doppiaggi.sh`](../ops/yaca-doppiaggi.sh)), `flock -w 300` | Scraping AG (87 pagine) + unione `anime_airing_state`; scrive `ita_annotations.*` in `yaca_tmdb` (letto da [`src/catalog/itaAnnotations.js:37`](../src/catalog/itaAnnotations.js#L37)) e spinge il diff in Redis dentro `yaca-app`. Durata misurata 19/10/2026: **7 s**. Vedi [`TIMER_DOPPIAGGI.md`](TIMER_DOPPIAGGI.md). | Attivo |
-| [`yaca-poster-eventi.timer`](../ops/yaca-poster-eventi.timer) | Ogni 10 min (`:00,:10,…,:50`, `RandomizedDelaySec=30`) | `docker exec` in `yaca-app`, `flock -n` ([`yaca-poster-eventi.service:36`](../ops/yaca-poster-eventi.service#L36)) | Drena la coda Redis `codaEventi` invocando [`src/posters/drenaCodaPoster.js`](../src/posters/drenaCodaPoster.js) verso ERDB e aggiorna `yaca_erdb_cache` e `versioni.json`. Durata a coda vuota misurata 19/10/2026: **1 s** (risoluzione systemd). Vedi [`TIMER_POSTER.md`](TIMER_POSTER.md). | Attivo |
-| [`yaca-poster-gc.timer`](../ops/yaca-poster-gc.timer) | 05:00 giornaliero (`RandomizedDelaySec=60`) | `docker exec` in `yaca-app` | Esegue [`src/posters/gcPosterCache.js`](../src/posters/gcPosterCache.js) (`--max-delete 3000 --ttl-days 60`): rimuove `.tmp` orfani (>15 min) e poster con `mtime` > 60 gg in `/data/erdb-cache` (soglia alzata da 500 a 3000 il 28/11/2026 su crescita ~850 file/giorno). Vedi [`TIMER_POSTER.md`](TIMER_POSTER.md). | Attivo |
+| [`yaca-doppiaggi.timer`](../ops/yaca-doppiaggi.timer) | 04:00 e 16:00 (`RandomizedDelaySec=60`) | Host (Node via [`yaca-doppiaggi.sh`](../ops/yaca-doppiaggi.sh)), `flock -w 300` | Scraping AG (87 pagine) + unione `anime_airing_state`; scrive `ita_annotations.*` in `yaca_tmdb` (letto da [`src/catalog/itaAnnotations.js:37`](../src/catalog/itaAnnotations.js#L37)) e invalida in Redis dentro `yaca-app` le pagine `tmdb_catalog:*` colpite dal diff (`scripts/push-diff-in-coda.js`). Durata misurata 19/10/2026: **7 s**. Vedi [`TIMER_DOPPIAGGI.md`](TIMER_DOPPIAGGI.md). | Attivo |
 | [`yaca-anime-source-watchdog.timer`](../ops/yaca-anime-source-watchdog.timer) | Ogni 30 min (`:07,:37`, `RandomizedDelaySec=30`) | Host ([`yaca-anime-source-watchdog.sh`](../ops/yaca-anime-source-watchdog.sh)) | Controlla stato container, `node cli.js --health-check` e età di `/app/.cache/last-home-run.json` (<= 6 h); riavvia `yaca-anime-source` se bloccato. Esce sempre 0. | Disabilitato dal 25/11/2026 durante l'incidente AnimeUnity finché lo scraper non sarà riscritto (`.scratch/ingestione-hardening/issues/15-animeunity-riscrittura.md`). |
 | [`yaca-backup.timer`](../ops/yaca-backup.timer) | 03:30 giornaliero (`RandomizedDelaySec=300`) | Host ([`yaca-backup.sh`](../ops/yaca-backup.sh)) | Dump compresso MongoDB Atlas (`mongodump`, 3 tentativi × 10 s) su `${R2_DESTINATION}/mongo/` via `rclone`; retention `BACKUP_RETENTION_DAYS` (30 gg). | Ricetta tenuta in repo (`4daad4a4`), disabilitato in prod se coperto da backup rclone esterni. |
 | [`yaca-dump-backup.timer`](../ops/yaca-dump-backup.timer) | 04:30 giornaliero (`RandomizedDelaySec=300`) | Host ([`yaca-dump-backup.sh`](../ops/yaca-dump-backup.sh)) | Estrae `movies.parquet`, `tv.parquet`, `cursor.json` (da `yaca-app`) e `airing-series.json`, `dubbed-series.json` (da `yaca-anime-source`) verso `${R2_DESTINATION}/tmdb/parquet/` e `/anime-source/`. | Come sopra: disabilitato in prod. |
@@ -113,7 +110,6 @@ Oltre ai 6 container permanenti orchestrati da Compose, l'infrastruttura sul ser
 Alcune componenti del repository non sono né container permanenti né timer host, ma **costruttori offline una-tantum**:
 - **`services/keyword-graph`**: Costruttore offline del Grafo Gerarchico delle keyword TMDB ([`services/keyword-graph/build_graph.py`](../services/keyword-graph/build_graph.py), Python 3.10, clustering Leiden su embeddings `BAAI/bge-small-en-v1.5`, ~1 GB VRAM). Non è nel compose e non ha workflow CI/CD. Il file tracciato in git [`src/data/hierarchical_graph.json`](../src/data/hierarchical_graph.json) (`version: "2.3"`, ~1.0 MB) è letto da [`src/indice/HierarchicalGraph.js:18`](../src/indice/HierarchicalGraph.js#L18) e da [`services/graph/upstream/spazi-trakt.py:128`](../services/graph/upstream/spazi-trakt.py#L128). *(Nota verificata: `build_graph.py` commesso oggi emette schema `2.0` + `L1_adjacency` e usa percorsi relativi `../movies.parquet` e `../src/data/hierarchical_graph.json` non aggiornati dopo lo spostamento in `services/`; `graph_data.json` è stato eliminato nel commit `482fa3d`.)*
 - **`scripts/build-sorelle-affini.js`**: Costruttore offline che legge `catalog.duckdb` e `src/data/hierarchical_graph.json` per produrre l'artefatto tracciato [`src/data/sorelle-affini.json`](../src/data/sorelle-affini.json).
-- **`scripts/erdb-builder`**: Costruttore offline per la generazione delle liste JSONL (`dump-list.js`, `dump-list-anime.js`) e il prefill dei poster pre-composti (`build.js` → [`src/posters/erdb/build.js`](../src/posters/erdb/build.js)).
 - **Artefatti runtime del grafo ([`services/graph/runtime/prepara.py`](../services/graph/runtime/prepara.py), [`services/graph/assi.py`](../services/graph/assi.py))**: costruttori offline degli artefatti serviti dal container `graph` (`v46-transizione/transizione-pota16.npz`, `v46-vicini100/vicini-top100.npz`, `assi-canone.npz`, `kw-tfidf/`, `keyword-bambini/blacklist.json`) più `tmdb-lingue.json` (lingua originale e paese per titolo, prodotto da [`services/graph/upstream/estrai-lingue-paesi.py`](../services/graph/upstream/estrai-lingue-paesi.py), ~1,9 MB) e `tmdb-studi.json` (case di produzione per titolo, prodotto da [`services/graph/upstream/estrai-studi.py`](../services/graph/upstream/estrai-studi.py), ~2,25 MB: è la prova strutturale delle voci con `directors`/`companies`, ticket 21): senza quel file le voci tassonomiche geografiche del naming non possono vincere — il servizio lo dichiara nel log all'avvio invece di degradare in silenzio, montati in sola lettura da `/srv/yaca/services/graph/data`. *(Il vecchio costruttore V10 `uscite.py` per `uscite-collocate.npz` e l'albero `_archivio-v10/` sono stati archiviati/rimossi insieme al vecchio timer `yaca-grafo`.)*
 
 ---
@@ -283,12 +279,10 @@ Variabili **obbligatorie** lette dal codice e dalle unit systemd:
 - `TMDB_API_KEY=<tua-chiave-api-tmdb>` (letto in [`src/configurazione/chiavi.js:66`](../src/configurazione/chiavi.js#L66), `tmdb-daemon`, `anime-source`, `doppiaggi-source`)
 - `JWT_SECRET=<stringa-casuale-generata-con-openssl-rand-hex-32>` (letto in [`src/api/auth/index.js:55`](../src/api/auth/index.js#L55))
 - `ADMIN_PASS=<password-admin-desiderata>` (letto in [`src/api/middleware/adminAuth.js:2`](../src/api/middleware/adminAuth.js#L2))
-- `ERDB_LOCAL_BASE=http://<host>:<porta>/Tk-<token>` — **obbligatoria per i poster** (richiesta da [`ops/yaca-poster-eventi.service:36`](../ops/yaca-poster-eventi.service#L36), [`src/posters/drenaCodaPoster.js:77`](../src/posters/drenaCodaPoster.js#L77) e [`src/api/staticPosters.js:195`](../src/api/staticPosters.js#L195); al 04/12/2026 non compare ancora in `ops/server.env.example`, va aggiunta a mano in `/srv/yaca/.env`)
 
 Variabili **opzionali** realmente lette dal codice / compose / timer:
 - `TRAKT_CLIENT_ID` e `TRAKT_CLIENT_SECRET` (OAuth e scrobble Trakt)
 - `SYSTEM_LOG=console` (default su console Docker; `SYSTEM_LOG=mongo` riaccende la scrittura su Atlas in [`src/infra/logger.js:5`](../src/infra/logger.js#L5))
-- `ERDB_CACHE_DIR=/data/erdb-cache` (default `/data/erdb-cache`, montata come volume `yaca_erdb_cache`)
 - `TMDB_DUMP_CONCURRENCY` (default `8`) e `TMDB_DUMP_DELAY_MS` (default `285`) — ritmo del cold start in [`services/tmdb-daemon/tmdbDumpDaemon.js:213-214`](../services/tmdb-daemon/tmdbDumpDaemon.js#L213-L214), vedi §5
 - `ANIMEUNITY_BASE_URL` (override dominio per `anime-source`, default `https://animeunity.cx` in [`services/anime-source/src/animeunity.js:11`](../services/anime-source/src/animeunity.js#L11))
 - `R2_DESTINATION` (default `r2:yaca-backups`), `BACKUP_RETENTION_DAYS` (default `30`), `JSONL_RETENTION_DAYS` (default `21`) — letti dagli script `yaca-backup.sh` / `yaca-dump-backup.sh`
@@ -297,20 +291,18 @@ Variabili **opzionali** realmente lette dal codice / compose / timer:
 > [!IMPORTANT]
 > **`PORT`, `REDIS_URL` e `ANIME_MAPPING_PATH` nel `.env` sono gestite da `docker-compose.yml`**: il blocco `environment:` del servizio `app` ([`docker-compose.yml:34-44`](../docker-compose.yml#L34-L44)) li imposta esplicitamente e vince su `.env`. Lo stesso vale per `PORT` e i path artefatti di `graph` (`YACA_TRANSIZIONE_PATH`, `YACA_VICINI_PATH`, `ASSI_CANONE_PATH`, `KW_TFIDF_DIR`). *(Fino al 23/12/2026 il compose impostava anche `MODI_ABILITATI=1`: la variabile è stata rimossa con il modello a cinque modalità — ticket 02 della mappa `cura-e-api`.)*
 >
-> **Variabili rimosse da `ops/server.env.example` il 04/12/2026 perché nessun file le legge**: `TORRENTIO_URL`, `PROXY_ADDON_URL`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (rclone usa `~/.config/rclone/rclone.conf` e `R2_DESTINATION`, definito in [`ops/yaca-backup.sh:50`](../ops/yaca-backup.sh#L50)); restano elencate nel blocco «deprecate» dello stesso file. Nello stesso giro è stata **aggiunta `ERDB_LOCAL_BASE`**, che mancava dall'esempio pur essendo necessaria: la legge [`src/api/staticPosters.js:195`](../src/api/staticPosters.js#L195) e [`src/posters/drenaCodaPoster.js:77`](../src/posters/drenaCodaPoster.js#L77), e la unit la passa al container con `-e`. `ERDB_CONFIG` compare ancora come flag legacy `hasGlobalErdb` in `index.js`/`profilo.js`/`configurazione.js`, ma è marcata obsoleta in [`secrets.env.example:41`](../secrets.env.example#L41). `MISTRAL_API_KEY` e `CORS_ALLOWED_ORIGINS` non esistono più nel codice applicativo.
+> **Variabili deprecate/rimosse**: `TORRENTIO_URL`, `PROXY_ADDON_URL`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `MISTRAL_API_KEY` e `CORS_ALLOWED_ORIGINS` non sono lette dal codice. Dal **25/12/2026** (eviscerazione ERDB, ticket 03 della mappa `poster-e-cancellazioni`) non esistono più nemmeno `ERDB_LOCAL_BASE`, `ERDB_CACHE_DIR` ed `ERDB_CONFIG` (né il container `erdb-mate` o il volume `yaca_erdb_cache`).
 
 **Variabili d'ambiente per singolo container (chi legge cosa, con il file)**:
 
 | Servizio | Variabili lette e file sorgente |
 |---|---|
-| **`app`** | Compose [`docker-compose.yml:34-44`](../docker-compose.yml#L34-L44): `PORT=7860` ([`index.js:58`](../index.js#L58)), `REDIS_URL` ([`redisClient.js:19`](../src/cache/redisClient.js#L19)), `ANIME_MAPPING_PATH` ([`mapping.js:40`](../src/anime/mapping.js#L40)). Dal `.env` / override: `AGENT_API` (opzionale: se `'on'` monta `/api/agent/v1`, [`src/api/agent/index.js:38`](../src/api/agent/index.js#L38), [`index.js:178`](../index.js#L178)), `HOST_URL` ([`index.js:225`](../index.js#L225), [`helpers.js:92`](../src/infra/helpers.js#L92), [`reconciler.js:83`](../src/stremio/reconciler.js#L83)), `MONGODB_URI` ([`connection.js:39`](../src/db/connection.js#L39), [`mongoConnect.js:43`](../src/infra/mongoConnect.js#L43)), `TMDB_API_KEY` ([`chiavi.js:66`](../src/configurazione/chiavi.js#L66)), `JWT_SECRET` ([`auth/index.js:55`](../src/api/auth/index.js#L55)), `ADMIN_PASS` ([`adminAuth.js:2`](../src/api/middleware/adminAuth.js#L2)), `ERDB_LOCAL_BASE` ([`staticPosters.js:195`](../src/api/staticPosters.js#L195), [`drenaCodaPoster.js:77`](../src/posters/drenaCodaPoster.js#L77)), `ERDB_CACHE_DIR` (default `/data/erdb-cache`, [`staticPosters.js:9`](../src/api/staticPosters.js#L9), [`drenaCodaPoster.js:25`](../src/posters/drenaCodaPoster.js#L25), [`gcPosterCache.js:126`](../src/posters/gcPosterCache.js#L126)), `TRAKT_CLIENT_ID` / `TRAKT_CLIENT_SECRET` ([`trakt.js:21,45-46`](../src/clients/trakt.js#L21)), `SYSTEM_LOG` ([`logger.js:5`](../src/infra/logger.js#L5)), `GRAPH_SERVICE_URL` (default `http://graph:7862`, [`graphClient.js:19`](../src/clients/graphClient.js#L19)), `YACA_COLLOCATI_PATH` ([`semiNuovi.js:30`](../src/pool/semiNuovi.js#L30)), `CATALOG_PAGE_SIZE` ([`config.js:14`](../src/config.js#L14)). |
+| **`app`** | Compose [`docker-compose.yml:34-44`](../docker-compose.yml#L34-L44): `PORT=7860` ([`index.js:58`](../index.js#L58)), `REDIS_URL` ([`redisClient.js:19`](../src/cache/redisClient.js#L19)), `ANIME_MAPPING_PATH` ([`mapping.js:40`](../src/anime/mapping.js#L40)). Dal `.env` / override: `AGENT_API` (opzionale: se `'on'` monta `/api/agent/v1`, [`src/api/agent/index.js:38`](../src/api/agent/index.js#L38), [`index.js:178`](../index.js#L178)), `HOST_URL` ([`index.js:225`](../index.js#L225), [`helpers.js:92`](../src/infra/helpers.js#L92), [`reconciler.js:83`](../src/stremio/reconciler.js#L83)), `MONGODB_URI` ([`connection.js:39`](../src/db/connection.js#L39), [`mongoConnect.js:43`](../src/infra/mongoConnect.js#L43)), `TMDB_API_KEY` ([`chiavi.js:66`](../src/configurazione/chiavi.js#L66)), `JWT_SECRET` ([`auth/index.js:55`](../src/api/auth/index.js#L55)), `ADMIN_PASS` ([`adminAuth.js:2`](../src/api/middleware/adminAuth.js#L2)), `TRAKT_CLIENT_ID` / `TRAKT_CLIENT_SECRET` ([`trakt.js:21,45-46`](../src/clients/trakt.js#L21)), `SYSTEM_LOG` ([`logger.js:5`](../src/infra/logger.js#L5)), `GRAPH_SERVICE_URL` (default `http://graph:7862`, [`graphClient.js:19`](../src/clients/graphClient.js#L19)), `YACA_COLLOCATI_PATH` ([`semiNuovi.js:30`](../src/pool/semiNuovi.js#L30)), `CATALOG_PAGE_SIZE` ([`config.js:14`](../src/config.js#L14)). |
 | **`graph`** | Compose [`docker-compose.yml:83-88`](../docker-compose.yml#L83-L88) (sovrascrive [`services/graph/Dockerfile:14-18`](../services/graph/Dockerfile#L14-L18)): `PORT=7862` ([`servizio.py:1057`](../services/graph/servizio.py#L1057)), `YACA_TRANSIZIONE_PATH` / `V45_TRANSIZIONE_PATH` ([`:106-107`](../services/graph/servizio.py#L106-L107)), `YACA_VICINI_PATH` / `V45_VICINI_PATH` ([`:108-109,135`](../services/graph/servizio.py#L108-L109)), `ASSI_CANONE_PATH` ([`:110,143`](../services/graph/servizio.py#L110)), `KW_TFIDF_DIR` ([`:111,150`](../services/graph/servizio.py#L111), [`kids.py:59`](../services/graph/kids.py#L59)). Opzionali: `HOST` (default `0.0.0.0`, [`servizio.py:1056`](../services/graph/servizio.py#L1056)), `BLACKLIST_BAMBINI_PATH` / `BLACKLIST_PATH` ([`servizio.py:112,155`](../services/graph/servizio.py#L112), [`kids.py:51`](../services/graph/kids.py#L51)). |
 | **`anime-source`** | `MONGODB_URI` / `MONGO_URI` ([`services/anime-source/cli.js:27`](../services/anime-source/cli.js#L27)), `TMDB_API_KEY` ([`identity.js:29`](../services/anime-source/src/identity.js#L29), [`tmdbFallback.js:106`](../services/anime-source/src/tmdbFallback.js#L106), [`tvdbBridge.js:17`](../services/anime-source/src/tvdbBridge.js#L17)), `ANIMEUNITY_BASE_URL` (default `https://animeunity.cx`, [`animeunity.js:11`](../services/anime-source/src/animeunity.js#L11)), `ANIME_MAPPINGS_PATH` / `ANIME_MAPPING_PATH` ([`mappingIndex.js:33-34`](../services/anime-source/src/mappingIndex.js#L33-L34)), `ANIME_OVERRIDES_PATH` ([`overrides.js:12-13`](../services/anime-source/src/overrides.js#L12-L13)), `MAPPINGS_MAX_AGE_MS` ([`identity.js:27`](../services/anime-source/src/identity.js#L27)). |
 | **`tmdb-daemon`** | `TMDB_API_KEY` ([`chiavi.js:66`](../src/configurazione/chiavi.js#L66)), `TMDB_DUMP_CONCURRENCY` (default `8`, [`tmdbDumpDaemon.js:213`](../services/tmdb-daemon/tmdbDumpDaemon.js#L213)), `TMDB_DUMP_DELAY_MS` (default `285`, [`tmdbDumpDaemon.js:214`](../services/tmdb-daemon/tmdbDumpDaemon.js#L214)), `TMDB_DUMP_DIR` ([`tmdbDumpStore.js:14-15`](../services/tmdb-daemon/tmdbDumpStore.js#L14-L15)), `DUCKDB_PATH` / `DUCKDB_STAGING_PATH` ([`duckDbStore.js:27,38`](../src/indice/duckDbStore.js#L27)). |
 | **`watchtower`** | Compose [`docker-compose.yml:171-174`](../docker-compose.yml#L171-L174): `WATCHTOWER_CLEANUP=true`, `WATCHTOWER_POLL_INTERVAL=3600`, `WATCHTOWER_LABEL_ENABLE=true`. |
 | **`redis`** | Nessuna env letta; parametri passati in `command:` ([`docker-compose.yml:6`](../docker-compose.yml#L6)). |
-
-La cartella dei poster già composti (`ERDB_CACHE_DIR`, default `/data/erdb-cache`, volume `yaca_erdb_cache`) si popola copiandoci dentro i poster prodotti fuori dal server con [`scripts/erdb-builder/build.js`](../scripts/erdb-builder/build.js) oppure al volo via `ERDB_LOCAL_BASE`; la rotta [`/erdb-poster/<file>`](../src/api/staticPosters.js) li serve da lì.
 
 ### 3.4 Autenticazione GHCR (se il repository/package è privato)
 Se l'immagine container su GitHub Container Registry non è resa pubblica:
@@ -337,15 +329,14 @@ docker compose ps
 ```
 
 ### 3.6 Verifica di Salute Locale
-Eseguire una richiesta HTTP agli endpoint locali di salute e stato (tutti protetti da `x-admin-pass` tranne `/health` ed `/erdb-poster/health`):
+Eseguire una richiesta HTTP agli endpoint locali di salute e stato (tutti protetti da `x-admin-pass` tranne `/health`):
 
 ```bash
 curl -s http://127.0.0.1:7860/health | jq .
-curl -s http://127.0.0.1:7860/erdb-poster/health | jq .
 curl -s -H "x-admin-pass: <ADMIN_PASS>" http://127.0.0.1:7860/api/admin/ingestion-status | jq .
 ```
 
-Risposta attesa: `HTTP/1.1 200 OK` su `/health` (con `status: "ok"` e `frontend.sha`), `ok: true` su `/erdb-poster/health` (503 finché `versioni.json` non viene scritto) e `overall: "green"` sul semaforo di [`src/infra/ingestionStatus.js`](../src/infra/ingestionStatus.js).
+Risposta attesa: `HTTP/1.1 200 OK` su `/health` (con `status: "ok"` e `frontend.sha`) e `overall: "green"` sul semaforo di [`src/infra/ingestionStatus.js`](../src/infra/ingestionStatus.js).
 
 ### 3.7 Servizio Anime Source (`anime-source`)
 Modulo worker autonomo in background (`yaca-anime-source`) che scansiona le serie anime in corso, popola `anime_airing_state` su MongoDB e pubblica l'artefatto condiviso `/app/.cache/anime-mappings.json` sul volume `yaca_anime_source_cache` (montato in `:ro` su `yaca-app` come `/data/anime-source/anime-mappings.json`).
@@ -544,10 +535,10 @@ rm /tmp/yaca-mongo-backup-XXXXXXXX_XXXXXX.archive.gz
 
 ### 7.3 Installazione dei Timer Systemd Periodici
 
-I timer batch periodici completano la pipeline su `mate` (tutti i 7 timer in [`ops/`](../ops)):
+I timer batch periodici completano la pipeline su `mate` (tutti i 5 timer in [`ops/`](../ops)):
 
 #### 1. Timer Doppiaggi ITA (`yaca-doppiaggi.timer`)
-Scarica gli indici di Antonio Genna, unisce le informazioni AnimeUnity da MongoDB Atlas e rigenera `ita_annotations.jsonl` nel volume `yaca_tmdb` due volte al giorno (04:00 e 16:00), spingendo il diff dei titoli cambiati nella coda Redis:
+Scarica gli indici di Antonio Genna, unisce le informazioni AnimeUnity da MongoDB Atlas e rigenera `ita_annotations.jsonl` nel volume `yaca_tmdb` due volte al giorno (04:00 e 16:00), invalidando in Redis le pagine `tmdb_catalog:*` colpite dal diff (`scripts/push-diff-in-coda.js`):
 
 ```bash
 chmod +x /srv/yaca/ops/yaca-doppiaggi.sh
@@ -558,19 +549,7 @@ systemctl list-timers yaca-doppiaggi.timer
 ```
 Dettagli completi: [`docs/TIMER_DOPPIAGGI.md`](TIMER_DOPPIAGGI.md).
 
-#### 2. Timer Poster (`yaca-poster-eventi.timer` e `yaca-poster-gc.timer`)
-Drena periodicamente la coda Redis dei poster (`yaca-poster-eventi`) e ripulisce ogni notte alle 05:00 i `.tmp` orfani e i poster oltre 60 giorni (`yaca-poster-gc`), entrambi via `docker exec` dentro `yaca-app`:
-
-```bash
-sudo cp /srv/yaca/ops/yaca-poster-eventi.service /srv/yaca/ops/yaca-poster-eventi.timer \
-        /srv/yaca/ops/yaca-poster-gc.service /srv/yaca/ops/yaca-poster-gc.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now yaca-poster-eventi.timer yaca-poster-gc.timer
-systemctl list-timers 'yaca-poster-*'
-```
-Dettagli completi su `ERDB_LOCAL_BASE`, contratto `versioni.json` e troubleshooting: [`docs/TIMER_POSTER.md`](TIMER_POSTER.md).
-
-#### 3. Timer Opzionali: Watchdog Anime Source e Backup Dump Locali
+#### 2. Timer Opzionali: Watchdog Anime Source e Backup Dump Locali
 - **Watchdog Anime (`yaca-anime-source-watchdog.timer`)**: riavvia `yaca-anime-source` se `unhealthy` o se `last-home-run.json` supera 6 ore. Installazione: `chmod +x /srv/yaca/ops/yaca-anime-source-watchdog.sh`, copia `.service`/`.timer`, `enable --now`. *(Tenere spento se AnimeUnity sta avendo cambi di API che richiedono aggiornamento codice, altrimenti riavvia il container a vuoto.)*
 - **Backup dump locali (`yaca-dump-backup.timer`, `yaca-dump-backup-full.timer`)**: opzionali su R2 (`04:30` giornaliero parquet/anime, `05:00` domenica JSONL `--full`), stessa sequenza di copia e `enable --now` di `yaca-backup.timer`.
 

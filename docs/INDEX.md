@@ -20,7 +20,7 @@ YACA è un addon Stremio stateful costruito attorno a moduli con confini esplici
 - **Modulo Cura e API dell'agente (`src/cura/`, `src/api/agent/`)**: la cura (istruzioni dell'agente sulla home), la compilazione sincrona, l'istantanea viva con i titoli dentro, le rotte `/api/agent/v1` con token proprietario e Bearer (`AGENT_API=on`). Regole e contratto in [CURA_AND_AGENT_API.md](CURA_AND_AGENT_API.md).
 - **Modulo Configurazione (`src/configurazione/`)**: proprietario esclusivo di [`UserAccount`](../src/models/UserAccount.js) via `door.js`, credenziali/stato Trakt e risoluzione pura delle chiavi (`chiaveEffettiva`, `chiaveGlobale`) con motivi di degrado espliciti.
 - **Modulo Anime (`src/anime/`)**: porta unica [`src/anime/index.js`](../src/anime/index.js) con store a tre stati `'si' | 'non-lo-so' | 'no'` su `anime-mappings.json` (`mapping.js`), identità `_isAnime` (`identita.js`), policy (`politica.js`) e simulcast `anime_airing_state` (`airing.js`).
-- **Modulo Poster (`src/posters/`) & Client/Cache/Infra (`src/clients/`, `src/cache/`, `src/infra/`, `src/db/`, `src/models/`)**: serving e rendering on-miss `/erdb-poster/:file` con ERDB, coda eventi Redis (`codaEventi.js`), drenatore (`drenaCodaPoster.js`) e GC (`gcPosterCache.js`); adattatori TMDB, Trakt, `idMapping`, `graphClient`; caching L1/L2 (`CacheManager`, Redis) senza SWR; modelli Mongoose unificati in [`src/models/`](../src/models/) (salvo i modelli di dominio dentro `src/library/models/` e `src/profile/models/`) e connessione DB in [`src/db/`](../src/db/).
+- **Modulo Poster (`src/posters/`) & Client/Cache/Infra (`src/clients/`, `src/cache/`, `src/infra/`, `src/db/`, `src/models/`)**: l'arte dei poster è risolta via URL pattern configurabile in [`src/stremio/artPatterns.js`](../src/stremio/artPatterns.js) (ERDB rimosso il 25/12/2026); `src/posters/` conserva solo `posterResolver.js` e `libraryPosterRefresh.js` (riscrittura copertine al sync); adattatori TMDB, Trakt, `idMapping`, `graphClient`; caching L1/L2 (`CacheManager`, Redis) con serve-stale su errore (`staleFactor = 2`) e invalidazione al salvataggio di `artConfig`; modelli Mongoose unificati in [`src/models/`](../src/models/) (salvo i modelli di dominio dentro `src/library/models/` e `src/profile/models/`) e connessione DB in [`src/db/`](../src/db/).
 
 > [!IMPORTANT]
 > **Regola dei Moduli e Confini (Ticket 26, 28 & Ticket 36, mappa `confini`)**: i consumatori passano dalle porte canoniche dei moduli (`src/configurazione/`, `src/library/`, `src/indice/`, `src/posters/`, `src/pool/`, `src/ricerca/`, `src/profile/`, `src/anime/`, `src/clients/`, `src/cache/`) senza reintrodurre shim intermedi. Tutte le entità Mongoose condivise risiedono in `src/models/` (mentre `src/library/models/` e `src/profile/models/` restano incapsulati nei rispettivi domini) e `src/db/` gestisce solo l'infrastruttura di connessione.
@@ -55,7 +55,7 @@ graph TD
     App --> ConfMod
 
     StremioMod --> AnimeMod["src/anime/ (Mapping Kitsu, _isAnime, Simulcast)"]
-    StremioMod --> PosterMod["src/posters/ (/erdb-poster, codaEventi, Drenatore, GC)"]
+    StremioMod --> PosterMod["src/posters/ (posterResolver, libraryPosterRefresh)"]
     StremioMod --> CacheMod["src/cache/ (CacheManager L1 LRU + L2 Redis)"]
     App --> ClientsMod["src/clients/ (TMDB, Trakt, idMapping, graphClient)"]
 
@@ -63,13 +63,11 @@ graph TD
     ProfMod <--> Mongo
     ConfMod <--> Mongo
     CacheMod <--> Redis[("Redis L2")]
-    PosterMod <--> Redis
-    PosterMod <--> ERDB["ERDB locale"]
     ClientsMod <--> TMDB["TMDB & Trakt API"]
 
     Daemon["services/tmdb-daemon/"] -->|Staging + Swap atomico| IndiceMod
     AnimeSrc["services/anime-source/"] -->|anime-mappings.json + Mongo| AnimeMod
-    Doppiaggi["services/doppiaggi-source/ (systemd)"] -->|ita_annotations.jsonl + diff| PosterMod
+    Doppiaggi["services/doppiaggi-source/ (systemd)"] -->|ita_annotations.jsonl + invalidazione Redis| CacheMod
 ```
 
 ---
@@ -80,11 +78,9 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 
 ### 1. 🚀 Deployment e Operazioni
 * **[DEPLOYMENT_HOME_SERVER.md](DEPLOYMENT_HOME_SERVER.md)**
-  * *Descrizione*: Runbook completo per il deploy in self-hosting su Home Server (`mate`) con 6 container Docker Compose, immagini GHCR (`yaca`, `yaca-graph`, `yaca-anime-source`), esportazione statica del frontend dentro l'immagine, esposizione via Tailscale Funnel, 7 timer systemd in `ops/` e backup verso R2.
+  * *Descrizione*: Runbook completo per il deploy in self-hosting su Home Server (`mate`) con 6 container Docker Compose, immagini GHCR (`yaca`, `yaca-graph`, `yaca-anime-source`), esportazione statica del frontend dentro l'immagine, esposizione via Tailscale Funnel, 5 timer systemd in `ops/` e backup verso R2.
 * **[TIMER_DOPPIAGGI.md](TIMER_DOPPIAGGI.md)**
-  * *Descrizione*: Funzionamento, installazione e verifica del timer systemd `yaca-doppiaggi` (`services/doppiaggi-source`) per lo scraping di 87 pagine indice di *Il Mondo dei Doppiatori*, fusione con `anime_airing_state`, scrittura atomica di `ita_annotations.jsonl` e invio diff in coda poster.
-* **[TIMER_POSTER.md](TIMER_POSTER.md)**
-  * *Descrizione*: Architettura dei due timer systemd dedicati ai poster (`yaca-poster-eventi` e `yaca-poster-gc`), coda eventi Redis `codaEventi.js`, drenatore on-miss verso ERDB, contratto del volume `yaca_erdb_cache` e Garbage Collector.
+  * *Descrizione*: Funzionamento, installazione e verifica del timer systemd `yaca-doppiaggi` (`services/doppiaggi-source`) per lo scraping di 87 pagine indice di *Il Mondo dei Doppiatori*, fusione con `anime_airing_state`, scrittura atomica di `ita_annotations.jsonl` e invalidazione cache Redis dei titoli cambiati.
 
 ### 2. 🌐 Motore Grafo delle Raccomandazioni & Modulo Pool
 * **[ENGINE.md](ENGINE.md)**
@@ -116,9 +112,9 @@ Tutti i documenti presenti in `docs/`, raggruppati per area:
 * **[STREMIO_INTERNALS.md](STREMIO_INTERNALS.md)**
   * *Descrizione*: Contratto HTTP verso Stremio: manifest dinamico (`1.4.0`), regola dei tre selettori inline, riconciliazione all'avvio, tetto 8 KB, grammatica degli ID tipizzati (`tmdb:tv:`, `tt`, `kitsu:`), schede serie e cache `meta_v2`, paginazione `20` vs `100`, tabella dei degradi `200` e regole sulla libreria utente.
 * **[KITSU_MAPPING.md](KITSU_MAPPING.md)**
-  * *Descrizione*: Confini del modulo Anime (`src/anime/`), store a tre stati (`'si' | 'non-lo-so' | 'no'`) da `anime-mappings.json`, euristica TMDB e marcatore `_isAnime`, tabella DuckDB `anime_mappings`, filtro `F.animeOf`, consensus voting episodico su Kitsu, poster ERDB Kitsu e dismissione di `src/clients/kitsu.js`.
+  * *Descrizione*: Confini del modulo Anime (`src/anime/`), store a tre stati (`'si' | 'non-lo-so' | 'no'`) da `anime-mappings.json`, euristica TMDB e marcatore `_isAnime`, tabella DuckDB `anime_mappings`, filtro `F.animeOf`, consensus voting episodico su Kitsu e dismissione di `src/clients/kitsu.js`.
 * **[EPISODE_BADGES.md](EPISODE_BADGES.md)**
-  * *Descrizione*: Generazione dei badge episodio/stagione (`getEpisodeBadgeText`, `tlBadge`) e disponibilità italiana (`ITA`), `BADGE_CATALOG_VERSION = 24`, serving statico e on-miss `/erdb-poster/:file`, coda Redis, drenatore, GC e simulcast `anime_airing_state`.
+  * *Descrizione*: Stato attuale del suffisso ` · ITA` nel nome (`formattaNomeIta`), snapshot `ita_annotations.jsonl`, invalidazione cache su diff doppiaggi, dismissione dei badge grafici (`tlBadge`, `EP n` / `ITA n`) e del renderer ERDB.
 * **[PRESETS.md](PRESETS.md)**
   * *Descrizione*: Sistema dei **254** preset curati e **20** hero di sistema (`defineCatalog`), distribuzione per tipo/provider/categoria, traduzione SQL-first (`buildPresetFromFilters`), validazione (`validation.js` × `capabilities.js`), contratto dell'anteprima (`previewContract.js`), `catalogSorting.js` e rimozione di `profileTemplates`.
 * **[PRESETS_DATE.md](PRESETS_DATE.md)**
@@ -169,8 +165,6 @@ Elenco completo delle variabili lette dal codice applicativo (`src/`, `index.js`
 | `PEOPLE_DB` / `LEARNED_NAMES_DB` | No | [`src/indice/people.js:59`](../src/indice/people.js#L59), [`src/ricerca/learnedNames.js:59`](../src/ricerca/learnedNames.js#L59) — override path DB SQLite persone e nomi italiani appresi. |
 | `ANIME_MAPPING_DIR` / `ANIME_MAPPING_PATH` / `ANIME_MAPPINGS_PATH` | No | [`src/anime/mapping.js:33,40-41`](../src/anime/mapping.js#L33) — directory o path esplicito di `anime-mappings.json` (in Compose `/data/anime-source/anime-mappings.json`). |
 | `ITA_ANNOTATIONS_DIR` / `ITA_ANNOTATIONS_PATH` | No | [`src/catalog/itaAnnotations.js:41,48`](../src/catalog/itaAnnotations.js#L41) — directory o file esplicito di `ita_annotations.jsonl`. |
-| `ERDB_LOCAL_BASE` / `ERDB_CACHE_DIR` | No | [`src/api/staticPosters.js:9,195`](../src/api/staticPosters.js#L9), [`src/posters/drenaCodaPoster.js:25`](../src/posters/drenaCodaPoster.js#L25), [`gcPosterCache.js:126`](../src/posters/gcPosterCache.js#L126), [`posterIndex.js:35`](../src/posters/posterIndex.js#L35), [`sorgenti.js:11,93`](../src/posters/sorgenti.js#L11) — base URL ERDB locale e cartella cache `/data/erdb-cache`. |
-| `ERDB_CONFIG` | No (legacy) | [`index.js:193`](../index.js#L193), [`src/api/configurazione.js:352`](../src/api/configurazione.js#L352), [`src/api/profilo.js:84`](../src/api/profilo.js#L84) — esposta solo come booleano `hasGlobalErdb` nelle risposte preset/profilo. |
 | `YACA_COLLOCATI_PATH` | No | [`src/pool/semiNuovi.js:30`](../src/pool/semiNuovi.js#L30) — override path del sidecar `collocati.json`. |
 | `RICERCA_ESPANSIONE` / `RICERCA_ESPANSIONE_MAX` / `RICERCA_GRAFO_TIMEOUT_MS` | No | [`src/ricerca/risolutori.js:39-40`](../src/ricerca/risolutori.js#L39), [`src/ricerca/compilatore.js:160`](../src/ricerca/compilatore.js#L160) — controllo espansione keyword (default `1` / `4`) e timeout `POST /vicini` (default `4000` ms). |
 | `TMDB_CAP_LIMIT` / `TMDB_CAP_WINDOW_MS` | No | [`src/clients/tmdbBudget.js:115-117`](../src/clients/tmdbBudget.js#L115) — cap opzionale chiamate TMDB per finestra (disabilitato se `TMDB_CAP_LIMIT` assente). |

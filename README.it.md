@@ -106,7 +106,7 @@ Sei container, ognuno con un tetto di memoria dichiarato. L'app è l'unico compo
 
 **Il taglio delle keyword è alfabetico e deterministico.** Prima campionava 30 keyword a caso tra i figli di un nodo, quindi lo stesso nodo restituiva un insieme diverso a ogni chiamata: osservato su 25 dei 469 nodi L2, il più ricco con 57 keyword. Pool diverso a ogni cache miss, ordinamento irriproducibile, cache che non colpiva mai. Un test di contratto protegge il taglio deterministico.
 
-**La composizione dei poster vive fuori dal processo dell'app.** I badge venivano disegnati in-process con `sharp` e `text-to-svg`, dietro una cache su disco. La composizione ora appartiene a un servizio esterno; YACA rende `/erdb-poster/:file` al primo miss, accoda l'evento se il servizio è giù, e tiene `/images/poster/...` come 302 per i client che conservano URL vecchi. `BadgeDiskCache`, `sharp` e `text-to-svg` non ci sono più, lockfile compresi.
+**L'arte dei poster passa da URL pattern configurabili, senza rendering locale.** `artConfig` (globale sull'account) configura fino a 5 slot (`poster`, `background`, `landscape`, `logo`, `thumbnail`) tramite placeholder e preset (default Pictorium hosted con `fmt=jpeg`, RPDB, TOP); se manca un placeholder obbligatorio la URL viene scartata e si resta sull'arte TMDB. La disponibilità del doppiaggio italiano (` · ITA`) sta nel nome del titolo invece che su un badge disegnato sul poster. ERDB, il suo volume di cache, la coda, il drenatore, il GC, `BadgeDiskCache`, `sharp` e `text-to-svg` non ci sono più.
 
 ### Misure
 

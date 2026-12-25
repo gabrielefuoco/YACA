@@ -164,7 +164,7 @@ Il caching è centralizzato in [src/cache/index.js](../src/cache/index.js), [Cac
 | `defaultCache` (`default_cache`) | Fallback per `nome` non mappati (`src/cache/index.js:8,34-36`) | `ramMax: 100`, **5 min** | **24 ore** (default `deriva`, [index.js:246](../src/cache/index.js#L246)) |
 
 > [!NOTE]
-> Altre istanze `CacheManager` vivono fuori da `src/cache/`: `tmdb_id_name` (1 h), `tmdb_imdb_id` (7 gg), `tmdb_episodes` (`SERIES_META_CACHE_TTL_MS`), `tmdb_details_raw` (`MOVIE_DETAILS_TTL_MS` / 24 h L1) in [src/clients/tmdb.js:83-85,774](../src/clients/tmdb.js#L83-L85), ed `erdb_head` (24 h positivo / 6 h negativo) in [src/api/stremio.js:302-303,329](../src/api/stremio.js#L329).
+> Altre istanze `CacheManager` vivono fuori da `src/cache/`: `tmdb_id_name` (1 h), `tmdb_imdb_id` (7 gg), `tmdb_episodes` (`SERIES_META_CACHE_TTL_MS`), `tmdb_details_raw` (`MOVIE_DETAILS_TTL_MS` / 24 h L1) in [src/clients/tmdb.js](../src/clients/tmdb.js), e `fallback_head` (24 h positivo / 6 h negativo) in [src/api/stremio.js](../src/api/stremio.js).
 
 ### 4.0 Tabella completa di derivazione chiavi in `src/cache/index.js` (`deriva`)
 

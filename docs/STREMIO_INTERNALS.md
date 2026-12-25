@@ -21,21 +21,17 @@ Il manifest è generato dinamicamente senza SDK esterno (Express nativo in [src/
 
 ### 1.0 Tabella delle rotte HTTP montate (`src/api/stremio.js`, `src/api/staticPosters.js`, `index.js`)
 
-Tutte le rotte Stremio sono montate su `/` in [index.js:110](../index.js#L110) (`stremioRoutes`) e [index.js:107](../index.js#L107) (`registerStaticPostersRoute`):
+Tutte le rotte Stremio sono montate su `/` in [index.js](../index.js) (`stremioRoutes`):
 
 | Metodo | Path | Risposta / Comportamento | Codici di errore / degrado | Sorgente |
 |---|---|---|---|---|
-| `GET` | `/manifest.json` | JSON `buildRootManifest(hostUrl)` (`configurationRequired: true`) | — | [stremio.js:95-100](../src/api/stremio.js#L95-L100) |
-| `GET` | `/:userHandle/manifest.json`<br>`/:userHandle/:configVersion/manifest.json` | JSON `buildManifest(...)` con `Cache-Control: no-cache, no-store, must-revalidate` | `!userConfig` → `200` `buildRootManifest`; eccezione in `resolveProfileShelves`/`buildManifest` → `500` `{ error }` | [stremio.js:103-123](../src/api/stremio.js#L103-L123) |
-| `GET` | `/:userHandle/catalog/:type/:id.json`<br>`/:userHandle/catalog/:type/:id/:extra.json`<br>`/:userHandle/:configVersion/catalog/:type/:id.json`<br>`/:userHandle/:configVersion/catalog/:type/:id/:extra.json` | JSON `{ metas: [...] }` con `Cache-Control: max-age=60, public` | Errore DB su `resolveUserConfig`, `!userConfig` o eccezione runtime → `200` `{ metas: [] }` | [stremio.js:128-197](../src/api/stremio.js#L128-L197) |
-| `GET` | `/:userHandle/meta/:type/:id.json`<br>`/:userHandle/:configVersion/meta/:type/:id.json` | JSON `{ meta: ... }` con `Cache-Control: max-age=86400\|1800\|60, public` | Errore DB, `!userConfig`, id invalido/incompatibile o eccezione → `200` `{ meta: null }` | [stremio.js:200-249](../src/api/stremio.js#L200-L249) |
-| `GET` | `/:userHandle/stream/:type/:id.json`<br>`/:userHandle/:configVersion/stream/:type/:id.json` | **Legacy ancora raggiungibile**: `200` `{ streams: [] }`; resta per i manifest in cache sui client già installati (il manifest corrente non dichiara `stream`) | — | [stremio.js:252-260](../src/api/stremio.js#L252-L260) |
-| `GET` | `/:userHandle/configure` | Redirect `302` a `FRONTEND_URL` (se `/` o `http:`/`https:` valido) oppure `/` | — | [stremio.js:260-275](../src/api/stremio.js#L260-L275) |
-| `GET` | `/images/poster/:type/:id/:episode`<br>`/images/poster/:type/:id/:episode/:cacheBuster` | **Legacy ancora raggiungibile**: redirect `302` verso `/erdb-poster/...` (`urlPosterDaRottaLegacy`) | Id non riconoscibile → `404` `'Poster non disponibile'` | [stremio.js:281-298](../src/api/stremio.js#L281-L298) |
-| `GET` | `/images/fallback` | Redirect `302` a `query.url` (HEAD 8 s, cache `erdb_head`) o `query.fallback` | `url` assente/404/timeout e `fallback` assente → `200` PNG 1×1 (`max-age=300`) | [stremio.js:287-317](../src/api/stremio.js#L287-L317) |
-| `GET` | `/erdb-poster/health` | Stato volume ERDB JSON (`Cache-Control: no-cache`) | `!stato.ok` → `503` | [staticPosters.js:239-244](../src/api/staticPosters.js#L239-L244) |
-| `GET` | `/erdb-poster/versioni` | `{ ok, contratto, versioni, volume }` (`Cache-Control: no-cache`) | `!stato.ok` → `503` | [staticPosters.js:246-256](../src/api/staticPosters.js#L246-L256) |
-| `GET` | `/erdb-poster/:file` | File `.jpg`/`.jpeg`/`.webp` (`Cache-Control: public, max-age=86400`), con rendering on-miss ERDB | Nome/estensione/path non validi o miss senza `fallback` ammesso → `404` (`max-age=300`); con `fallback` in `FALLBACK_HOSTS` → `302` | [staticPosters.js:258-309](../src/api/staticPosters.js#L258-L309) |
+| `GET` | `/manifest.json` | JSON `buildRootManifest(hostUrl)` (`configurationRequired: true`) | — | [stremio.js](../src/api/stremio.js#L28-L33) |
+| `GET` | `/:userHandle/manifest.json`<br>`/:userHandle/:configVersion/manifest.json` | JSON `buildManifest(...)` con `Cache-Control: no-cache, no-store, must-revalidate` | `!userConfig` → `200` `buildRootManifest`; eccezione in `resolveProfileShelves`/`buildManifest` → `500` `{ error }` | [stremio.js](../src/api/stremio.js#L36-L56) |
+| `GET` | `/:userHandle/catalog/:type/:id.json`<br>`/:userHandle/catalog/:type/:id/:extra.json`<br>`/:userHandle/:configVersion/catalog/:type/:id.json`<br>`/:userHandle/:configVersion/catalog/:type/:id/:extra.json` | JSON `{ metas: [...] }` con `Cache-Control: max-age=60, public` | Errore DB su `resolveUserConfig`, `!userConfig` o eccezione runtime → `200` `{ metas: [] }` | [stremio.js](../src/api/stremio.js#L61-L127) |
+| `GET` | `/:userHandle/meta/:type/:id.json`<br>`/:userHandle/:configVersion/meta/:type/:id.json` | JSON `{ meta: ... }` con `Cache-Control: max-age=86400\|1800\|60, public` | Errore DB, `!userConfig`, id invalido/incompatibile o eccezione → `200` `{ meta: null }` | [stremio.js](../src/api/stremio.js#L130-L176) |
+| `GET` | `/:userHandle/stream/:type/:id.json`<br>`/:userHandle/:configVersion/stream/:type/:id.json` | **Legacy ancora raggiungibile**: `200` `{ streams: [] }`; resta per i manifest in cache sui client già installati (il manifest corrente non dichiara `stream`) | — | [stremio.js](../src/api/stremio.js#L183-L185) |
+| `GET` | `/:userHandle/configure` | Redirect `302` a `FRONTEND_URL` (se `/` o `http:`/`https:` valido) oppure `/` | — | [stremio.js](../src/api/stremio.js#L187-L202) |
+| `GET` | `/images/fallback` | Redirect `302` a `query.url` (HEAD 8 s, cache `fallback_head`) o `query.fallback` | `url` assente/404/timeout e `fallback` assente → `200` PNG 1×1 (`max-age=300`) | [stremio.js](../src/api/stremio.js#L238-L266) |
 
 ### 1.0b Costanti di `src/stremio/manifest.js` e campi per profilo
 
@@ -115,7 +111,7 @@ Su TMDB film e serie usano due namespace numerici indipendenti che si sovrappong
 | Forma | Dove si usa | Note |
 |---|---|---|
 | `tt<cifre>` | Card film allineate (`allineaIdFilm`), episodi serie (`alignVideoIdsToRequestedForm`), watchlist IMDb, Trakt | Preferito dagli addon streaming (es. Torrentio). |
-| `tmdb:tv:<id>` / `tmdb:movie:<id>` | Watchlist serie/anime ([WatchlistProvider.js:52-63](../src/stremio/providers/WatchlistProvider.js#L52-L63)), chiavi ERDB ([StremioFormatter.js:133-141](../src/stremio/formatters/StremioFormatter.js#L133-L141)) | `tmdb:series:<id>` in ingresso viene normalizzato a `tmdb:tv:<id>`. |
+| `tmdb:tv:<id>` / `tmdb:movie:<id>` | Watchlist serie/anime ([WatchlistProvider.js:52-63](../src/stremio/providers/WatchlistProvider.js#L52-L63)) | `tmdb:series:<id>` in ingresso viene normalizzato a `tmdb:tv:<id>`. |
 | `tmdb:<id>` | Cataloghi DuckDB / discovery, watchlist film non-anime | Forma legacy non tipizzata; per le serie in watchlist viene promossa a `tmdb:tv:<id>`. |
 | `kitsu:<id>` / `kitsu:<id>:<ep>` | Card/schede anime in simulcast e episodi anime ([meta.js:144,159](../src/stremio/meta.js#L144)) | Escluso dalla riscrittura IMDb. |
 | `<id>_ita_offset` | Card doppiata nel catalogo simulcast anime ([airing.js:804](../src/anime/airing.js#L804)) | Suffisso di presentazione: va rimosso prima di qualsiasi lookup. |
@@ -125,7 +121,6 @@ Su TMDB film e serie usano due namespace numerici indipendenti che si sovrappong
 
 **Chi li scrive:**
 - [WatchlistProvider.js:52-63,219-231](../src/stremio/providers/WatchlistProvider.js#L52-L63): `typedWatchlistMetaId(item, stremioType)` emette `tmdb:tv:<id>` per `stremioType === 'series'` (e `tmdb:movie:<id>` per film anime); `tipoStremioDi(item)` risolve il medium di item `type: 'anime'` tramite prefisso esplicito → `anime/mapping` → lookup DuckDB `resolveAnimeItemsFromDump` → fallback `'series'`, senza mai restituire `type: 'anime'` verso Stremio.
-- [StremioFormatter.js:102-150](../src/stremio/formatters/StremioFormatter.js#L102-L150): `getErdbId` produce `tmdb:movie:<id>`, `tmdb:tv:<id>`, `kitsu:<id>` o `tt…` per i file poster ERDB.
 - [src/stremio/meta.js:541-554](../src/stremio/meta.js#L541-L554): `allineaIdFilm` allinea in uscita dal catalogo gli id dei **soli film** (`type === 'movie'`) verso `_imdbId` (`tt…`, preservando `_ita_offset`).
 - [src/stremio/meta.js:181-236](../src/stremio/meta.js#L181-L236): `resolveImdbIdPerEpisodi` + `alignVideoIdsToRequestedForm` riscrivono `meta.videos[].id` delle serie non-anime in `tt…:S:E` lasciando invariato `meta.id` (Stremio lega libreria e stato «visto» a `meta.id`).
 - [src/library/identity.js:45-57](../src/library/identity.js#L45-L57): `normalizeLibraryId` normalizza gli id salvati in `UserLibraryItem` (`tt…`, `tmdb:<id>`, `kitsu:<id>` senza `:tv:`/`:movie:`), mentre `resolveCanonicalKeys` disambigua la tabella DuckDB tramite `resolveItemMediaType`.
@@ -179,11 +174,11 @@ Il 29/11/2026 tutte le serie richieste tramite id IMDb (come `tt1442449`, *Spart
 Oggi il flusso in [src/stremio/meta.js:410-536](../src/stremio/meta.js#L410-L536) e [src/cache/index.js:235-243](../src/cache/index.js#L235-L243) applica queste garanzie:
 
 1. **Normalizzazione unica dell'id TMDB**: subito dopo la risoluzione da `tmdb:`, `tt` o `kitsu:`, `normalizzaTmdbId(tmdbId)` ([meta.js:346-350](../src/stremio/meta.js#L346-L350)) estrae l'id numerico nudo (o `null`). In difesa in profondità, anche `fetchTmdbEpisodes` ([src/clients/tmdb.js:364-370](../src/clients/tmdb.js#L364-L370)) converte `BigInt`, rimuove `tmdb:` e restituisce `[]` su id non numerici.
-2. **Namespace e chiave di cache `meta_v2`**:
-   - Namespace dichiarato in `metaHandler`: `nome: 'meta_v2'` ([meta.js:450-457](../src/stremio/meta.js#L450-L457)).
-   - Istanza cache: `finalMetaCache` (`CacheManager('final_meta_cache', { ramMax: 300, ramTtlMs: 3600000 })`, [src/cache/index.js:7,30-33](../src/cache/index.js#L7)).
-   - Chiave leggibile derivata da `deriva()` ([src/cache/index.js:235-243](../src/cache/index.js#L235-L243)): **`meta_v2_<id>_<mediaType>`** (es. `meta_v2_46296_series`), con prefisso `tmdb:` rimosso prima della composizione così forme diverse non duplicano la voce.
-   - TTL di default: **14 giorni** (`movie`), **6 ore** (`series`). Prima di scrivere vengono rimossi i campi transitori `_keywordNames`, `_numberOfSeasons`, `_originalLanguage` ([meta.js:503-505](../src/stremio/meta.js#L503-L505)).
+2. **Namespace e chiave di cache `meta_v3`** (bump da `meta_v2` il 24/12/2026 per i campi Tier-1 `genres`, `runtime`, `trailers`; integrata con serve-stale su errore al ticket 05):
+   - Namespace dichiarato in `metaHandler`: `nome: 'meta_v3'` ([meta.js:455-462](../src/stremio/meta.js#L455-L462)).
+   - Istanza cache: `finalMetaCache` (`CacheManager('final_meta_cache', { ramMax: 300, ramTtlMs: 3600000 })`, [src/cache/index.js](../src/cache/index.js)).
+   - Chiave leggibile derivata da `deriva()`: **`meta_v3_<id>_<mediaType>`** (es. `meta_v3_46296_series`), con prefisso `tmdb:` rimosso prima della composizione così forme diverse non duplicano la voce.
+   - TTL di default: **14 giorni** (`movie`), **6 ore** (`series`). Prima di scrivere vengono rimossi i campi transitori `_keywordNames`, `_numberOfSeasons`, `_originalLanguage` ([meta.js:512-514](../src/stremio/meta.js#L512-L514)).
 3. **Arricchimento e self-healing delle serie**:
    - Una voce `fresh` di `type === 'series'` priva di episodi (`!haEpisodi(cachedMeta)`) viene invalidata al volo (`cacheStatus = 'miss'`, log `motivo=cache_senza_episodi`, [meta.js:464-470](../src/stremio/meta.js#L464-L470)) e ricostruita.
    - `arricchisciEpisodiSerie` ([meta.js:377-405](../src/stremio/meta.js#L377-L405)) interroga `getTmdbMetaDetails` e chiama `resolveAnimeEpisodes` **solo se** `videos` è ancora vuoto e `_numberOfSeasons` è valorizzato; `resolveAnimeEpisodes` ([meta.js:357-370](../src/stremio/meta.js#L357-L370)) non sovrascrive mai una griglia già presente. Se gli episodi restano vuoti, restituisce un `motivo` esplicito (`anime_episodi_da_kitsu`, `tmdb_senza_episodi`, `tmdb_errore: …`, `indice_senza_stagioni`, `anime_mappatura_kitsu_vuota`, `episodi_non_recuperati`).
@@ -195,7 +190,7 @@ Oggi il flusso in [src/stremio/meta.js:410-536](../src/stremio/meta.js#L410-L536
 ## 4. Mapping anime, stream e badge ITA (rimandi)
 
 - **Mapping Kitsu↔TMDB e marcatore `_isAnime`**: vedi [KITSU_MAPPING.md](KITSU_MAPPING.md). In sintesi, `isAnimeContent` ([src/anime/identita.js:127-181](../src/anime/identita.js#L127-L181)) usa lo store a tre stati (`'si' | 'non-lo-so' | 'no'`) prodotto dall'artefatto `anime-mappings.json` (`services/anime-source`) e applica l'euristica solo su `'non-lo-so'`; `applyKitsuMappingToMeta` ([src/stremio/meta.js:134-176](../src/stremio/meta.js#L134-L176)) converte gli episodi anime in `kitsu:{kitsuId}:{kitsuEpisode}` e imposta `behaviorHints.defaultVideoId = kitsu:{kitsuId}` sui film anime.
-- **Badge episodi e ITA**: vedi [EPISODE_BADGES.md](EPISODE_BADGES.md) e [CATALOG_LOGIC.md](CATALOG_LOGIC.md#5-il-sistema-dei-badge-ita-anime--stato-episodi). `catalogHandler` applica `applyPostCacheBadges` ([src/stremio/badges.js:80-180](../src/stremio/badges.js#L80-L180)) leggendo lo snapshot in RAM di `ita_annotations.jsonl` (`src/catalog/itaAnnotations.js`, TTL 60 s) e per la rotta `/meta/` passa `itaCacheBadge: await isMetaDubbed(response.meta, type)` ([src/api/stremio.js:234](../src/api/stremio.js#L234)) così la scheda recupera il poster composto `_ITA` dalla cache statica.
+- **Indicazione `ITA` e badge persi**: vedi [EPISODE_BADGES.md](EPISODE_BADGES.md) e [CATALOG_LOGIC.md](CATALOG_LOGIC.md). `catalogHandler` applica `applyPostCacheBadges` ([src/stremio/badges.js](../src/stremio/badges.js)) leggendo lo snapshot in RAM di `ita_annotations.jsonl` (`src/catalog/itaAnnotations.js`, TTL 60 s) e per la rotta `/meta/` passa `_itaBadge: await isMetaDubbed(response.meta, type)` ([src/api/stremio.js:154-162](../src/api/stremio.js#L154-L162)). L'indicazione ` · ITA` sta nel nome del titolo; `tlBadge` e i badge episodio (`EP n` / `ITA n`) non esistono più.
 
 > [!NOTE]
 > **Proxy dei flussi rimosso (01/10/2026)**: YACA non funge più da proxy stream e il vecchio `streamHandler.js` non esiste più nel repository. Resta solo la rotta di compatibilità `/:userHandle/stream/:type/:id.json` (e variante con `:configVersion`) in [src/api/stremio.js:252-254](../src/api/stremio.js#L252-L254) che risponde `200` `{ streams: [] }`.
@@ -210,14 +205,20 @@ Oggi il flusso in [src/stremio/meta.js:410-536](../src/stremio/meta.js#L410-L536
 - YACA serve **20** item per pagina (`CATALOG_PAGE_SIZE = 20` in [src/config.js:14](../src/config.js#L14), `WATCHLIST_PAGE_SIZE = 20` in [src/library/reader.js:13](../src/library/reader.js#L13), `PAGE_SIZE = 20` in [AiDiscoveryProvider.js:25](../src/stremio/providers/AiDiscoveryProvider.js#L25) e [AiringStateProvider.js:22](../src/stremio/providers/AiringStateProvider.js#L22)). Su `duckDbSourceEntry` ([src/ricerca/registry.js:143-162](../src/ricerca/registry.js#L143-L162)), i preset usano limit `20` mentre i cataloghi DuckDB non-preset (con `where`) usano limit **`100`**.
 - Nel serving con `skip`: [src/api/stremio.js:156-157](../src/api/stremio.js#L156-L157) azzera valori negativi di `skip` (che causerebbero `OFFSET` negativi in DuckDB). In [AiDiscoveryProvider.js:196-243](../src/stremio/providers/AiDiscoveryProvider.js#L196-L243), le query multiple usano una finestra di `Math.max(LOOKAHEAD_PAGES * PAGE_SIZE, skip + PAGE_SIZE)` (`LOOKAHEAD_PAGES = 3`) prima del consensus scoring, e `catalogHandler` ([catalogHandler.js:250-281](../src/stremio/catalogHandler.js#L250-L281)) esegue il prefetch a monte prima del taglio a `20` quando sono attivi `kidsMode`, selettore `anime` o cataloghi anime.
 
-### 5.2 Caching L1/L2 (nessuno SWR) e `Cache-Control`
+### 5.2 Caching L1/L2, serve-stale su errore (Q12) e invalidazione `artConfig` (Q24)
 
-`CacheManager` ([src/cache/CacheManager.js:66-70](../src/cache/CacheManager.js#L66-L70)) adotta un **TTL unico** per voce (L1 RAM + L2 Redis): non esiste più alcuna finestra `stale-while-revalidate` né `stale-if-error` (né lato server né negli header HTTP). I TTL in `catalogHandler` ([catalogHandler.js:165,332-339](../src/stremio/catalogHandler.js#L332-L339)) sono: `14 giorni` default, `36 ore` daily window, `20 minuti` simulcast, `2 minuti` watchlist; le risposte di ricerca e gli hero senza `graphVersions` non entrano in cache.
+`CacheManager` ([src/cache/CacheManager.js](../src/cache/CacheManager.js)) conserva l'envelope `{ v, t, ttl }` esteso in L1 e Redis per **`staleFactor = 2`** (`DEFAULT_STALE_FACTOR = 2`):
+- tra `t` e `t + ttl` la voce è `fresh` e servita normalmente;
+- tra `t + ttl` e `t + ttl * k` la voce è conservata ma **non** viene servita come `stale-while-revalidate`: viene usata **solo su errore** del fetch (o in `metaHandler` quando la scheda ricostruita risulterebbe assente, [meta.js:463-530](../src/stremio/meta.js#L463-L530)), ripulendo sempre il marker `_stale` (`stripStaleMarker`).
+- La struttura della cache schede resta un **blob unico per `(tmdbId, tipo)`** (Q13/Q30): nessuna cache a componenti e nessun `videos` separato.
+- **Invalidazione al salvataggio di `artConfig` (Q24)**: i pattern arte non entrano nella chiave di cache; quando `POST /api/configurazione` salva un `artConfig` diverso dal precedente ([src/api/configure/index.js:161-171](../src/api/configure/index.js#L161-L171)), chiama `cache.invalidaCataloghiUtente(userDoc.userId)` usando l'indice per utente mantenuto da `CacheManager`.
+
+I TTL in `catalogHandler` restano: `14 giorni` default, `36 ore` daily window, `20 minuti` simulcast, `2 minuti` watchlist; le risposte di ricerca e gli hero senza `graphVersions` non entrano in cache.
 
 Header HTTP emessi da [src/api/stremio.js](../src/api/stremio.js):
-- Manifest dinamico: `Cache-Control: no-cache, no-store, must-revalidate` ([L110, L113](../src/api/stremio.js#L110)).
-- Catalogo: `Cache-Control: max-age=60, public` ([L191](../src/api/stremio.js#L191)).
-- Meta: `max-age=86400, public` (`movie`), `max-age=1800, public` (`series` con episodi), `max-age=60, public` (`series` priva di episodi o `{ meta: null }`) ([L238-243](../src/api/stremio.js#L238-L243)).
+- Manifest dinamico: `Cache-Control: no-cache, no-store, must-revalidate`.
+- Catalogo: `Cache-Control: max-age=60, public`.
+- Meta: `max-age=86400, public` (`movie`), `max-age=1800, public` (`series` con episodi), `max-age=60, public` (`series` priva di episodi o `{ meta: null }`).
 
 ### 5.3 Tabella dei degradi dichiarati
 
@@ -233,31 +234,60 @@ Il protocollo Stremio interpreta `4xx`/`5xx` come *addon rotto* e mostra un bann
 | MongoDB irraggiungibile all'avvio o a runtime | [src/db/connection.js:26-62](../src/db/connection.js#L26-L62) | Nessun `process.exit(1)`; Express resta attivo e serve l'indice locale; retry esponenziale `5s → 60s`, `serverSelectionTimeoutMS: 4000`, `bufferTimeoutMS: 3000` |
 | Grafo Python offline / cold start | [shelvesResolver.js:220-262](../src/stremio/shelvesResolver.js#L220-L262), [catalogHandler.js:140-148,347-357](../src/stremio/catalogHandler.js#L347-L357) | `resolveProfileShelves` ritorna `[]`; se `graphVersions` manca su una riga hero, `catalogHandler` salta la cache (`versioniGrafoIgnote`) per non avvelenarla 14 giorni |
 | Risposta vuota o `null` salvata in cache (`metas: []`, `scaffali: []`, ecc.) | [CacheManager.js:19-54,159](../src/cache/CacheManager.js#L19-L54) | TTL ridotto a `EMPTY_PAYLOAD_TTL_MS = 60 * 1000` (60 s) invece del TTL pieno |
-| Poster ERDB 404 / timeout su `/erdb-poster/:file` | [src/api/staticPosters.js:67,144-164,280-303](../src/api/staticPosters.js#L280-L303) | Timeout ERDB 5 s → evento accodato su Redis (`poster_events`), redirect 302 a `fallback` ammesso (`FALLBACK_HOSTS`) o 404 `max-age=300` |
-| `/images/fallback` senza URL valida o 404 | [src/api/stremio.js:287-317](../src/api/stremio.js#L287-L317) | Redirect 302 a `fallback` oppure PNG trasparente 1×1 `200` (`max-age=300`), mai `4xx`/`5xx` |
+| Errore fetch o meta non trovato su `/meta` con copia scaduta in finestra `staleFactor` | [src/cache/CacheManager.js:183-210](../src/cache/CacheManager.js#L183-L210), [src/stremio/meta.js:463-530](../src/stremio/meta.js#L463-L530) | Serve la copia stale (priva del marker `_stale`) con warning nei log invece di restituire `{ meta: null }` |
+| `/images/fallback` senza URL valida o 404 | [src/api/stremio.js:238-266](../src/api/stremio.js#L238-L266) | Redirect 302 a `fallback` oppure PNG trasparente 1×1 `200` (`max-age=300`), mai `4xx`/`5xx` |
 | `ita_annotations.jsonl` assente o `anime_mappings` / `anime_airing_state` non pronti | [itaAnnotations.js:105-124](../src/catalog/itaAnnotations.js#L105-L124), [mapping.js:116-127](../src/anime/mapping.js#L116-L127), [airing.js:53,292-308](../src/anime/airing.js#L292-L308) | `itaAnnotations` → snapshot vuoto (`emptyAndRetry`, badge spenti); `animeMappingStore` / `animeAiringState` → `keepLastKnown`; `homeReleases` oltre `HOME_MAX_AGE_DAYS = 3` giorni → escluso dal simulcast |
 
 ---
 
-## 6. Ottimizzazione payload: Cataloghi vs Dettagli Meta (BSON Constraint)
+## 6. Payload Cataloghi vs Meta, Campi Scheda e Arte a URL Pattern
 
-In passato lo spread di oggetti TMDB raw dentro le card di catalogo portava i documenti della cache `catalogRequestCache` verso il limite BSON di 16 MB e sprecava RAM. `sanitizeCatalogMeta` ([src/stremio/formatters/StremioFormatter.js:250-491](../src/stremio/formatters/StremioFormatter.js#L250-L491)) separa i due percorsi tramite il flag `options.isMetaDetail`:
+### 6.1 Cataloghi vs Dettagli Meta (`StremioFormatter.js`)
 
-- **Cataloghi** (`isMetaDetail` falso/assente): strict-mapping dei soli campi della card (`id`, `type`, `name`, `poster`, `posterShape`, `background`, `logo`, `description`, `releaseInfo`, `imdbRating`, `genre_ids`, `genres`, `cast`, `director`, `original_language`, `_isAnime`, `_rawName`, `_rawPoster` e pochi marker interni). `videos`, `links`, `trailers`, `behaviorHints` sono esclusi.
-- **Dettagli Meta** (`isMetaDetail: true` passato da [src/api/stremio.js:229](../src/api/stremio.js#L229)): include `trailers`, `videos`, `behaviorHints`, `links`, `runtime`, `certification`, `website`, `writer`, `inTheaters`.
+`sanitizeCatalogMeta` ([src/stremio/formatters/StremioFormatter.js](../src/stremio/formatters/StremioFormatter.js)) separa i due percorsi tramite `options.isMetaDetail` (evitando di gonfiare la cache dei cataloghi con campi pesanti):
+
+- **Cataloghi** (`isMetaDetail` falso/assente): strict-mapping dei campi card (`id`, `type`, `name`, `poster`, `posterShape`, `background`, `logo`, `description`, `releaseInfo`, `imdbRating`, `genre_ids`, `genres`, `cast`, `director`, `original_language`, `landscapePoster` se valorizzato dal pattern, `_isAnime`, `_rawName`, `_rawPoster` e pochi marker interni). `videos`, `links`, `trailers`, `trailerStreams`, `released`, `runtime`, `behaviorHints` sono esclusi.
+- **Dettagli Meta** (`isMetaDetail: true`, [src/api/stremio.js:155-162](../src/api/stremio.js#L155-L162)): include `released`, `trailers`, `trailerStreams`, `videos` (con eventuali thumbnail dal pattern), `behaviorHints`, `links`, `runtime`, `certification`, `website`, `writer`, `inTheaters`.
+
+### 6.2 Nuovi campi della scheda (ticket 04, Q1–Q7)
+
+Gli helper puri condivisi fra Tier-1 ([`src/indice/duckDbProvider.js`](../src/indice/duckDbProvider.js)), Tier-2 ([`src/clients/tmdb.js`](../src/clients/tmdb.js)) e formatter vivono in [`src/infra/metaFields.js`](../src/infra/metaFields.js):
+
+- **`releaseInfo` a intervallo** (`computeSeriesReleaseInfo`, Q1): `"2021-2023"` (serie conclusa con anni diversi), `"2021-"` (in corso / `in_production`), `"2021"` (anno singolo).
+- **`released`** (Q2–Q3): data ISO top-level sulla scheda; per gli episodi (`computeEpisodeReleased`), convertita col fuso del paese (`COUNTRY_TIMEZONES`) alle 20:00 locali (fallback mezzogiorno UTC).
+- **`links` Tier-1** (Q4): costruiti su DuckDB per generi, cast, regia, sceneggiatura, keyword, reti, saga e `imdb_id` (esclusi home/social).
+- **`behaviorHints.hasScheduledVideos`** (Q5): calcolato da `computeHasScheduledVideos` in base a `status`/`in_production`.
+- **`runtime` per le serie** (Q6): durata episodio dal dump (prima omesso per `tv`).
+- **`trailerStreams`** (Q7): proiezione derivata da `trailers` (`deriveTrailerStreams`, anche in `sanitizeCatalogMeta`).
+- *(Voto IMDb, Q8: rimandato — resta `vote_average` TMDB dentro `imdbRating`.)*
+
+### 6.3 Arte a URL pattern (`src/stremio/artPatterns.js`, Q14–Q18, Q21, Q22)
+
+La configurazione `artConfig` è **globale sull'account** (`UserAccount.artConfig`, salvata via `POST /api/configurazione`, UI in `ArtProviderSettings.tsx`):
+
+- **5 slot**: `poster`, `background`, `landscape` (popola `landscapePoster`), `logo`, `thumbnail` (miniature episodi in `videos`).
+- **Preset inclusi** (`ART_PRESETS`): `pictorium` (default consigliato, ElfHosted con **`&fmt=jpeg`** per evitare problemi con WebP), `rpdb` (RatingPosterDB) e `top` (TOP Posters).
+- **Placeholder**: id (`{id}`, `{imdb_id}`, `{tmdb_id}`, `{tvdb_id}`, `{mal_id}`, `{kitsu_id}`, `{anilist_id}`, `{anidb_id}`, `{type}`), lingua (`{language}`, `{language_short}`), episodio (`{season}`, `{episode}`, `{blur}`, `{thumbnail}`, `{title}`, `{release_date}`), extra (`{badge}`, `{rv}`, `{shape}`), chiavi provider (`{pictorium_u}`, `{pictorium_key}`, `{rpdb_key}`, `{top_key}`, `{tmdb_key}`) e modificatori (`{x?}` opzionale, `{a|b}` fallback). I placeholder testuali (`title`, `thumbnail`, `badge`, `release_date`) sono URL-encodati; gli id no.
+- **Regola d'oro**: un placeholder obbligatorio senza valore **scarta l'intera URL** e lascia l'arte normale (TMDB). Mai una URL mezza risolta o un `<img>` rotto.
+- **Blur miniature (Q22)**: solo via placeholder `{blur}` nel pattern (`true | false`), nessun proxy locale.
+- **Invalidazione cache (Q24)**: al salvataggio di un `artConfig` modificato (`POST /api/configurazione`), `cache.invalidaCataloghiUtente(userId)` invalida le pagine di catalogo in cache dell'account (nessun hash nella chiave di cache).
+
+### 6.4 ` · ITA` nel nome e badge persi (Q19, Q20, ticket 10)
+
+- L'unica informazione di doppiaggio esposta sulle card è il suffisso **` · ITA`** nel nome (`formattaNomeIta` in `StremioFormatter.js`, idempotente; revoca automatica quando `_itaBadge` torna `false`). Il filtro `F.onlyIta` / `lingua=Solo italiano` nei cataloghi resta invariato.
+- I badge grafici sul poster (`tlBadge`, badge episodio `S2 E5`, `EP n` / `ITA n` del simulcast) sono stati rimossi con il ticket 02 e il ticket 10. Dettagli in [EPISODE_BADGES.md](EPISODE_BADGES.md).
 
 ---
 
 ## 7. Variabili d'ambiente coinvolte
 
-- `HOST_URL`: URL pubblico dell'addon (manifest URL, `configurationURL`, rewrite host legacy poster).
+- `HOST_URL`: URL pubblico dell'addon (manifest URL, `configurationURL`).
 - `FRONTEND_URL`: destinazione del redirect 302 da `/:userHandle/configure`.
 - `TMDB_API_KEY`: chiave globale di fallback per dettagli meta, episodi e traduzioni `tt…` (risolta via `chiaveEffettiva` in `src/configurazione`).
 - `DISABLE_MANIFEST_RECONCILE`: impostato a `'1'` disattiva `reconcileManifests()` all'avvio ([index.js:231](../index.js#L231)).
 - `CATALOG_PAGE_SIZE`: override opzionale della dimensione pagina dei cataloghi (default `20`, [src/config.js:14](../src/config.js#L14)).
-- ~~`MODI_ABILITATI`~~: **rimossa il 23/12/2026** (ticket 02 della mappa `cura-e-api`). Accendeva le 5 modalità al posto dei profili-persone; oggi il tipo del profilo (`generale | anime | bambini`) è un dato del profilo (`AddonConfig.profiles[].tipo`).
-- `ERDB_CACHE_DIR` / `ERDB_LOCAL_BASE`: cartella e base dell'istanza ERDB locale per `/erdb-poster/:file` ([src/api/staticPosters.js:9,195](../src/api/staticPosters.js#L9)).
-- `ERDB_CONFIG`: segnalata come presenza globale su `/api/configurazione/preset` e `/api/profilo` (`hasGlobalErdb`, [configurazione.js:352](../src/api/configurazione.js#L352), [profilo.js:84](../src/api/profilo.js#L84)), non più usata per disegnare i poster nel formatter. La rotta `GET /api/presets` che la esponeva è stata rimossa il 04/12/2026.
+- ~~`MODI_ABILITATI`~~: **rimossa il 23/12/2026** (ticket 02 della mappa `cura-e-api`).
+- ~~`ERDB_CACHE_DIR` / `ERDB_LOCAL_BASE` / `ERDB_CONFIG`~~: **rimosse il 25/12/2026** con l'eviscerazione di ERDB (ticket 03 della mappa `poster-e-cancellazioni`); la configurazione dell'arte vive in `UserAccount.artConfig` su MongoDB.
 
 ---
 
@@ -287,4 +317,4 @@ Per gli item già convertiti o con badge, Stremio conserva l'URL costruito da YA
 
 1. `preserveExistingPosters` (evita che un miss di risoluzione azzeri con `null` una copertina valida già salvata);
 2. `normalizeSyncPosterHosts` (`normalizeLegacyPosterHost`, riporta all'host corrente eventuali URL di host ritirati come `gabriele-fuoco-yaca.hf.space` o `mate.taild24589.ts.net`);
-3. `refreshSyncPosters` (`refreshLibraryPoster` in [src/posters/libraryPosterRefresh.js:205-211](../src/posters/libraryPosterRefresh.js#L205-L211), aggiorna la versione nel percorso, svolge fino a 3 livelli le sorgenti annidate `original`/`fallback` e ricalcola il nome file dei composti `/erdb-poster/<file>` tramite `posterFileName` rimuovendo eventuali parametri `?t=` legacy). È idempotente e gira su tutti gli item in arrivo, inclusi i `mapped: true`.
+3. `refreshSyncPosters` (`refreshLibraryPoster` in [src/posters/libraryPosterRefresh.js](../src/posters/libraryPosterRefresh.js)): riconosce gli URL storici di YACA (`/erdb-poster/<file>` e `/images/poster/...`), estrae `id`/`type`/`tmdbId` dal path quando l'item non li porta già e li riscrive usando il pattern arte corrente dell'account (`resolveArtForMeta`, ticket 06 / Q25). I poster esterni (TMDB, Kitsu, URL custom) e gli item senza pattern configurato restano invariati. Nessuna rotta 302 ponte.
