@@ -1,14 +1,12 @@
 /**
- * Refresh del poster al sync, sempre — anche per gli item già `mapped: true` (ticket 30).
+ * tests/librarySyncPosterRefresh.test.js
  *
- * Il convertitore visita solo `mapped: false`: per un item già convertito il sync è
- * l'unico giro che lo rilegge. Qui si verifica che le ops scritte in archivio portino il
- * poster RICALCOLATO (versione corrente), non la copia verbatim dell'URL che Stremio ha
- * in libreria — che per un composto è la stessa URL vecchia prodotta da YACA.
+ * Riscrittura delle copertine YACA al sync (ticket 06, Q25):
+ * - item con `/erdb-poster/...` o `/images/poster/...` ⇒ riscritto dal pattern corrente dell'account
+ * - poster esterno (TMDB, Kitsu, custom) ⇒ invariato
+ * - diagnostica nei log del sync con il conteggio delle copertine riscritte
  */
 
-// La risoluzione imdb→tmdb interroga questo modello per gli id `tt…`: senza il mock la
-// query resta in buffering 10 s a ogni test (nessuna connessione Mongo nei test).
 jest.mock('../src/models/ImdbToTmdbMapping', () => ({
     find: jest.fn(() => ({ lean: jest.fn().mockResolvedValue([]) }))
 }));
@@ -18,14 +16,26 @@ const UserLibraryItem = require('../src/library/models/UserLibraryItem');
 const UserAccount = require('../src/models/UserAccount');
 const AddonConfig = require('../src/models/AddonConfig');
 const { stremioClient } = require('../src/stremio');
-const { BADGE_IMG_VERSION } = require('../src/stremio/formatters/posterBadgeVersion');
+const { ART_PRESETS } = require('../src/stremio/artPatterns');
 
 const HOST = 'https://yaca.test';
-const ERDB = 'https://easyratingsdb.com/Tk-x/poster/tmdb%3Amovie%3A12477.jpg';
 const TMDB = 'https://image.tmdb.org/t/p/w500/kwXG1DSpciHsBvcBojqMqGkU7pe.jpg';
-const enc = encodeURIComponent;
 
-describe('sync: il poster composto viene riallineato, non ricopiato', () => {
+const PICTORIUM_CONFIG = {
+    preset: 'pictorium',
+    patterns: { ...ART_PRESETS.pictorium.patterns },
+    keys: {
+        pictorium_u: 'utente-1',
+        pictorium_key: 'pk-secret',
+        rpdb_key: '',
+        top_key: ''
+    },
+    language: 'it-IT',
+    blur: 'false',
+    rv: 'rev1'
+};
+
+describe('sync: riscrittura copertine YACA dal pattern corrente (Q25)', () => {
     let previousHost;
 
     beforeEach(() => {
@@ -39,15 +49,12 @@ describe('sync: il poster composto viene riallineato, non ricopiato', () => {
         else process.env.HOST_URL = previousHost;
     });
 
-    /**
-     * Monta il sync con DB e Stremio finti. `storedDocs` è quello che c'è già in archivio
-     * (l'item `mapped: true` che il convertitore non tocca più).
-     */
-    const mountSync = (stremioItems, storedDocs = []) => {
+    const mountSync = (stremioItems, storedDocs = [], artConfig = PICTORIUM_CONFIG) => {
         jest.spyOn(UserAccount, 'findOne').mockResolvedValue({
             userId: 'u1',
             addonUuid: 'uuid-sync',
-            apiKeys: { stremio: 'key' }
+            apiKeys: { stremio: 'key' },
+            artConfig
         });
         jest.spyOn(AddonConfig, 'findOne').mockResolvedValue({
             uuid: 'uuid-sync',
@@ -74,8 +81,9 @@ describe('sync: il poster composto viene riallineato, non ricopiato', () => {
         return ops[0].updateOne.update.$set.poster;
     };
 
-    test('un item già mapped: true fermo a /ITA/23 viene riportato alla versione corrente', async () => {
-        const vecchio = `${HOST}/images/poster/movie/tt0095327/ITA/23?original=${enc(ERDB)}&fallback=${enc(TMDB)}&t=1783098497462`;
+    test('item già mapped: true con /erdb-poster/... ⇒ riscritto con URL del pattern e loggato', async () => {
+        const vecchio = `${HOST}/erdb-poster/tmdb-movie-12477-deadbeef_ITA.jpg`;
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
         const bulkWrite = mountSync(
             [{ _id: 'tt0095327', name: 'La tomba delle lucciole', type: 'movie', poster: vecchio }],
             [{ itemId: 'tt0095327', mapped: true, poster: vecchio }]
@@ -83,56 +91,40 @@ describe('sync: il poster composto viene riallineato, non ricopiato', () => {
 
         await LibrarySyncService.syncLibraryForUser('u1');
 
-        const poster = posterScritto(bulkWrite);
-        expect(poster).toContain(`/ITA/${BADGE_IMG_VERSION}?`);
-        expect(poster).not.toContain('/ITA/23');
-        // la sorgente e il cache-busting non si perdono per strada
-        const params = new URL(poster).searchParams;
-        expect(params.get('original')).toBe(ERDB);
-        expect(params.get('fallback')).toBe(TMDB);
-        expect(params.get('t')).toBe('1783098497462');
+        expect(posterScritto(bulkWrite)).toBe(
+            'https://pictorium.elfhosted.com/api/poster/movie/12477?u=utente-1&api_key=pk-secret&rv=rev1&fmt=jpeg'
+        );
+        expect(logSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[LibrarySync] Copertine YACA riscritte dal pattern: 1/1')
+        );
     });
 
-    test('la stessa URL già alla versione corrente non viene riscritta', async () => {
-        const corrente = `${HOST}/images/poster/movie/tt0095327/ITA/${BADGE_IMG_VERSION}?original=${enc(ERDB)}&fallback=${enc(TMDB)}`;
+    test('item con URL legacy /images/poster/... ⇒ riscritto con URL del pattern', async () => {
+        const vecchio = `${HOST}/images/poster/movie/tt0095327/ITA/23?t=1783098497462`;
         const bulkWrite = mountSync(
-            [{ _id: 'tt0095327', name: 'La tomba delle lucciole', type: 'movie', poster: corrente }]
+            [{ _id: 'tt0095327', name: 'La tomba delle lucciole', type: 'movie', poster: vecchio }]
         );
 
         await LibrarySyncService.syncLibraryForUser('u1');
 
-        expect(posterScritto(bulkWrite)).toBe(corrente);
+        expect(posterScritto(bulkWrite)).toBe(
+            'https://pictorium.elfhosted.com/api/poster/movie/tt0095327?u=utente-1&api_key=pk-secret&rv=rev1&fmt=jpeg'
+        );
     });
 
-    test('un poster non composto cambiato su Stremio viene copiato così com\'è', async () => {
-        const nuovoSuStremio = 'https://image.tmdb.org/t/p/w500/nuovo-poster.jpg';
+    test('item con poster TMDB ⇒ invariato', async () => {
         const bulkWrite = mountSync(
-            [{ _id: 'tt0111161', name: 'Le ali della libertà', type: 'movie', poster: nuovoSuStremio }],
+            [{ _id: 'tt0111161', name: 'Le ali della libertà', type: 'movie', poster: TMDB }],
             [{ itemId: 'tt0111161', mapped: true, poster: 'https://image.tmdb.org/t/p/w500/vecchio.jpg' }]
         );
 
         await LibrarySyncService.syncLibraryForUser('u1');
 
-        expect(posterScritto(bulkWrite)).toBe(nuovoSuStremio);
+        expect(posterScritto(bulkWrite)).toBe(TMDB);
     });
 
-    test('anche un item non convertito con poster composto riceve la versione corrente', async () => {
-        const vecchio = `${HOST}/images/poster/anime/kitsu%3A142/ITA/21?original=${enc(ERDB)}&fallback=${enc(TMDB)}`;
-        const bulkWrite = mountSync(
-            [{ _id: 'kitsu:142', name: 'Anime', type: 'anime', poster: vecchio }]
-        );
-
-        await LibrarySyncService.syncLibraryForUser('u1');
-
-        expect(posterScritto(bulkWrite)).toContain(`/ITA/${BADGE_IMG_VERSION}?`);
-    });
-
-    test('anche il poster RIPRISTINATO dall\'archivio (Stremio non ne manda uno) viene riallineato', async () => {
-        // Stremio manda un item con la copertina spenta e `resolvePoster` non trova nulla
-        // (nessun dump locale nei test). Il vecchio poster composto viene ripristinato
-        // dall'archivio: deve passare per il refresh come tutti gli altri, o resterebbe
-        // fermo alla versione vecchia per sempre.
-        const vecchio = `${HOST}/images/poster/movie/tt0095327/ITA/23?original=${enc(ERDB)}&fallback=${enc(TMDB)}`;
+    test('poster /erdb-poster/... ripristinato dall\'archivio (Stremio manda null) ⇒ riscritto dal pattern', async () => {
+        const vecchio = `${HOST}/erdb-poster/tmdb-movie-12477-deadbeef_ITA.jpg`;
         const bulkWrite = mountSync(
             [{ _id: 'tt0095327', name: 'La tomba delle lucciole', type: 'movie', poster: null }],
             [{ itemId: 'tt0095327', mapped: true, poster: vecchio }]
@@ -140,9 +132,25 @@ describe('sync: il poster composto viene riallineato, non ricopiato', () => {
 
         await LibrarySyncService.syncLibraryForUser('u1');
 
-        const poster = posterScritto(bulkWrite);
-        expect(poster).toContain(`/ITA/${BADGE_IMG_VERSION}?`);
-        expect(poster).not.toContain('/ITA/23');
-        expect(new URL(poster).searchParams.get('original')).toBe(ERDB);
+        expect(posterScritto(bulkWrite)).toBe(
+            'https://pictorium.elfhosted.com/api/poster/movie/12477?u=utente-1&api_key=pk-secret&rv=rev1&fmt=jpeg'
+        );
+    });
+
+    test('senza pattern configurato l\'URL /erdb-poster/... resta invariata e viene loggata come rimasta', async () => {
+        const vecchio = `${HOST}/erdb-poster/tmdb-movie-12477-deadbeef_ITA.jpg`;
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const bulkWrite = mountSync(
+            [{ _id: 'tt0095327', name: 'La tomba delle lucciole', type: 'movie', poster: vecchio }],
+            [],
+            null
+        );
+
+        await LibrarySyncService.syncLibraryForUser('u1');
+
+        expect(posterScritto(bulkWrite)).toBe(vecchio);
+        expect(logSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[LibrarySync] Copertine YACA riscritte dal pattern: 0/1 (1 invariate')
+        );
     });
 });

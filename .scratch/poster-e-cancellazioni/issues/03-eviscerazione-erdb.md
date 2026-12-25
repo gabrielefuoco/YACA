@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01, 02
 
@@ -49,3 +49,18 @@ script. Decisione Q14 in [`../decisioni.md`](../decisioni.md).
   sistema il 09) e nessun codice.
 - `docker compose config` valido; `/health` 200; catalogo e scheda serviti con poster dal
   pattern.
+
+## Esito
+
+Rimosso tutto il sottosistema ERDB dal codice, dai file di configurazione, dalle unit systemd e dai test (mantenendo `scripts/push-diff-in-coda.js`, `ops/yaca-doppiaggi.sh`, `itaAnnotations`, `animeAiringState` e `posterResolver.js`).
+
+- **Rimossi (`src/posters/`, `src/api/`, `src/stremio/`, `src/assets/`, `scripts/`, `ops/`)**: `src/posters/erdb/build.js`, `drenaCodaPoster.js`, `drenaPoster.js`, `gcPosterCache.js`, `codaEventi.js`, `posterDaEvento.js`, `posterIndex.js`, `sorgenti.js`, `volumeContract.js`, `index.js`; `src/api/staticPosters.js`; `src/stremio/formatters/posterBadgeVersion.js`; `src/assets/fonts/noto-sans.ttf`; `scripts/erdb-builder/`; `ops/yaca-poster-eventi.{service,timer}`, `ops/yaca-poster-gc.{service,timer}` e `ops/erdb-legion/`.
+- **Puliti**: `StremioFormatter.js` (rimossi `getErdbId`, `urlPosterComposto`, `urlPosterDaRottaLegacy`, import `posterFileName` e `BADGE_IMG_VERSION`); `src/api/stremio.js` (rimossa `/images/poster/...`, tenuta `/images/fallback` e rinominata `erdbHeadCache` → `fallbackHeadCache`); `index.js` (tolto `registerStaticPostersRoute` e `posterIndex.caricaSeNecessario()`); `src/api/profilo.js` e `src/api/configurazione.js` (tolto `hasGlobalErdb`); `src/infra/ingestionStatus.js` (tolto check 5 volume poster); `src/models/AddonConfig.js` (tolto `erdbConfig`); `docker-compose.yml` (tolto volume `yaca_erdb_cache`); `.env.example`, `ops/server.env.example`, `secrets.env.example`, `ops/yaca-anime-source-watchdog.timer`, `scripts/qa/preflight-deploy.js`, `scripts/push-diff-in-coda.js` (commento); `frontend/src/hooks/usePresets.ts`, `frontend/src/types/index.ts`, `frontend/src/components/modals/SyncLibraryModal.tsx`.
+- **Test**: rimosse 16 suite dei moduli eliminati (`codaEventi`, `drenaCodaPoster`, `drenaPoster`, `erdbBuilder`, `erdbList`, `erdbListAnime`, `gcPosterCache`, `moduloPoster`, `posterDaEvento`, `posterIndex`, `posterInvalidazioneSorgente`, `posterNameConcordance`, `posterRottaArchitettura`, `posterVolumeContract`, `staticPosters`, `staticPostersCoda`); aggiornate `tests/domainSurface.test.js` e `tests/ingestionStatus.test.js`.
+- **Non toccati**: `docs/`, `CHANGELOG.md`, `README*.md`, `itaAnnotations`, `animeAiringState`, `posterResolver.js`, `scripts/push-diff-in-coda.js` (funzionalità), `ops/yaca-doppiaggi.sh`.
+- **Da fare dopo il deploy sul server**:
+  1. Disabilitare e rimuovere le unit systemd `yaca-poster-eventi.{service,timer}` e `yaca-poster-gc.{service,timer}`.
+  2. Fermare e rimuovere il container `erdb-mate` (`erdb-patch:0.7.5`, porta 3121) e i suoi dati (`/home/gabri/erdb-test`, ~2,8 GB).
+  3. Rimuovere il volume Docker `yaca_erdb_cache` (~15,9 GB) dopo aver applicato il nuovo `docker-compose.yml` (`docker compose up -d --no-build`).
+  4. Rimuovere eventuali variabili `ERDB_CONFIG`, `ERDB_LOCAL_BASE`, `ERDB_CACHE_DIR` da `/srv/yaca/.env`.
+  5. Verificare `/health` 200 e che cataloghi/schede vengano serviti con i poster dal pattern.

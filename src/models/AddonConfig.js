@@ -128,7 +128,6 @@ const addonConfigSchema = new mongoose.Schema({
         region: String,
         includeAdult: Boolean,
         tmdbKey: String,
-        erdbConfig: String,
         fastPresetRefresh: Boolean,
         configVersion: String,
         manifestFingerprint: String,

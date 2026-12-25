@@ -5,7 +5,7 @@ const { stremioClient } = require('../../stremio');
 const { isAnimeContent } = require('../../anime');
 const { resolvePoster } = require('../../posters/posterResolver');
 const { normalizeLegacyPosterHost, normalizeLibraryId } = require('../identity');
-const { refreshLibraryPoster } = require('../../posters/libraryPosterRefresh');
+const { refreshLibraryPoster, isYacaPosterUrl } = require('../../posters/libraryPosterRefresh');
 const { eVisioneStremio, fondiStatoStremio } = require('../stremioState');
 let animeMappingStore = null;
 try {
@@ -272,38 +272,44 @@ class LibrarySyncService {
     }
 
     /**
-     * Riallinea le copertine COMPOSTE che Stremio ha in libreria.
+     * Riscrive al sync le copertine costruite in passato da YACA (`/erdb-poster/...` e
+     * `/images/poster/...`) usando il pattern arte corrente dell'account (Q25, ticket 06).
      *
-     * IL PROBLEMA CHE RISOLVE: per un item convertito, Stremio in libreria non ha l'URL
-     * di TMDB ma l'URL che YACA stessa le ha spinto (`/images/poster/<tipo>/<id>/<episodio>/<versione>`).
-     * Copiarlo verbatim — che è quello che fa la creazione delle ops — non cambia niente:
-     * sarebbe la stessa URL vecchia, con la stessa versione, quindi l'immagine resta ferma
-     * per sempre (era il caso degli item a `/ITA/23`). Qui il valore viene ricalcolato:
-     * versione corrente nel percorso, sorgenti annidate risolte, `t` dei composti statici
-     * riallineato all'`mtime` del file (vedi `src/posters/libraryPosterRefresh.js`).
-     *
-     * Vale per TUTTI gli item in arrivo, anche per i `mapped: true` che il convertitore
-     * non visita più: il sync li rilegge a ogni giro.
+     * I poster esterni (TMDB, Kitsu, URL dell'utente) restano identici. Gli item che
+     * non passano dal sync (o quando manca un pattern valido / placeholder obbligatorio)
+     * tengono l'URL vecchia finché non vengono risincronizzati.
      *
      * @param {Array} bulkOps ops nel formato `{ updateOne: { filter, update, upsert } }`
-     * @returns {Promise<number>} quante copertine sono state riallineate
+     * @param {{ artConfig?: object|null, tmdbKey?: string }} [options]
+     * @returns {Promise<number>} quante copertine sono state riscritte
      */
-    static async refreshSyncPosters(bulkOps = []) {
+    static async refreshSyncPosters(bulkOps = [], options = {}) {
         if (!Array.isArray(bulkOps) || bulkOps.length === 0) return 0;
 
+        let yacaCount = 0;
         let refreshed = 0;
         for (const op of bulkOps) {
             const set = op?.updateOne?.update?.$set;
             if (!set || typeof set.poster !== 'string' || !set.poster.trim()) continue;
-            const fixed = refreshLibraryPoster(set.poster, { hostUrl: process.env.HOST_URL });
+            if (!isYacaPosterUrl(set.poster)) continue;
+            yacaCount++;
+            const fixed = refreshLibraryPoster(set.poster, {
+                item: set,
+                artConfig: options.artConfig || null,
+                tmdbKey: options.tmdbKey || ''
+            });
             if (fixed && fixed !== set.poster) {
                 set.poster = fixed;
                 refreshed++;
             }
         }
 
-        if (refreshed > 0) {
-            console.log(`[LibrarySync] Copertine composte riallineate: ${refreshed}`);
+        if (yacaCount > 0) {
+            const rimaste = yacaCount - refreshed;
+            console.log(
+                `[LibrarySync] Copertine YACA riscritte dal pattern: ${refreshed}/${yacaCount}` +
+                (rimaste > 0 ? ` (${rimaste} invariate finché non vengono risincronizzate con un pattern valido)` : '')
+            );
         }
         return refreshed;
     }
@@ -574,7 +580,11 @@ class LibrarySyncService {
                 // stantio per sempre.
                 await LibrarySyncService.preserveExistingPosters(user.addonUuid, bulkOps);
                 await LibrarySyncService.normalizeSyncPosterHosts(bulkOps);
-                await LibrarySyncService.refreshSyncPosters(bulkOps);
+                const artConfig = user.artConfig?.toObject?.() || user.artConfig || null;
+                await LibrarySyncService.refreshSyncPosters(bulkOps, {
+                    artConfig,
+                    tmdbKey: user.apiKeys?.tmdb || ''
+                });
                 await UserLibraryItem.bulkWrite(bulkOps, { ordered: false });
             }
 

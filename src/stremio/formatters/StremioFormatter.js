@@ -1,9 +1,5 @@
 const { normalizeAnimeMarker } = require('../../anime');
 const { deriveTrailerStreams } = require('../../infra/metaFields');
-// La convenzione del nome file resta importata solo per gli export legacy
-// (`urlPosterComposto` / `urlPosterDaRottaLegacy`), che verranno rimossi dal ticket 03.
-const { posterFileName } = require('../../posters/erdb/build');
-const { BADGE_IMG_VERSION } = require('./posterBadgeVersion');
 const { resolveArtForMeta } = require('../artPatterns');
 
 // Suffisso applicato al nome dei titoli doppiati in italiano (Q19): sostituisce il badge sul poster.
@@ -31,80 +27,6 @@ function formattaNomeIta(rawName, isDubbed) {
     const baseName = pulisciNomeBase(rawName);
     const name = isDubbed && baseName ? `${baseName}${SUFFISSO_ITA}` : baseName;
     return { baseName, name };
-}
-
-function getErdbId(item) {
-    if (!item) return '';
-
-    const strId = String(item.id || '').replace('_ita_offset', '');
-
-    if (strId.startsWith('kitsu:')) {
-        return strId;
-    }
-
-    if (item.tmdbId) {
-        const tmdbType = item.type === 'movie' ? 'movie' : 'tv';
-        return `tmdb:${tmdbType}:${item.tmdbId}`;
-    }
-
-    if (!item.id) return '';
-    if (strId.startsWith('tt')) {
-        return strId;
-    }
-
-    if (strId.startsWith('kitsu:') || strId.startsWith('anilist:') || strId.startsWith('mal:') || strId.startsWith('anidb:')) {
-        return strId;
-    }
-
-    if (strId.startsWith('tmdb:')) {
-        const numericPart = strId.slice('tmdb:'.length);
-        if (/^\d+$/.test(numericPart)) {
-            const tmdbType = item.type === 'movie' ? 'movie' : 'tv';
-            return `tmdb:${tmdbType}:${numericPart}`;
-        }
-        return strId;
-    }
-
-    if (/^\d+$/.test(strId)) {
-        const tmdbType = item.type === 'movie' ? 'movie' : 'tv';
-        return `tmdb:${tmdbType}:${strId}`;
-    }
-
-    return strId;
-}
-
-/**
- * LEGACY (rimosso dal ticket 03): costruisce l'URL `/erdb-poster/:file`.
- * Non è più usato da `sanitizeCatalogMeta`.
- */
-function urlPosterComposto(hostUrl, { erdbId, badge, source, tlBadge } = {}) {
-    if (!hostUrl || !erdbId) return null;
-
-    let nomeFile;
-    try {
-        nomeFile = posterFileName({ erdbId, badge: badge || null, source });
-    } catch {
-        return null;
-    }
-
-    const parametri = [];
-    if (source) parametri.push(`fallback=${encodeURIComponent(source)}`);
-    if (badge) parametri.push(`badge=${encodeURIComponent(badge)}`);
-    if (tlBadge) parametri.push(`tlBadge=${encodeURIComponent(tlBadge)}`);
-
-    const query = parametri.length > 0 ? `?${parametri.join('&')}` : '';
-    return `${hostUrl}/erdb-poster/${nomeFile}${query}`;
-}
-
-/**
- * LEGACY (rimosso dal ticket 03): trampolino 302 per `/images/poster/…`.
- */
-function urlPosterDaRottaLegacy(hostUrl, { type, id, episode, tlBadge, source } = {}) {
-    const erdbId = getErdbId({ id, type });
-    if (!erdbId) return null;
-
-    const badge = episode && episode !== '_' ? String(episode) : null;
-    return urlPosterComposto(hostUrl, { erdbId, badge, source: source || null, tlBadge });
 }
 
 /**
@@ -244,10 +166,5 @@ module.exports = {
     sanitizeCatalogMeta,
     formattaNomeIta,
     pulisciNomeBase,
-    SUFFISSO_ITA,
-    // Export legacy mantenuti fino al ticket 03 (eviscerazione ERDB)
-    getErdbId,
-    urlPosterComposto,
-    urlPosterDaRottaLegacy,
-    BADGE_IMG_VERSION
+    SUFFISSO_ITA
 };

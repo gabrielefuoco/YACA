@@ -2,7 +2,6 @@ const fs = require('fs');
 const TmdbDumpStore = require('../../services/tmdb-daemon/tmdbDumpStore');
 const { animeAiringState, animeMappingStore } = require('../anime');
 const itaAnnotations = require('../catalog/itaAnnotations');
-const staticPosters = require('../api/staticPosters');
 
 const MAPPING_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h
 const ITA_MAX_AGE_MS = 36 * 60 * 60 * 1000;     // 36h (timer gira ogni 12h)
@@ -142,23 +141,6 @@ async function getIngestionStatus() {
     } catch (err) {
         checks.itaAnnotations = { status: 'red', error: err.message };
         reasons.push(`ita_annotations: ${err.message}`);
-    }
-
-    // 5. Volume Poster ERDB
-    try {
-        const cacheDir = typeof staticPosters.getCacheDir === 'function' ? staticPosters.getCacheDir() : '/data/erdb-cache';
-        const vol = typeof staticPosters.getStatoVolume === 'function' ? staticPosters.getStatoVolume(cacheDir) : { ok: false };
-        const status = vol?.ok ? 'green' : 'yellow';
-        if (!vol?.ok) reasons.push(`posters: ${vol?.volume?.motivo || 'volume non allineato'}`);
-        checks.posters = {
-            status,
-            ok: Boolean(vol?.ok),
-            motivo: vol?.volume?.motivo || null,
-            statistiche: vol?.statistiche || null
-        };
-    } catch (err) {
-        checks.posters = { status: 'yellow', error: err.message };
-        reasons.push(`posters: ${err.message}`);
     }
 
     const allStatuses = Object.values(checks).map((c) => c.status);

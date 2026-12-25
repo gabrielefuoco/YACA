@@ -5,7 +5,6 @@ import { api } from '@/lib/api';
 
 export function usePresets() {
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [hasGlobalErdb, setHasGlobalErdb] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -14,7 +13,6 @@ export function usePresets() {
       .getPresets()
       .then((data) => {
         setPresets(data.presets ?? []);
-        setHasGlobalErdb(!!data.hasGlobalErdb);
       })
       .catch(() => setError('Errore nel caricamento dei preset'))
       .finally(() => setLoading(false));
@@ -22,5 +20,5 @@ export function usePresets() {
 
   const categories = [...new Set(presets.map((p) => p.category))].filter(Boolean);
 
-  return { presets, hasGlobalErdb, loading, error, categories };
+  return { presets, loading, error, categories };
 }

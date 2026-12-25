@@ -532,7 +532,6 @@ router.get('/preset', (req, res) => {
 
         return res.json({
             presets: presetsWithKind,
-            hasGlobalErdb: Boolean(process.env.ERDB_CONFIG),
             heroCatalogs: getHeroUiGroups()
         });
     } catch (err) {

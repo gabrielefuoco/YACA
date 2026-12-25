@@ -44,7 +44,7 @@ export function SyncLibraryModal({
             Attenzione
           </DialogTitle>
           <DialogDescription className="text-marrow-deep pt-2">
-            Questa operazione sovrascriverà i metadati della tua libreria su Stremio con le versioni arricchite e i badge ERDB. L'azione non è reversibile.
+            Questa operazione sovrascriverà i metadati della tua libreria su Stremio con i metadati aggiornati. L'azione non è reversibile.
           </DialogDescription>
         </DialogHeader>
         

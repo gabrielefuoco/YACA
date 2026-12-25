@@ -94,7 +94,6 @@ router.get('/', async (req, res) => {
             customCatalogs: user.customCatalogs || [],
             apiKeys: safeApiKeys,
             artConfig: user.artConfig || null,
-            hasGlobalErdb: Boolean(process.env.ERDB_CONFIG),
             heroCatalogs: getHeroUiGroups(profileShelves)
         });
     } catch (err) {
