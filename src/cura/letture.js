@@ -12,9 +12,215 @@ const Cura = require('./models/Cura');
 const Istantanea = require('./models/Istantanea');
 const library = require('../library');
 const { risolviProfiloDiAccount } = require('./contesto');
-const { raccoltaSemi, conteggiSemi, chiaveDaMedium } = require('./semi');
+const { raccoltaSemi, conteggiSemi, chiaveDaMedium, eChiaveTipizzata, mediumDaChiave, tmdbIdDaChiave } = require('./semi');
 const { rigaPubblica } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
+const { richiestaNonValida } = require('./errori');
+
+const META_CACHE_TTL_MS = 5 * 60 * 1000;
+const META_CACHE_MAX = 2000;
+const BATCH_DETTAGLI_MAX = 100;
+
+let cacheMetaIdentita = null;
+const cacheMetaSemi = new Map();
+
+function svuotaCacheMetaSemi() {
+    cacheMetaSemi.clear();
+    cacheMetaIdentita = null;
+}
+
+function caricaIndice() {
+    try {
+        const indice = require('../indice');
+        return indice && typeof indice.getById === 'function' ? indice : null;
+    } catch (_err) {
+        return null;
+    }
+}
+
+function parseGeneri(riga) {
+    const raw = riga?.genres ?? riga?.genre_names ?? riga?.genre;
+    if (!raw) return [];
+    let elenco = [];
+    if (Array.isArray(raw)) {
+        elenco = raw;
+    } else if (typeof raw === 'string') {
+        const s = raw.trim();
+        if (!s) return [];
+        if (s.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(s);
+                elenco = Array.isArray(parsed) ? parsed : [];
+            } catch (_err) {
+                elenco = s.split(',');
+            }
+        } else {
+            elenco = s.split(',');
+        }
+    }
+    return elenco
+        .map(g => {
+            if (typeof g === 'string') return g.trim();
+            if (g && typeof g === 'object' && typeof g.name === 'string') return g.name.trim();
+            return '';
+        })
+        .filter(Boolean);
+}
+
+function parseAnno(riga) {
+    const raw = riga?.year ?? riga?.release_date ?? riga?.first_air_date;
+    if (raw === null || raw === undefined || raw === '') return null;
+    const match = /^(\d{4})/.exec(String(raw).trim());
+    return match ? Number(match[1]) : null;
+}
+
+function parseVoto(riga) {
+    const raw = riga?.vote_average ?? riga?.voteAverage;
+    if (raw === null || raw === undefined || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.round(n * 10) / 10;
+}
+
+function parseAnime(riga, generi) {
+    if (typeof riga?.is_anime === 'boolean') return riga.is_anime;
+    if (typeof riga?.is_anime === 'number') return riga.is_anime === 1;
+    if (typeof riga?.anime === 'boolean') return riga.anime;
+    const lang = String(riga?.original_language || riga?.originalLanguage || '').toLowerCase();
+    const haAnimazione = generi.some(g => g.toLowerCase() === 'animation' || g.toLowerCase() === 'animazione');
+    if (lang === 'ja' && haAnimazione) return true;
+    return false;
+}
+
+function estraiMetaSeme(riga) {
+    if (!riga || typeof riga !== 'object') {
+        return { titolo: null, generi: [], anno: null, voto: null, anime: false, trovato: false };
+    }
+    const generi = parseGeneri(riga);
+    return {
+        titolo: riga.title || riga.name || riga.original_title || riga.original_name || null,
+        generi,
+        anno: parseAnno(riga),
+        voto: parseVoto(riga),
+        anime: parseAnime(riga, generi),
+        trovato: true
+    };
+}
+
+/**
+ * Legge in batch i metadati Tier 1 (da indice DuckDB, nessuna chiamata TMDB) con cache in
+ * memoria (TTL 5 min, max 2000 chiavi, invalidata se cambia `indice.identita()`).
+ *
+ * @param {Iterable<string>} chiavi chiavi canoniche `movie:<id>` / `tv:<id>`
+ * @returns {Promise<Map<string, {titolo: string|null, generi: string[], anno: number|null, voto: number|null, anime: boolean, trovato: boolean}>>}
+ */
+async function leggiMetaSemiBatch(chiavi) {
+    const indice = caricaIndice();
+    const identitaCorrente = (indice && typeof indice.identita === 'function')
+        ? JSON.stringify(indice.identita() || null)
+        : null;
+    if (identitaCorrente !== cacheMetaIdentita) {
+        cacheMetaSemi.clear();
+        cacheMetaIdentita = identitaCorrente;
+    }
+
+    const uniche = [...new Set([...(chiavi || [])].filter(eChiaveTipizzata))];
+    const risultato = new Map();
+    const adesso = Date.now();
+    const mancanti = [];
+
+    for (const chiave of uniche) {
+        const cached = cacheMetaSemi.get(chiave);
+        if (cached && adesso - cached.ts < META_CACHE_TTL_MS) {
+            risultato.set(chiave, cached.meta);
+        } else {
+            mancanti.push(chiave);
+        }
+    }
+
+    if (mancanti.length > 0 && indice) {
+        await Promise.all(mancanti.map(async chiave => {
+            const tmdbId = tmdbIdDaChiave(chiave);
+            const tipoIndice = chiave.startsWith('tv:') ? 'tv' : 'movie';
+            let meta;
+            try {
+                const riga = await indice.getById(tmdbId, tipoIndice);
+                meta = estraiMetaSeme(riga);
+            } catch (_err) {
+                meta = estraiMetaSeme(null);
+            }
+            if (cacheMetaSemi.size >= META_CACHE_MAX) {
+                const primaChiave = cacheMetaSemi.keys().next().value;
+                if (primaChiave !== undefined) cacheMetaSemi.delete(primaChiave);
+            }
+            cacheMetaSemi.set(chiave, { meta, ts: Date.now() });
+            risultato.set(chiave, meta);
+        }));
+    } else if (mancanti.length > 0) {
+        for (const chiave of mancanti) {
+            risultato.set(chiave, estraiMetaSeme(null));
+        }
+    }
+
+    return risultato;
+}
+
+async function leggiIgnoratiArricchiti({ userId, profilo }) {
+    if (typeof library.leggiRegoleSemi !== 'function') return [];
+    let regole;
+    try {
+        regole = await library.leggiRegoleSemi({ userId, profileId: profilo?.id });
+    } catch (_err) {
+        return [];
+    }
+    const ignorati = Array.isArray(regole?.ignorati) ? regole.ignorati : [];
+    if (ignorati.length === 0) return [];
+    const metaMappa = await leggiMetaSemiBatch(ignorati.map(i => i.chiave));
+    return ignorati.map(item => {
+        const meta = metaMappa.get(item.chiave);
+        return {
+            chiave: item.chiave,
+            titolo: meta?.titolo || null,
+            motivo: item.motivo || null,
+            il: item.il || null
+        };
+    });
+}
+
+/**
+ * POST /api/agent/v1/semi/dettagli — lookup batch di metadati Tier 1 (max 100 chiavi).
+ */
+async function leggiDettagliSemi({ chiavi } = {}) {
+    if (!Array.isArray(chiavi)) {
+        throw richiestaNonValida('chiavi deve essere un array di stringhe (movie:<id> o tv:<id>).');
+    }
+    if (chiavi.length > BATCH_DETTAGLI_MAX) {
+        throw richiestaNonValida(`Massimo ${BATCH_DETTAGLI_MAX} chiavi per richiesta.`);
+    }
+    const normalizzate = [];
+    for (const raw of chiavi) {
+        if (!eChiaveTipizzata(raw)) {
+            throw richiestaNonValida(`Chiave non valida: ${raw}. Formato atteso movie:<id> o tv:<id>.`);
+        }
+        normalizzate.push(raw);
+    }
+    const metaMappa = await leggiMetaSemiBatch(normalizzate);
+    const dettagli = normalizzate.map(chiave => {
+        const meta = metaMappa.get(chiave) || estraiMetaSeme(null);
+        return {
+            chiave,
+            tmdbId: tmdbIdDaChiave(chiave),
+            medium: mediumDaChiave(chiave),
+            titolo: meta.titolo,
+            generi: meta.generi,
+            anno: meta.anno,
+            voto: meta.voto,
+            anime: meta.anime,
+            trovato: meta.trovato
+        };
+    });
+    return { dettagli };
+}
 
 async function leggiViva(owner, profilo) {
     return Istantanea.findOne({ owner, profilo, viva: true }).lean();
@@ -77,7 +283,10 @@ async function leggiStato({ userId, profileId } = {}) {
     ]);
     const ultima = tutte[0] || null;
 
-    const mappaSemi = await raccoltaSemi({ userId, profilo });
+    const [mappaSemi, ignorati] = await Promise.all([
+        raccoltaSemi({ userId, profilo }),
+        leggiIgnoratiArricchiti({ userId, profilo })
+    ]);
     const conteggi = conteggiSemi(mappaSemi);
 
     const righeVive = Array.isArray(viva?.righe) ? viva.righe : [];
@@ -117,6 +326,7 @@ async function leggiStato({ userId, profileId } = {}) {
             attivo: Boolean(profilo.attivo)
         },
         semi: conteggi,
+        ignorati,
         righe,
         cura: {
             versione: Number(curaDoc?.versione) || 0,
@@ -130,21 +340,17 @@ async function leggiStato({ userId, profileId } = {}) {
 
 /**
  * GET /seeds — i semi del profilo con peso, data e provenienza (`agent` | `stremio` |
- * `manuale`), dal segnale più forte; il titolo si legge dall'indice esistente. L'elenco dei
- * membri serve all'agente che deve decidere quali semi mettere in una riga — e la sorgente
- * gli dice quali di questi semi li ha scritti lui (ticket 22).
+ * `manuale`), dal segnale più forte; il titolo (e con `dettagli=1` anche `generi`, `anno`,
+ * `voto`, `anime`) si legge dall'indice esistente tramite cache in memoria.
+ * Espone anche `ignorati: [{ chiave, titolo?, motivo?, il }]`.
  */
-async function leggiSemi({ userId, profileId } = {}) {
+async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const viva = await leggiViva(userId, profilo.id);
-    const mappaSemi = await raccoltaSemi({ userId, profilo });
-
-    let indice = null;
-    try {
-        indice = require('../indice');
-    } catch (_err) {
-        indice = null;
-    }
+    const [viva, mappaSemi, ignorati] = await Promise.all([
+        leggiViva(userId, profilo.id),
+        raccoltaSemi({ userId, profilo }),
+        leggiIgnoratiArricchiti({ userId, profilo })
+    ]);
 
     const voci = [...mappaSemi.values()].sort((a, b) => {
         const forza = (library.PRECEDENZA_SEGNALE[b.tipo] ?? 0) - (library.PRECEDENZA_SEGNALE[a.tipo] ?? 0);
@@ -153,45 +359,78 @@ async function leggiSemi({ userId, profileId } = {}) {
         return (b.at || 0) - (a.at || 0);
     });
 
-    const semi = await Promise.all(voci.map(async voce => {
-        let titolo = null;
-        if (indice && typeof indice.getById === 'function') {
-            try {
-                const riga = await indice.getById(voce.tmdbId, voce.medium === 'series' ? 'tv' : 'movie');
-                titolo = riga?.title || riga?.name || riga?.original_title || riga?.original_name || null;
-            } catch (_err) {
-                titolo = null;
-            }
-        }
-        return {
+    const chiavi = voci.map(voce => voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId));
+    const metaMappa = await leggiMetaSemiBatch(chiavi);
+
+    const semi = voci.map((voce, idx) => {
+        const chiave = chiavi[idx];
+        const meta = metaMappa.get(chiave) || estraiMetaSeme(null);
+        const base = {
             tmdbId: voce.tmdbId,
             medium: voce.medium,
-            chiave: voce.chiave || chiaveDaMedium(voce.medium, voce.tmdbId),
-            titolo,
+            chiave,
+            titolo: meta.titolo,
             tipo: voce.tipo,
             sorgente: voce.sorgente,
             peso: Math.round(Number(voce.peso) * 10000) / 10000,
             at: voce.at ? isoData(voce.at) : null
         };
-    }));
+        if (dettagli) {
+            base.generi = meta.generi;
+            base.anno = meta.anno;
+            base.voto = meta.voto;
+            base.anime = meta.anime;
+        }
+        return base;
+    });
 
     return {
         versioni: versioniDi({ living: viva }),
-        semi
+        semi,
+        ignorati
     };
 }
 
 /**
  * GET /rows — le righe dell'istantanea viva con i titoli dentro, nell'ordine dato.
  * Senza istantanea viva: lista vuota, nessun errore.
+ * Con `dettagli=1`, aggiunge `semiDettagli` su ogni riga usando la cache condivisa
+ * (così un seme presente in più righe si legge dall'indice una volta sola).
  */
-async function leggiRighe({ userId, profileId } = {}) {
+async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
     const viva = await leggiViva(userId, profilo.id);
     const righe = (Array.isArray(viva?.righe) ? viva.righe : [])
         .slice()
         .sort((a, b) => (Number(a.ordine) || 0) - (Number(b.ordine) || 0))
         .map(rigaPubblica);
+
+    if (dettagli && righe.length > 0) {
+        const tutteChiavi = [];
+        for (const riga of righe) {
+            for (const chiave of (Array.isArray(riga.semiChiavi) ? riga.semiChiavi : [])) {
+                tutteChiavi.push(chiave);
+            }
+        }
+        const metaMappa = await leggiMetaSemiBatch(tutteChiavi);
+        for (const riga of righe) {
+            const chiaviRiga = Array.isArray(riga.semiChiavi) ? riga.semiChiavi : [];
+            riga.semiDettagli = chiaviRiga.map(chiave => {
+                const meta = metaMappa.get(chiave) || estraiMetaSeme(null);
+                return {
+                    chiave,
+                    tmdbId: tmdbIdDaChiave(chiave),
+                    medium: mediumDaChiave(chiave),
+                    titolo: meta.titolo,
+                    generi: meta.generi,
+                    anno: meta.anno,
+                    voto: meta.voto,
+                    anime: meta.anime
+                };
+            });
+        }
+    }
+
     return {
         versioni: versioniDi({ living: viva }),
         righe
@@ -202,5 +441,9 @@ module.exports = {
     leggiStato,
     leggiSemi,
     leggiRighe,
-    contaSegnaliDopo
+    leggiDettagliSemi,
+    leggiMetaSemiBatch,
+    svuotaCacheMetaSemi,
+    contaSegnaliDopo,
+    BATCH_DETTAGLI_MAX
 };

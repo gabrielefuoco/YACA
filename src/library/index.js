@@ -176,6 +176,10 @@ module.exports = {
     ErroreSegnale: segnali.ErroreSegnale,
     scriviSegnaleAgente: segnali.scriviSegnaleAgente,
     rimuoviSegnaleAgente: segnali.rimuoviSegnaleAgente,
+    leggiRegoleSemi: segnali.leggiRegoleSemi,
+    ignoraSeme: segnali.ignoraSeme,
+    rimuoviIgnoraSeme: segnali.rimuoviIgnoraSeme,
+    overrideSeme: segnali.overrideSeme,
 
     // Estrazione fatti Trakt e sincronizzazione raccomandazioni (Ticket 41 - Fetta 1)
     safeTraktFetchDetailed: (...args) => traktFetchers.safeTraktFetchDetailed(...args),

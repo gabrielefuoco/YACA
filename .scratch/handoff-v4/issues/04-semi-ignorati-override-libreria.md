@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -41,3 +41,16 @@ resta e conta). E `GET /api/profilo/libreria` restituisce `itemId` in formati mi
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva su db prova con `tv:12477`/`movie:12477`.
+
+## Esito
+
+Implementato sul branch `activity/v4-semi-my2whpmn`:
+- Nuovo modello `src/library/models/ProfileSeedRule.js` (collezione per profilo `owner` + `context`, `kind: 'ignora' | 'override'`, indice unico su `{owner, context, kind, chiave}`), così la cronologia raw (`WatchHistory`) resta intatta e reversibile.
+- `src/library/signals.js` (riesportato in `src/library/index.js`): `leggiRegoleSemi`, `ignoraSeme`, `rimuoviIgnoraSeme`, `overrideSeme`.
+- `src/api/agent/index.js`: `POST /api/agent/v1/signals/ignora`, `DELETE /api/agent/v1/signals/ignora?chiave=&profileId=`, `POST /api/agent/v1/signals/override` (`{ da, a }` oppure `{ chiave, medium }`).
+- `src/cura/semi.js`: `raccoltaSemi` applica prima gli override e poi esclude gli ignorati, quindi l'effetto copre `/seeds`, `/state`, righe e motore (`POST /compile`).
+- `src/cura/letture.js`: `GET /seeds` e `GET /state` espongono `ignorati: [{ chiave, titolo, motivo, il }]`.
+- `src/api/profilo.js`: `GET /api/profilo/libreria` normalizza `itemId` canonico (`movie:<id>`/`tv:<id>`) con `tmdbId`, `medium`, `fonte` (`stremio`|`yaca`), `rawItemId` (se diverso) e `risoluzione: { ok, motivo? }` (`doppio-prefisso`, `kitsu-senza-mappa`, `imdb-non-mappato`, `id-non-risolto`, `tipo-incoerente`).
+- Fix ingest Stremio: `LibrarySyncService.classifySyncItemType` non sovrascrive più `type: 'movie'` con `'anime'` (impedendo che *La tomba delle lucciole* `movie:12477` diventi `tv:12477` *Fourth Reading* via `toSeedMediaType('anime')`); `identity.normalizeLibraryId` collassa i doppi prefissi `tmdb:(movie|tv|series):<id>`; `ProfileBuilder.syncStremioData` estrae sia `type` sia `tmdbId` dai doppi prefissi.
+- Test nuovi in `tests/v4SemiIgnoraOverrideLibreria.test.js`; aggiornate in `tests/curaModulo.test.js` le 2 asserzioni sulle chiavi esatte di `/state` e `/seeds` per includere `ignorati`.
+

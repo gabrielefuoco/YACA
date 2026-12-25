@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -30,3 +30,15 @@ Per l'audit semantico l'agente ha fatto ~53 chiamate `dettaglio_titolo` (una per
 ## Come si verifica
 
 `npx jest` verde + test nuovi; prova viva.
+
+## Esito
+
+Implementato sul branch `activity/v4-semi-my2whpmn`:
+- Cache in memoria TTL 5 min (max 2000 chiavi, invalidata su cambio `indice.identita()`) in `src/cura/letture.js` (`leggiMetaSemiBatch`, `svuotaCacheMetaSemi`), basata solo sull'indice locale (`indice.getById`), zero chiamate TMDB.
+- Forma scelta (retrocompatibile, per ticket 08):
+  - `GET /api/agent/v1/seeds` senza parametro invariato; con `?dettagli=1` (o `?arricchisci=semi`) ogni seme include `generi`, `anno`, `voto`, `anime`.
+  - `GET /api/agent/v1/rows` senza parametro invariato; con `?dettagli=1` (o `?arricchisci=semi`) ogni riga include `semiDettagli: [{ chiave, tmdbId, medium, titolo, generi, anno, voto, anime }]` con lookup deduplicati in cache tra righe.
+  - Nuovo endpoint batch `POST /api/agent/v1/semi/dettagli { chiavi: [...] }` (max 100 chiavi canoniche `movie:<id>`/`tv:<id>`), risposta `{ dettagli: [{ chiave, tmdbId, medium, titolo, generi, anno, voto, anime, trovato }] }`.
+- Esportati `leggiDettagliSemi`, `leggiMetaSemiBatch`, `svuotaCacheMetaSemi` da `src/cura/index.js`.
+- Test nuovi in `tests/v4MetadatiSemiLetture.test.js`.
+

@@ -662,7 +662,7 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
         const stato = await richiesta('GET', '/api/agent/v1/state');
         expect(stato.status).toBe(200);
         expect(Object.keys(stato.body).sort()).toEqual([
-            'compilata', 'cura', 'profilo', 'righe', 'segnaliDopo', 'semi', 'versioni'
+            'compilata', 'cura', 'ignorati', 'profilo', 'righe', 'segnaliDopo', 'semi', 'versioni'
         ]);
         expect(stato.body.versioni).toEqual({ artefatto: 'art-1', ricetta: 'ric-1', istantanea: idSnap });
         expect(stato.body.profilo).toEqual({ id: 'p_a', nome: 'Casa', tipo: 'generale', attivo: true });
@@ -693,7 +693,7 @@ describe('Ticket 21 — /state, /seeds, /rows: forma esatta e nessuna chiamata a
     test('/seeds porta peso, data e sorgente dalla porta della libreria e il titolo dall\'indice', async () => {
         const res = await richiesta('GET', '/api/agent/v1/seeds?profileId=p_a');
         expect(res.status).toBe(200);
-        expect(Object.keys(res.body).sort()).toEqual(['semi', 'versioni']);
+        expect(Object.keys(res.body).sort()).toEqual(['ignorati', 'semi', 'versioni']);
         // Dal segnale più forte: loved (603) prima di liked (13), poi watched (1399).
         expect(res.body.semi.map(s => s.tmdbId)).toEqual([603, 13, 1399]);
         expect(res.body.semi[0]).toEqual({
