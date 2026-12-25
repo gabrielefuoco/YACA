@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by:
 
@@ -36,3 +36,14 @@ spenta non entra nel manifest del profilo. Specifica: [`../handoff-v5.md`](../ha
 - Nessun `docs/` (ticket 06). Non toccare `src/library/`, `services/graph/`.
 - Non cambiare il contratto delle anteprime esistenti (preset, prompt, filters, catalogo di
   profilo acceso): stessi campi di oggi, più `anime` e `spenta`.
+
+## Esito
+
+- `POST /api/configurazione/anteprima` accetta anche `rowId` oltre a `id`.
+- Se `id`/`rowId` corrisponde a una riga dell'istantanea viva (non nel manifest perché spenta) o a un catalogo manuale disattivato (`enabled: false` / `disabled: true` / `attivo: false`):
+  - valida `type` come oggi (`400 richiesta_non_valida` se incoerente);
+  - se la riga/catalogo ha titoli salvati: `200` con `spenta: true` al top level e card dai titoli salvati (cap `PREVIEW_CAP = 20`), arricchite tramite `leggiMetaSemiBatch` (zero chiamate TMDB) e con `anime: boolean` su ogni card;
+  - se la riga/catalogo è spenta senza titoli salvati: errore strutturato **`409 riga_spenta`** (non `404 non_trovato`) con messaggio azionabile.
+- `src/catalog/previewContract.js` (`formatPreviewResponse`): aggiunge `anime: boolean` su ogni card e `spenta: true` al top level solo quando richiesta.
+- `GET /api/agent/v1/rows`: ogni riga espone `anteprimabile: boolean` (`Array.isArray(titoli) && titoli.length > 0`).
+- Test in `tests/v5RigheEAnteprima.test.js`.

@@ -470,7 +470,8 @@ describe('Ticket 01 — lineage del cluster motore e diff righeMotore', () => {
             aggiunte: [{ rowId: 'm_4', nome: 'Quattro' }],
             rimosse: [{ rowId: 'm_3', nome: 'Tre' }],
             riattivate: [{ rowId: 'm_1', nome: 'Uno' }],
-            spente: [{ rowId: 'm_2', nome: 'Due' }]
+            spente: [{ rowId: 'm_2', nome: 'Due' }],
+            nascoste: []
         });
         expect(diff.righeCambiate).toEqual([]);
     });
