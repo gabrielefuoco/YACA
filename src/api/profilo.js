@@ -13,14 +13,24 @@ const { getHeroUiGroups } = require('../catalog/registry');
 const {
     leggiLibreria,
     trovaItemLibreria,
+    trovaItemLibreriaCanonico,
     salvaItemLibreria,
     applyDuplicateMarks,
     previewWatchedLibrary,
     removeWatchedLibrary,
     salvaOrdineLibreria,
     LibraryConverterService,
-    LibrarySyncService
+    LibrarySyncService,
+    leggiRegoleSemi,
+    ignoraSeme,
+    overrideSeme,
+    ErroreSegnale
 } = require('../library');
+const {
+    normalizzaVoceLibreria,
+    applicaOverrideLibreria,
+    arricchisciConTipoIncoerente
+} = require('../library/diagnostica');
 const { syncAllStremioData, updateStremioAddonCollection } = require('../stremio');
 const { hybridRecommendationsCache } = require('../cache/cacheInstances');
 
@@ -318,76 +328,44 @@ router.post('/cataloghi/ordine', async (req, res) => {
 });
 
 /**
- * Normalizza un elemento di libreria con `itemId` canonico (`movie:<id>`/`tv:<id>`),
- * `tmdbId`, `medium`, `fonte` (`stremio`|`yaca`) e diagnostica `risoluzione: { ok, motivo? }`
- * (ticket 04 handoff-v4).
+ * Verifica che il `profileId` richiesto appartenga all'account autenticato.
+ * Se omesso, restituisce il profilo attivo (o `null` se non determinabile).
+ * Se specificato e assente dall'account, restituisce `{ errore: true }` così la rotta risponde 404.
  */
-function normalizzaVoceLibreria(item, rawEffectiveId) {
-    const raw = String(rawEffectiveId || '').trim();
-    const doppioMatch = /^tmdb:\s*(movie|tv|series):\s*(\d+)$/i.exec(raw);
-    const tmdbMatch = /^tmdb:\s*(\d+)$/i.exec(raw);
-    const canonicoMatch = /^(movie|tv):(\d+)$/i.exec(raw);
-    const numericoMatch = /^(\d+)$/.exec(raw);
+async function validaProfiloRichiesto(userId, rawProfileId, addonConfig = null) {
+    const chiesto = rawProfileId === undefined || rawProfileId === null ? '' : String(rawProfileId).trim();
+    const profileMod = require('../profile');
+    let profili = [];
+    if (typeof profileMod.profiliDi === 'function') {
+        try {
+            profili = await profileMod.profiliDi(userId);
+        } catch (_err) {
+            profili = [];
+        }
+    }
+    if ((!Array.isArray(profili) || profili.length === 0) && Array.isArray(addonConfig?.profiles)) {
+        profili = addonConfig.profiles.map(p => ({ ...p, id: p.id || p._id?.toString() }));
+    }
+    const elenco = (Array.isArray(profili) ? profili : []).filter(p => p && p.id !== undefined && p.id !== null);
 
-    const tmdbIdRaw = item.tmdbId !== undefined && item.tmdbId !== null && item.tmdbId !== ''
-        ? Number(item.tmdbId)
-        : (doppioMatch ? Number(doppioMatch[2])
-            : (tmdbMatch ? Number(tmdbMatch[1])
-                : (canonicoMatch ? Number(canonicoMatch[2])
-                    : (numericoMatch ? Number(numericoMatch[1]) : null))));
-    const tmdbId = Number.isInteger(tmdbIdRaw) && tmdbIdRaw > 0 ? tmdbIdRaw : null;
-
-    const rawType = String(item.type || '').trim().toLowerCase();
-    let medium = null;
-    if (doppioMatch) {
-        medium = doppioMatch[1].toLowerCase() === 'movie' ? 'movie' : 'tv';
-    } else if (canonicoMatch) {
-        medium = canonicoMatch[1].toLowerCase();
-    } else if (rawType === 'movie') {
-        medium = 'movie';
-    } else if (rawType === 'tv' || rawType === 'series') {
-        medium = 'tv';
-    } else if (rawType === 'anime') {
-        medium = 'tv';
+    if (chiesto) {
+        const trovato = elenco.find(p => String(p.id) === chiesto);
+        return trovato ? { profileId: String(trovato.id), errore: false } : { profileId: null, errore: true };
     }
 
-    const fonte = (item.source === 'yaca' || /^yaca-/i.test(raw)) ? 'yaca' : 'stremio';
-    const itemIdCanonico = (tmdbId && medium) ? `${medium}:${tmdbId}` : raw;
-
-    let risoluzione = { ok: true };
-    if (doppioMatch) {
-        risoluzione = { ok: false, motivo: 'doppio-prefisso' };
-    } else if (!tmdbId) {
-        const motivo = /^kitsu:/i.test(raw) ? 'kitsu-senza-mappa'
-            : /^tt\d+/i.test(raw) ? 'imdb-non-mappato'
-            : 'id-non-risolto';
-        risoluzione = { ok: false, motivo };
+    if (typeof profileMod.risolviProfiloAttivo === 'function') {
+        const attivo = profileMod.risolviProfiloAttivo({ addonConfig: addonConfig || undefined, profiles: elenco });
+        if (attivo) return { profileId: String(attivo), errore: false };
     }
-
-    // Tipo incoerente (es. genere News su un titolo marcato film o anime):
-    const rawGenres = item.genres || item.genre;
-    const generiTesto = Array.isArray(rawGenres)
-        ? rawGenres.map(g => (typeof g === 'string' ? g : (g?.name || ''))).join(',').toLowerCase()
-        : String(rawGenres || '').toLowerCase();
-    if (risoluzione.ok && (rawType === 'movie' || rawType === 'anime') && /\bnews\b/.test(generiTesto)) {
-        risoluzione = { ok: false, motivo: 'tipo-incoerente' };
-    }
-
-    return {
-        ...item,
-        _id: itemIdCanonico,
-        itemId: itemIdCanonico,
-        ...(itemIdCanonico !== raw ? { rawItemId: raw } : {}),
-        tmdbId,
-        medium,
-        fonte,
-        risoluzione
-    };
+    return { profileId: elenco[0] ? String(elenco[0].id) : null, errore: false };
 }
 
 /**
  * GET /api/profilo/libreria
  * Restituisce i titoli presenti nella libreria dell'utente con itemId canonico e diagnostica.
+ *
+ * Nota su `ignora_seme`: un item ignorato come seme resta visibile in libreria (si esclude
+ * solo dai gusti); `risoluzioniSospette` in `GET /api/agent/v1/state` lo cita comunque.
  */
 router.get('/libreria', async (req, res) => {
     try {
@@ -396,12 +374,27 @@ router.get('/libreria', async (req, res) => {
             return erroreDominio(res, 404, 'non_trovato', 'Account utente non trovato.');
         }
 
+        const chiesto = req.query?.profileId;
+        let profileId = null;
+        if (chiesto !== undefined && chiesto !== null && String(chiesto).trim() !== '') {
+            const addonConfig = await documentoAddon(account.addonUuid);
+            const esitoProfilo = await validaProfiloRichiesto(req.utenteId, chiesto, addonConfig);
+            if (esitoProfilo.errore) {
+                return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+            }
+            profileId = esitoProfilo.profileId;
+        } else {
+            const addonConfig = await documentoAddon(account.addonUuid).catch(() => null);
+            const esitoProfilo = await validaProfiloRichiesto(req.utenteId, null, addonConfig);
+            profileId = esitoProfilo.profileId;
+        }
+
         // I poster su host ritirati si correggono con `scripts/migra-host-poster.js` e ai
         // sync della libreria: riscriverli qui era una migrazione pagata a ogni lettura.
         const items = await leggiLibreria({ addonUuid: account.addonUuid });
 
         const seen = new Set();
-        const mappedItems = [];
+        let mappedItems = [];
 
         for (const item of items) {
             const effectiveId = String(item.itemId || item._id).trim();
@@ -411,32 +404,14 @@ router.get('/libreria', async (req, res) => {
             mappedItems.push(normalizzaVoceLibreria(item, effectiveId));
         }
 
+        if (profileId && typeof leggiRegoleSemi === 'function') {
+            const regole = await leggiRegoleSemi({ userId: req.utenteId, profileId });
+            mappedItems = applicaOverrideLibreria(mappedItems, regole?.overrides);
+        }
+
         // Verifica tipo incoerente sull'indice locale (es. `tv:12477` genere News quando esiste
         // `movie:12477` — *La tomba delle lucciole* risolto come *Fourth Reading*).
-        let indice = null;
-        try {
-            indice = require('../indice');
-        } catch (_err) {
-            indice = null;
-        }
-        if (indice && typeof indice.getById === 'function') {
-            await Promise.all(mappedItems.map(async voce => {
-                if (!voce.risoluzione.ok || !voce.tmdbId || voce.medium !== 'tv') return;
-                try {
-                    const rigaTv = await indice.getById(voce.tmdbId, 'tv');
-                    const generiTv = rigaTv?.genres || rigaTv?.genre_names || '';
-                    const testoGeneri = Array.isArray(generiTv)
-                        ? generiTv.map(g => (typeof g === 'string' ? g : (g?.name || ''))).join(',').toLowerCase()
-                        : String(generiTv || '').toLowerCase();
-                    if (/\bnews\b/.test(testoGeneri)) {
-                        const rigaFilm = await indice.getById(voce.tmdbId, 'movie');
-                        if (rigaFilm) {
-                            voce.risoluzione = { ok: false, motivo: 'tipo-incoerente' };
-                        }
-                    }
-                } catch (_err) {}
-            }));
-        }
+        await arricchisciConTipoIncoerente(mappedItems);
 
         return res.json(mappedItems);
     } catch (err) {
@@ -527,8 +502,93 @@ router.post('/libreria', async (req, res) => {
 });
 
 /**
+ * POST /api/profilo/libreria/:itemId/override
+ * Corregge la risoluzione di un item di libreria per profilo salvando una regola
+ * `ProfileSeedRule` (`kind: 'override'`), senza perdere il fatto originale di Stremio.
+ *
+ * Accetta sia la sessione cookie (pannello) sia il Bearer dell'agente (`richiedeSessione`).
+ * Body: { profileId?, medium?, tmdbId?, a?, motivo? }
+ */
+router.post('/libreria/:itemId/override', async (req, res) => {
+    const rawParam = String(req.params.itemId || '').trim();
+    if (!rawParam) {
+        return erroreDominio(res, 400, 'richiesta_non_valida', 'Identificatore elemento mancante.');
+    }
+
+    try {
+        const account = await accountDi(req.utenteId);
+        if (!account?.addonUuid) {
+            return erroreDominio(res, 404, 'non_trovato', 'Account utente non trovato.');
+        }
+
+        const corpo = req.body || {};
+        const addonConfig = await documentoAddon(account.addonUuid).catch(() => null);
+        const esitoProfilo = await validaProfiloRichiesto(
+            req.utenteId,
+            corpo.profileId !== undefined ? corpo.profileId : req.query?.profileId,
+            addonConfig
+        );
+        if (esitoProfilo.errore || !esitoProfilo.profileId) {
+            return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+        }
+
+        // Risolve la chiave canonica `da`: prima cerca l'item in libreria (supportando anche
+        // `movie:<id>`/`tv:<id>`), altrimenti interpreta il parametro `:itemId` se già canonico.
+        let item = null;
+        try {
+            item = await trovaItemLibreriaCanonico({ addonUuid: account.addonUuid, itemId: rawParam });
+        } catch (_err) {
+            item = null;
+        }
+        const voceNorm = item ? normalizzaVoceLibreria(item, item.itemId || item._id || rawParam) : null;
+        const da = (voceNorm && voceNorm.tmdbId && voceNorm.medium)
+            ? voceNorm.itemId
+            : rawParam;
+
+        let a = corpo.a;
+        let mediumDest = corpo.medium;
+        if (!a && corpo.tmdbId !== undefined && corpo.tmdbId !== null && corpo.tmdbId !== '') {
+            const numDest = Number(corpo.tmdbId);
+            if (!Number.isInteger(numDest) || numDest <= 0) {
+                return erroreDominio(res, 400, 'richiesta_non_valida', 'tmdbId non valido: serve un intero positivo.');
+            }
+            const mNorm = mediumDest !== undefined && mediumDest !== null && mediumDest !== ''
+                ? (String(mediumDest).trim().toLowerCase() === 'movie' ? 'movie'
+                    : (['tv', 'series'].includes(String(mediumDest).trim().toLowerCase()) ? 'tv' : null))
+                : (voceNorm?.medium || (String(da).startsWith('tv:') ? 'tv' : 'movie'));
+            if (!mNorm) {
+                return erroreDominio(res, 400, 'richiesta_non_valida', 'medium non valido: ammessi movie, series.');
+            }
+            a = `${mNorm}:${numDest}`;
+            mediumDest = undefined;
+        }
+
+        const esito = await overrideSeme({
+            userId: req.utenteId,
+            profileId: esitoProfilo.profileId,
+            da,
+            a,
+            medium: mediumDest,
+            motivo: corpo.motivo
+        });
+
+        return res.json({ success: true, ...esito });
+    } catch (err) {
+        if ((err instanceof ErroreSegnale || err?.name === 'ErroreSegnale') && err.code) {
+            return erroreDominio(res, err.status || 400, err.code, err.message);
+        }
+        console.error('[ProfiloAPI] Errore override item libreria:', err.message);
+        return erroreDominio(res, 500, 'non_disponibile', 'Impossibile registrare l\'override.');
+    }
+});
+
+/**
  * DELETE /api/profilo/libreria/:itemId
- * Rimuove un titolo dalla libreria (soft-delete).
+ * Rimuove un titolo dalla libreria (soft-delete) e, quando l'identità canonica è nota,
+ * lo esclude anche come seme per il profilo (`ignoraSeme`), così anche gli item visti
+ * spariscono da `/seeds` e `/state` oltre che da `/api/profilo/libreria`.
+ *
+ * Accetta sia la sessione cookie (pannello) sia il Bearer dell'agente (`richiedeSessione`).
  */
 router.delete('/libreria/:itemId', async (req, res) => {
     const { itemId } = req.params;
@@ -542,15 +602,29 @@ router.delete('/libreria/:itemId', async (req, res) => {
             return erroreDominio(res, 404, 'non_trovato', 'Account utente non trovato.');
         }
 
-        const item = await trovaItemLibreria({
+        const profileIdRaw = req.query?.profileId !== undefined ? req.query.profileId : req.body?.profileId;
+        const addonConfig = await documentoAddon(account.addonUuid).catch(() => null);
+        const esitoProfilo = await validaProfiloRichiesto(req.utenteId, profileIdRaw, addonConfig);
+        if (esitoProfilo.errore) {
+            return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+        }
+
+        const item = await trovaItemLibreriaCanonico({
             addonUuid: account.addonUuid,
             itemId
         });
 
+        let chiaveEsclusa = null;
         if (item) {
+            const voceNorm = normalizzaVoceLibreria(item, item.itemId || item._id || itemId);
+            if (voceNorm.tmdbId && voceNorm.medium) {
+                chiaveEsclusa = voceNorm.itemId;
+            }
             item.removed = true;
             item._mtime = new Date();
-            await item.save();
+            if (typeof item.save === 'function') {
+                await item.save();
+            }
 
             if (account.apiKeys?.stremio) {
                 const { stremioClient } = require('../stremio');
@@ -564,9 +638,25 @@ router.delete('/libreria/:itemId', async (req, res) => {
                     }]
                 }).catch(e => console.warn('[ProfiloAPI] Stremio datastorePut warning:', e.message));
             }
+        } else if (/^(movie|tv):[1-9]\d*$/i.test(String(itemId).trim())) {
+            chiaveEsclusa = String(itemId).trim().toLowerCase();
         }
 
-        return res.json({ success: true });
+        // `visioniDaItemsLibreria` mantiene intenzionalmente le visioni anche se `removed: true`:
+        // registrare la regola `ignora` per il profilo garantisce che l'item rimosso esca anche
+        // da `/seeds` e `/state`, mantenendo intatta la cronologia raw.
+        if (chiaveEsclusa && esitoProfilo.profileId && typeof ignoraSeme === 'function') {
+            try {
+                await ignoraSeme({
+                    userId: req.utenteId,
+                    profileId: esitoProfilo.profileId,
+                    chiave: chiaveEsclusa,
+                    motivo: 'rimosso-da-libreria'
+                });
+            } catch (_err) {}
+        }
+
+        return res.json({ success: true, ...(chiaveEsclusa ? { chiave: chiaveEsclusa } : {}) });
     } catch (err) {
         console.error('[ProfiloAPI] Errore rimozione titolo dalla libreria:', err.message);
         return erroreDominio(res, 500, 'non_disponibile', 'Impossibile rimuovere il titolo.');

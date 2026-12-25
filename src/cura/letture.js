@@ -283,9 +283,12 @@ async function leggiStato({ userId, profileId } = {}) {
     ]);
     const ultima = tutte[0] || null;
 
-    const [mappaSemi, ignorati] = await Promise.all([
+    const [mappaSemi, ignorati, risoluzioniSospette] = await Promise.all([
         raccoltaSemi({ userId, profilo }),
-        leggiIgnoratiArricchiti({ userId, profilo })
+        leggiIgnoratiArricchiti({ userId, profilo }),
+        typeof library.risoluzioniSospette === 'function'
+            ? Promise.resolve(library.risoluzioniSospette({ userId, profileId: profilo.id })).catch(() => [])
+            : Promise.resolve([])
     ]);
     const conteggi = conteggiSemi(mappaSemi);
 
@@ -327,6 +330,7 @@ async function leggiStato({ userId, profileId } = {}) {
         },
         semi: conteggi,
         ignorati,
+        risoluzioniSospette: Array.isArray(risoluzioniSospette) ? risoluzioniSospette : [],
         righe,
         cura: {
             versione: Number(curaDoc?.versione) || 0,
