@@ -1,5 +1,6 @@
 const { EPISODE_CATALOG_IDS } = require('../constants');
 const { normalizeAnimeMarker } = require('../../anime');
+const { deriveTrailerStreams } = require('../../infra/metaFields');
 // La convenzione del nome file NON viene riscritta qui: la produce il costruttore
 // (scripts/erdb-builder/build.js) ed è la stessa che chiede la rotta `/erdb-poster/:file`.
 // Un nome inventato qui produrrebbe file che la rotta non troverebbe mai: poster invisibile, zero errori.
@@ -476,7 +477,12 @@ function sanitizeCatalogMeta(item, options = {}) {
     }
 
     if (options.isMetaDetail) {
+        if (item.released) baseItem.released = item.released;
         if (item.trailers) baseItem.trailers = item.trailers;
+        const trailerStreams = (Array.isArray(item.trailerStreams) && item.trailerStreams.length > 0)
+            ? item.trailerStreams
+            : deriveTrailerStreams(item.trailers);
+        if (trailerStreams && trailerStreams.length > 0) baseItem.trailerStreams = trailerStreams;
         if (videos) baseItem.videos = videos;
         if (item.behaviorHints) baseItem.behaviorHints = item.behaviorHints;
         if (item.links) baseItem.links = item.links;

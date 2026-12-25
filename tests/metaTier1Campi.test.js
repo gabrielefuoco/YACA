@@ -109,7 +109,7 @@ describe('Ticket 04 — getDuckDbMetaDetails espone genres, runtime e trailers',
         expect(meta.trailers).toBeUndefined();
     });
 
-    test('serie Tier 1 ⇒ genres e trailers presenti, runtime omesso', async () => {
+    test('serie Tier 1 ⇒ genres, runtime episodio e trailers presenti (Q6)', async () => {
         indice.getById.mockResolvedValueOnce({
             id: 1420n,
             name: 'New Girl',
@@ -123,7 +123,7 @@ describe('Ticket 04 — getDuckDbMetaDetails espone genres, runtime e trailers',
         const meta = await getDuckDbMetaDetails(1420, 'tv');
 
         expect(meta.genres).toEqual(['Commedia']);
-        expect(meta.runtime).toBeUndefined();
+        expect(meta.runtime).toBe('22m');
         expect(meta.trailers).toEqual([{ source: 'ng_trailer', type: 'Trailer' }]);
     });
 });
