@@ -149,6 +149,11 @@ const addonConfigSchema = new mongoose.Schema({
      * riordini, riconciliazioni e creazioni. Non è uno snapshot: solo { il, configVersion,
      * origine, profilo, cambi }.
      */
+    /**
+     * Id di catalogo spenti esplicitamente dall'utente (handoff v8 §1): la riconciliazione
+     * alla compilazione non li riattiva. `attivaCatalogo` li aggiorna.
+     */
+    cataloghiDisattivati: [String],
     cataloghiStorico: [{
         il: Date,
         configVersion: String,

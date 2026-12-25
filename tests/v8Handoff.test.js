@@ -73,8 +73,10 @@ describe('§1 riconciliazione cataloghi del profilo', () => {
         expect(AddonConfig.updateOne.mock.calls[0][1].$push.cataloghiStorico.$each[0].origine).toBe('compilazione');
     });
 
-    test('una riga che esisteva già e non era attiva (spenta dall\'utente) non si riattiva', async () => {
-        global.__doc = addonDoc([{ id: 'p1', catalogs: [{ id: 'yaca_watchlist_movies', ordine: 0 }] }]);
+    test('una riga spenta dall\'utente (cataloghiDisattivati) non si riattiva; una riga corrente non attiva si aggiunge', async () => {
+        global.__doc = addonDoc([{ id: 'p1', catalogs: [{ id: 'yaca_watchlist_movies', ordine: 0 }] }], {
+            cataloghiDisattivati: ['yaca_r_vecchia_movie']
+        });
         const esito = await riconciliaCataloghiProfilo({
             userId: 'u1',
             addonUuid: 'u1',
@@ -84,6 +86,17 @@ describe('§1 riconciliazione cataloghi del profilo', () => {
         });
         expect(esito.cambiato).toBe(false);
         expect(AddonConfig.updateOne).not.toHaveBeenCalled();
+
+        // Stessa riga ma NON disattivata esplicitamente (lista rimasta stantia): si aggiunge.
+        global.__doc = addonDoc([{ id: 'p1', catalogs: [{ id: 'yaca_watchlist_movies', ordine: 0 }] }]);
+        const riparato = await riconciliaCataloghiProfilo({
+            userId: 'u1',
+            addonUuid: 'u1',
+            profiloId: 'p1',
+            righePrima: [riga('yaca_r_vecchia_movie')],
+            righeDopo: [riga('yaca_r_vecchia_movie')]
+        });
+        expect(riparato).toMatchObject({ cambiato: true, aggiunti: ['yaca_r_vecchia_movie'] });
     });
 
     test('righe spente o nascoste non vengono aggiunte; lista assente = nessun tocco', async () => {

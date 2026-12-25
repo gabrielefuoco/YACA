@@ -389,13 +389,23 @@ async function salvaCataloghi({ userConfig, contesto, voci, origine = 'pannello'
         profilo: contesto.profiloId,
         cambi: Array.isArray(cambiEffettivi) ? cambiEffettivi : []
     };
+    // Traccia esplicita degli id spenti dall'utente: solo cosi` la riconciliazione distingue
+    // «riga nuova mai vista» da «catalogo spento a mano».
+    const aggiornaDisattivati = {};
+    for (const c of (Array.isArray(cambiEffettivi) ? cambiEffettivi : [])) {
+        if (!c || c.id === '_ordine' || typeof c.id !== 'string') continue;
+        if (c.a === false) (aggiornaDisattivati.$addToSet = aggiornaDisattivati.$addToSet || { cataloghiDisattivati: [] }).cataloghiDisattivati.push(c.id);
+        if (c.a === true) (aggiornaDisattivati.$pull = aggiornaDisattivati.$pull || { cataloghiDisattivati: c.id });
+    }
 
     if (!toccaManifest) {
         await AddonConfig.updateOne(
             { uuid, 'profiles.id': contesto.profiloId },
             {
                 $set: { 'profiles.$.catalogs': catalogs },
-                $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } }
+                $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } },
+                ...(aggiornaDisattivati.$addToSet ? { $addToSet: aggiornaDisattivati.$addToSet } : {}),
+                ...(aggiornaDisattivati.$pull ? { $pull: aggiornaDisattivati.$pull } : {})
             }
         );
         return {
@@ -435,7 +445,9 @@ async function salvaCataloghi({ userConfig, contesto, voci, origine = 'pannello'
                 // riconciliatore all'avvio non spinge la nuova collezione.
                 'config.pendingStremioResync': true
             },
-            $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } }
+            $push: { cataloghiStorico: { $each: [voceStorico], $slice: -50 } },
+            ...(aggiornaDisattivati.$addToSet ? { $addToSet: aggiornaDisattivati.$addToSet } : {}),
+            ...(aggiornaDisattivati.$pull ? { $pull: aggiornaDisattivati.$pull } : {})
         }
     );
 
@@ -626,7 +638,11 @@ async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, pro
         .map(v => v.id);
     const primaIdSet = new Set(primaVoci);
 
-    const heroPrima = new Set((Array.isArray(righePrima) ? righePrima : []).map(r => String(r?.catalog_id || '')).filter(Boolean));
+    const ereditati = Array.isArray(doc.cataloghiDisattivati) ? doc.cataloghiDisattivati.map(String) : [];
+    // Lista stantia con id riga orfani (bug dei compile precedenti): si ripara da sola
+    // riattivando le righe correnti, salvo quelle spente esplicitamente dall'utente.
+    const customIdsSet = customIds;
+    const spenteDallUtente = new Set(ereditati);
     const validi = (Array.isArray(righeDopo) ? righeDopo : []).filter(rigaServibile).map(r => String(r?.catalog_id || '')).filter(Boolean);
     const validiSet = new Set(validi);
 
@@ -639,14 +655,15 @@ async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, pro
         }
         tenute.push(id);
     }
-    // Una riga che esisteva già nella home precedente e non era attiva era stata spenta
-    // dall'utente: non si riattiva. Si aggiungono solo le righe davvero nuove.
+    // Si aggiungono le righe correnti non ancora attive, tranne quelle spente esplicitamente
+    // dall'utente (`cataloghiDisattivati`).
     const aggiunti = [];
     for (const id of validi) {
-        if (tenute.includes(id) || primaIdSet.has(id) || heroPrima.has(id)) continue;
+        if (tenute.includes(id) || spenteDallUtente.has(id)) continue;
         tenute.push(id);
         aggiunti.push(id);
     }
+    void customIdsSet;
 
     const dopoVoci = tenute;
     if (dopoVoci.length === primaVoci.length && dopoVoci.every((id, i) => id === primaVoci[i])) {
