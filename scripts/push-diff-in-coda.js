@@ -4,8 +4,8 @@
  * Invalida dalla cache Redis dei cataloghi (`tmdb_catalog:*`) le pagine che contengono
  * titoli il cui stato di doppiaggio ITA è cambiato nell'ultimo giro di `doppiaggi-source`.
  *
- * PERCHÉ: con il ticket 02 l'indicazione ITA vive nel **nome** (`Nome · ITA`) e non più
- * in un file poster ERDB. Una pagina di catalogo può restare in cache fino a 14 giorni:
+ * PERCHÉ: con il ticket 02 l'indicazione ITA vive nel **nome** (`Nome · ITA`).
+ * Una pagina di catalogo può restare in cache fino a 14 giorni:
  * senza invalidare le pagine colpite dal diff, continuerebbe a mostrare il nome vecchio
  * (senza ITA o con ITA quando non è più doppiato).
  *

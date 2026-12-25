@@ -112,19 +112,7 @@ verifica('il servizio del dump condivide il volume con l\'app', () => {
     return 'volume yaca_tmdb condiviso';
 });
 
-// ---------------------------------------------------------------- 3. le unità che il mate deve avere
-verifica('le unità in ops/ che il mate deve installare sono dichiarate', () => {
-    const richieste = ['ops/yaca-poster-eventi.service', 'ops/yaca-poster-eventi.timer'];
-    const mancanti = richieste.filter(f => !fs.existsSync(path.join(ROOT, f)));
-    if (mancanti.length) throw new Error(`mancano: ${mancanti.join(', ')}`);
-    const svc = leggi('ops/yaca-poster-eventi.service');
-    if (!/ExecStart=.*drenaCodaPoster\.js/.test(svc)) {
-        throw new Error('l\'unità dei poster non chiama drenaCodaPoster.js');
-    }
-    return 'unità dei poster coerente';
-});
-
-// ---------------------------------------------------------------- 4. la regola del compose
+// ---------------------------------------------------------------- 3. la regola del compose
 verifica('esiste la regola scritta: Watchtower non applica il compose', () => {
     const doc = leggi('docs/DEPLOYMENT_HOME_SERVER.md');
     if (!/up -d --no-build/.test(doc) || !/watchtower/i.test(doc)) {

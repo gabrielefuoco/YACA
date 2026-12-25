@@ -16,7 +16,6 @@ const getUserConfig = () => require('../models/UserConfig');
 const CacheManager = require('../cache/CacheManager');
 const axios = require('axios');
 
-const { urlPosterDaRottaLegacy } = require('../stremio/formatters/StremioFormatter');
 const { catalogHandler, metaHandler, isMetaDubbed } = require('../stremio');
 const { parseExtra } = require('../infra/helpers');
 const { SORT_ITA } = require('../catalog/catalogSorting');
@@ -203,35 +202,12 @@ router.get('/:userHandle/configure', (_req, res) => {
     res.redirect(302, '/');
 });
 
-// Rotta legacy `/images/poster/…`: trampolino 302 verso la rotta statica `/erdb-poster/…`.
-// Serve a spegnere la composizione nel processo (sharp) senza rompere i client che hanno
-// già in cache gli URL vecchi: vengono reindirizzati verso la rotta statica che serve il file
-// o lo rende al volo tramite ERDB on-miss.
-router.get(['/images/poster/:type/:id/:episode/:cacheBuster', '/images/poster/:type/:id/:episode'], async (req, res) => {
-    const { type, id, episode } = req.params;
-    const hostUrl = req.context?.hostUrl || `${req.protocol}://${req.get('host')}`;
-    const source = req.query.original || req.query.fallback || null;
-    const destinazione = urlPosterDaRottaLegacy(hostUrl, {
-        type,
-        id,
-        episode,
-        tlBadge: req.query.tlBadge,
-        source
-    });
+// Cache dell'esistenza delle URL esterne controllate da `/images/fallback`: su Redis
+// (sopravvive ai riavvii) con TTL lungo per gli "esiste" e corto per i "non c'è".
+const FALLBACK_POSITIVE_TTL_MS = 24 * 60 * 60 * 1000;
+const FALLBACK_NEGATIVE_TTL_MS = 6 * 60 * 60 * 1000;
 
-    // Id non riconoscibile: un 404 esplicito, mai un file inventato.
-    if (!destinazione) return res.status(404).send('Poster non disponibile');
-
-    // 302 e non 301: se un domani la forma dell'URL cambia, i client non se la ricordano.
-    return res.redirect(302, destinazione);
-});
-
-// Cache dell'esistenza dei poster ERDB: su Redis (sopravvive ai riavvii) con TTL lungo per
-// gli "esiste" e corto per i "non c'è", così un 404 non costa 8 secondi di timeout a ogni render.
-const ERDB_POSITIVE_TTL_MS = 24 * 60 * 60 * 1000;
-const ERDB_NEGATIVE_TTL_MS = 6 * 60 * 60 * 1000;
-
-// PNG trasparente 1x1: risposta "onesta" quando non abbiamo né il poster ERDB né il
+// PNG trasparente 1x1: risposta "onesta" quando mancano sia la URL primaria che il
 // fallback TMDB. Stremio lo mostra come immagine vuota e, con un TTL corto, torna a
 // chiedere tra pochi minuti invece di congelare il buco a video.
 const TRANSPARENT_PNG_1X1 = Buffer.from(
@@ -255,13 +231,13 @@ function redirectToFallbackOrPlaceholder(res, fallback) {
     return sendPlaceholderImage(res);
 }
 
-const erdbHeadCache = new CacheManager('erdb_head', {
+const fallbackHeadCache = new CacheManager('fallback_head', {
     ramMax: 2000,
-    ramTtlMs: ERDB_POSITIVE_TTL_MS,
-    redisTtlMs: ERDB_POSITIVE_TTL_MS
+    ramTtlMs: FALLBACK_POSITIVE_TTL_MS,
+    redisTtlMs: FALLBACK_POSITIVE_TTL_MS
 });
 
-// Fallback route for ERDB posters that might 404 (e.g. unmapped Kitsu items)
+// Fallback route per immagini che potrebbero rispondere 404
 router.get('/images/fallback', async (req, res) => {
     const { url, fallback } = req.query;
 
@@ -276,7 +252,7 @@ router.get('/images/fallback', async (req, res) => {
         return sendPlaceholderImage(res);
     }
 
-    const cached = await erdbHeadCache.get(url).catch(() => null);
+    const cached = await fallbackHeadCache.get(url).catch(() => null);
     if (cached && typeof cached.ok === 'boolean') {
         return cached.ok ? res.redirect(302, url) : redirectToFallbackOrPlaceholder(res, fallback);
     }
@@ -284,12 +260,12 @@ router.get('/images/fallback', async (req, res) => {
     try {
         // Fast HEAD request to check if the primary URL exists
         await axios.head(url, { timeout: 8000 });
-        await erdbHeadCache.set(url, { ok: true }, ERDB_POSITIVE_TTL_MS).catch(() => {});
+        await fallbackHeadCache.set(url, { ok: true }, FALLBACK_POSITIVE_TTL_MS).catch(() => {});
         res.redirect(302, url);
     } catch (err) {
         // Non esiste (404) o timeout: memorizzato in negativo, così non si ritenta a ogni render
-        await erdbHeadCache.set(url, { ok: false }, ERDB_NEGATIVE_TTL_MS).catch(() => {});
-        console.warn(`[Fallback] ERDB URL failed: ${url} (${err.message}). Using TMDB fallback...`);
+        await fallbackHeadCache.set(url, { ok: false }, FALLBACK_NEGATIVE_TTL_MS).catch(() => {});
+        console.warn(`[Fallback] URL failed: ${url} (${err.message}). Using fallback...`);
         redirectToFallbackOrPlaceholder(res, fallback);
     }
 });

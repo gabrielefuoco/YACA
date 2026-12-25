@@ -206,7 +206,6 @@ beforeAll(async () => {
         const { getHeroUiGroups } = require('../src/catalog/registry');
         res.json({
             ...u,
-            hasGlobalErdb: true,
             heroCatalogs: getHeroUiGroups()
         });
     });

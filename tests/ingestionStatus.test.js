@@ -5,10 +5,9 @@ const { getIngestionStatus } = require('../src/infra/ingestionStatus');
 const TmdbDumpStore = require('../services/tmdb-daemon/tmdbDumpStore');
 const { animeAiringState, animeMappingStore } = require('../src/anime');
 const itaAnnotations = require('../src/catalog/itaAnnotations');
-const staticPosters = require('../src/api/staticPosters');
 
 describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
-    test('1. Non lancia mai, overall è uno dei tre valori e contiene tutte e cinque le chiavi', async () => {
+    test('1. Non lancia mai, overall è uno dei tre valori e contiene tutte e quattro le chiavi', async () => {
         const res = await getIngestionStatus();
 
         expect(['green', 'yellow', 'red']).toContain(res.overall);
@@ -20,9 +19,8 @@ describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
         expect(res.checks.animeAiring).toBeDefined();
         expect(res.checks.animeMapping).toBeDefined();
         expect(res.checks.itaAnnotations).toBeDefined();
-        expect(res.checks.posters).toBeDefined();
 
-        for (const key of ['tmdb', 'animeAiring', 'animeMapping', 'itaAnnotations', 'posters']) {
+        for (const key of ['tmdb', 'animeAiring', 'animeMapping', 'itaAnnotations']) {
             expect(['green', 'yellow', 'red']).toContain(res.checks[key].status);
         }
     });
@@ -102,19 +100,12 @@ describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
             path: null
         });
 
-        const spyPosters = jest.spyOn(staticPosters, 'getStatoVolume').mockReturnValueOnce({
-            ok: true,
-            volume: { motivo: null },
-            statistiche: { richieste: 10, trovati: 10, mancanti: 0 }
-        });
-
         try {
             const res = await getIngestionStatus();
             expect(res.checks.tmdb.status).toBe('green');
             expect(res.checks.animeAiring.status).toBe('green');
             expect(res.checks.animeMapping.status).toBe('green');
             expect(res.checks.itaAnnotations.status).toBe('green');
-            expect(res.checks.posters.status).toBe('green');
             expect(res.overall).toBe('green');
             expect(res.reasons).toEqual([]);
         } finally {
@@ -124,11 +115,10 @@ describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
             spyIds.mockRestore();
             spyMappingSnap.mockRestore();
             spyIta.mockRestore();
-            spyPosters.mockRestore();
         }
     });
 
-    test('5. Soglie yellow: poster disallineato o TMDB stale producono yellow (se nessun red)', async () => {
+    test('5. Soglie yellow: TMDB stale produce yellow (se nessun red)', async () => {
         const spyTmdb = jest.spyOn(TmdbDumpStore.prototype, 'loadStatus').mockReturnValueOnce({
             phase: 'idle',
             isStale: true,
@@ -164,18 +154,11 @@ describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
             path: null
         });
 
-        const spyPosters = jest.spyOn(staticPosters, 'getStatoVolume').mockReturnValueOnce({
-            ok: false,
-            volume: { motivo: 'versione_disegno_disallineata' },
-            statistiche: {}
-        });
-
         try {
             const res = await getIngestionStatus();
             expect(res.checks.tmdb.status).toBe('yellow');
-            expect(res.checks.posters.status).toBe('yellow');
             expect(res.overall).toBe('yellow');
-            expect(res.reasons.length).toBeGreaterThanOrEqual(2);
+            expect(res.reasons.length).toBeGreaterThanOrEqual(1);
         } finally {
             spyTmdb.mockRestore();
             spyAiring.mockRestore();
@@ -183,7 +166,6 @@ describe('Semaforo Ingestione - getIngestionStatus (Ticket 10)', () => {
             spyIds.mockRestore();
             spyMappingSnap.mockRestore();
             spyIta.mockRestore();
-            spyPosters.mockRestore();
         }
     });
 
@@ -384,6 +366,5 @@ describe('Rotta Admin GET /api/admin/ingestion-status', () => {
         expect(data.checks.animeAiring).toBeDefined();
         expect(data.checks.animeMapping).toBeDefined();
         expect(data.checks.itaAnnotations).toBeDefined();
-        expect(data.checks.posters).toBeDefined();
     });
 });

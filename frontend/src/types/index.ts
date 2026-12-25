@@ -65,7 +65,6 @@ export interface ProfileSettings {
   kidsMode?: boolean;
   onlyIta?: boolean;
   animeIdMode?: 'kitsu' | 'imdb';
-  erdbConfig?: string;
   typeSelectors?: TypeSelectors;
   sliders?: EngineSliders;
 }

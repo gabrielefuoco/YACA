@@ -27,7 +27,6 @@ const errorMiddleware = require('./src/api/middleware/errorMiddleware');
 
 const stremioRoutes = require('./src/api/stremio');
 const adminRoutes = require('./src/api/admin');
-const registerStaticPostersRoute = require('./src/api/staticPosters');
 
 // Rotte di dominio (Ticket 10)
 const profiloRoutes = require('./src/api/profilo');
@@ -71,9 +70,6 @@ const staticOptions = {
 };
 app.use(express.static(path.join(__dirname, 'public'), staticOptions));
 app.use(express.static(path.join(__dirname, 'frontend', 'out'), staticOptions));
-
-// 2b. POSTER ERDB GIÀ COMPOSTI (serviti dalla cartella ERDB_CACHE_DIR, senza sharp)
-registerStaticPostersRoute(app);
 
 // 3. STREMIO ADDON ROUTES
 app.use('/', stremioRoutes);
@@ -172,11 +168,6 @@ app.use(errorMiddleware);
 // Avvia il server
 let server;
 if (require.main === module) {
-    // L'elenco dei poster composti in RAM si riempie al boot: senza questa riga `esiste` ricade
-    // sulla `statSync` per ogni item (venti a pagina) e l'indice non serve a niente. Fire and forget:
-    // la readdir di 110k file non deve ritardare il primo ascolto.
-    require('./src/posters/posterIndex').caricaSeNecessario().catch(() => {});
-
     server = app.listen(PORT, () => {
         console.log(`🚀 YACA Server in esecuzione su http://localhost:${PORT}`);
         if (!process.env.HOST_URL) {

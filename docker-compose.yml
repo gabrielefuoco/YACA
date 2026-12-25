@@ -41,8 +41,6 @@ services:
     volumes:
       - yaca_tmdb:/data/tmdb
       - yaca_badges:/data/badges
-      # Poster già composti, prodotti fuori e copiati qui: serviti da /erdb-poster/<file>
-      - yaca_erdb_cache:/data/erdb-cache
       # L'artefatto del servizio anime, in SOLA LETTURA: lo produce `anime-source`, lo legge l'app.
       - yaca_anime_source_cache:/data/anime-source:ro
       # Sidecar dei titoli collocati (ticket 22): i titoli fuori canone con i loro vicini nel grafo.
@@ -184,7 +182,5 @@ volumes:
     name: yaca_tmdb
   yaca_badges:
     name: yaca_badges
-  yaca_erdb_cache:
-    name: yaca_erdb_cache
   yaca_anime_source_cache:
     name: yaca_anime_source_cache
