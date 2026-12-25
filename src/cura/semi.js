@@ -16,9 +16,47 @@ const { nonDisponibile, richiestaNonValida } = require('./errori');
 // proprietaria (`PRECEDENZA_SEGNALE`, ticket 22), invece di riscriverne una copia.
 
 /**
+ * Inserisce (o fonde con la precedenza del segnale più forte) una voce nella mappa `uniti`.
+ */
+function inserisciOFondiSeme(uniti, candidato) {
+    const chiave = candidato.chiave;
+    const esistente = uniti.get(chiave);
+    if (!esistente) {
+        uniti.set(chiave, candidato);
+        return;
+    }
+    const forzaNuovo = library.PRECEDENZA_SEGNALE[candidato.tipo] ?? 0;
+    const forzaEsistente = library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0;
+    let vinceIlNuovo = false;
+    if (forzaNuovo !== forzaEsistente) {
+        vinceIlNuovo = forzaNuovo > forzaEsistente;
+    } else if (candidato.peso !== esistente.peso) {
+        vinceIlNuovo = candidato.peso > esistente.peso;
+    } else if ((candidato.at || 0) !== (esistente.at || 0)) {
+        vinceIlNuovo = (candidato.at || 0) > (esistente.at || 0);
+    }
+    const mediumVincente = vinceIlNuovo ? candidato.medium : esistente.medium;
+    uniti.set(chiave, {
+        ...esistente,
+        peso: Math.max(esistente.peso, candidato.peso),
+        tipo: vinceIlNuovo ? candidato.tipo : esistente.tipo,
+        sorgente: vinceIlNuovo ? candidato.sorgente : esistente.sorgente,
+        at: Math.max(esistente.at || 0, candidato.at || 0) || null,
+        plays: Math.max(Number(esistente.plays) || 0, Number(candidato.plays) || 0) || 1,
+        medium: mediumVincente,
+        chiave: chiaveDaMedium(mediumVincente, candidato.tmdbId)
+    });
+}
+
+/**
  * Unisce i semi dei due medium in una mappa per chiave canonica (`movie:<id>` / `tv:<id>`).
  * Lo stesso tmdbId presente sia come film sia come serie resta due semi distinti (ticket 10):
  * WatchHistory li tiene già separati per medium (ticket 06).
+ *
+ * Applica poi le regole per profilo della libreria (ticket 04 handoff-v4):
+ * - prima gli `override` (es. `tv:12477` -> `movie:12477`), così un item Stremio risolto
+ *   sul medium sbagliato si corregge senza alterare la cronologia raw;
+ * - poi gli `ignorati`, che escludono il seme da `/seeds`, `/state`, righe e motore.
  *
  * @param {{userId: string, profilo: {id: string, leve?: object}}} params
  * @returns {Promise<Map<string, {tmdbId: number, peso: number, tipo: string,
@@ -71,44 +109,49 @@ async function raccoltaSemi({ userId, profilo }) {
             const at = Number(atGrezzo) > 0 ? Number(atGrezzo) : null;
             const nPlays = Number(plays.get(idGrezzo) ?? plays.get(tmdbId) ?? plays.get(chiaveNumerica) ?? 1);
 
-            const esistente = uniti.get(chiave);
-            if (!esistente) {
-                uniti.set(chiave, {
-                    tmdbId,
-                    peso,
-                    tipo,
-                    sorgente,
-                    at,
-                    medium,
-                    chiave,
-                    plays: Number.isFinite(nPlays) && nPlays >= 0 ? nPlays : 1
-                });
-            } else {
-                // Stessa chiave canonica ripetuta nello stesso medium: vince il segnale più
-                // forte, poi peso, poi data; sorgente viaggia col segnale vincente.
-                const forzaNuovo = library.PRECEDENZA_SEGNALE[tipo] ?? 0;
-                const forzaEsistente = library.PRECEDENZA_SEGNALE[esistente.tipo] ?? 0;
-                let vinceIlNuovo = false;
-                if (forzaNuovo !== forzaEsistente) {
-                    vinceIlNuovo = forzaNuovo > forzaEsistente;
-                } else if (peso !== esistente.peso) {
-                    vinceIlNuovo = peso > esistente.peso;
-                } else if ((at || 0) !== (esistente.at || 0)) {
-                    vinceIlNuovo = (at || 0) > (esistente.at || 0);
-                }
-                const mediumVincente = vinceIlNuovo ? medium : esistente.medium;
-                uniti.set(chiave, {
-                    ...esistente,
-                    peso: Math.max(esistente.peso, peso),
-                    tipo: vinceIlNuovo ? tipo : esistente.tipo,
-                    sorgente: vinceIlNuovo ? sorgente : esistente.sorgente,
-                    at: Math.max(esistente.at || 0, at || 0) || null,
-                    medium: mediumVincente,
-                    chiave: chiaveDaMedium(mediumVincente, tmdbId)
-                });
-            }
+            inserisciOFondiSeme(uniti, {
+                tmdbId,
+                peso,
+                tipo,
+                sorgente,
+                at,
+                medium,
+                chiave,
+                plays: Number.isFinite(nPlays) && nPlays >= 0 ? nPlays : 1
+            });
         }
     }
+
+    if (typeof library.leggiRegoleSemi === 'function') {
+        let regole = { ignorati: [], overrides: [] };
+        try {
+            regole = await library.leggiRegoleSemi({ userId, profileId: profilo?.id }) || regole;
+        } catch (_err) {
+            regole = { ignorati: [], overrides: [] };
+        }
+
+        for (const regola of Array.isArray(regole.overrides) ? regole.overrides : []) {
+            const da = regola?.da;
+            const a = regola?.a;
+            if (!eChiaveTipizzata(da) || !eChiaveTipizzata(a) || !uniti.has(da)) continue;
+            const originale = uniti.get(da);
+            uniti.delete(da);
+            const targetId = tmdbIdDaChiave(a);
+            const targetMedium = mediumDaChiave(a);
+            if (!Number.isFinite(targetId) || targetId <= 0) continue;
+            inserisciOFondiSeme(uniti, {
+                ...originale,
+                tmdbId: targetId,
+                medium: targetMedium,
+                chiave: a
+            });
+        }
+
+        for (const regola of Array.isArray(regole.ignorati) ? regole.ignorati : []) {
+            if (regola?.chiave) uniti.delete(regola.chiave);
+        }
+    }
+
     return uniti;
 }
 

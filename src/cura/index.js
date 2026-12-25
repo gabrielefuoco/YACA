@@ -13,7 +13,7 @@ const { OPERAZIONI_AMMESSE } = require('./operazioni');
 const { ErroreCura } = require('./errori');
 const { leggiCura, scriviCura } = require('./cura');
 const { compila, elencaIstantanee, tornaAIstantanea } = require('./compila');
-const { leggiStato, leggiSemi, leggiRighe } = require('./letture');
+const { leggiStato, leggiSemi, leggiRighe, leggiDettagliSemi, leggiMetaSemiBatch, svuotaCacheMetaSemi } = require('./letture');
 
 /**
  * L'istantanea viva di un profilo, per chi la home la serve (ticket 16–17).
@@ -74,5 +74,8 @@ module.exports = {
     tornaAIstantanea,
     leggiStato,
     leggiSemi,
-    leggiRighe
+    leggiRighe,
+    leggiDettagliSemi,
+    leggiMetaSemiBatch,
+    svuotaCacheMetaSemi
 };

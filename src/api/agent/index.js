@@ -251,14 +251,27 @@ router.get('/state', richiedeSessione, eseguiRotta(req => cura.leggiStato({
     profileId: profiloDaRichiesta(req)
 })));
 
+function vuotaDettagliDaRichiesta(req) {
+    const q = req.query || {};
+    const d = String(q.dettagli ?? '').trim().toLowerCase();
+    const a = String(q.arricchisci ?? '').trim().toLowerCase();
+    return d === '1' || d === 'true' || a === 'semi' || a === '1' || a === 'true';
+}
+
 router.get('/seeds', richiedeSessione, eseguiRotta(req => cura.leggiSemi({
     userId: req.utenteId,
-    profileId: profiloDaRichiesta(req)
+    profileId: profiloDaRichiesta(req),
+    dettagli: vuotaDettagliDaRichiesta(req)
 })));
 
 router.get('/rows', richiedeSessione, eseguiRotta(req => cura.leggiRighe({
     userId: req.utenteId,
-    profileId: profiloDaRichiesta(req)
+    profileId: profiloDaRichiesta(req),
+    dettagli: vuotaDettagliDaRichiesta(req)
+})));
+
+router.post('/semi/dettagli', richiedeSessione, eseguiRotta(req => cura.leggiDettagliSemi({
+    chiavi: req.body ? req.body.chiavi : undefined
 })));
 
 /**
@@ -347,8 +360,55 @@ async function segnaliDeleteHandler(req, res) {
     });
 }
 
+async function segnaliIgnoraPostHandler(req, res) {
+    const corpo = req.body || {};
+    const profilo = await profiloDiAccount(req.utenteId, corpo.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+    return library.ignoraSeme({
+        userId: req.utenteId,
+        profileId: String(profilo.id),
+        chiave: corpo.chiave,
+        motivo: corpo.motivo
+    });
+}
+
+async function segnaliIgnoraDeleteHandler(req, res) {
+    const query = req.query || {};
+    const profilo = await profiloDiAccount(req.utenteId, query.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+    return library.rimuoviIgnoraSeme({
+        userId: req.utenteId,
+        profileId: String(profilo.id),
+        chiave: query.chiave
+    });
+}
+
+async function segnaliOverridePostHandler(req, res) {
+    const corpo = req.body || {};
+    const profilo = await profiloDiAccount(req.utenteId, corpo.profileId);
+    if (!profilo) {
+        return erroreDominio(res, 404, 'non_trovato', 'Profilo non trovato.');
+    }
+    return library.overrideSeme({
+        userId: req.utenteId,
+        profileId: String(profilo.id),
+        da: corpo.da,
+        a: corpo.a,
+        chiave: corpo.chiave,
+        medium: corpo.medium,
+        motivo: corpo.motivo
+    });
+}
+
 router.post('/signals', richiedeSessione, eseguiRottaSegnale(segnaliPostHandler));
 router.delete('/signals', richiedeSessione, eseguiRottaSegnale(segnaliDeleteHandler));
+router.post('/signals/ignora', richiedeSessione, eseguiRottaSegnale(segnaliIgnoraPostHandler));
+router.delete('/signals/ignora', richiedeSessione, eseguiRottaSegnale(segnaliIgnoraDeleteHandler));
+router.post('/signals/override', richiedeSessione, eseguiRottaSegnale(segnaliOverridePostHandler));
 
 /**
  * Le rotte delle spiegazioni (ticket 23): `POST /explain` e `GET /neighbors`.

@@ -22,7 +22,7 @@
  * 3. Una data non si inventa: se il chiamante non dà `at`, il segnale resta senza data
  *    (`at: null`), non «adesso».
  */
-const { WatchHistory } = require('./models');
+const { WatchHistory, ProfileSeedRule } = require('./models');
 const { contestoCronologia } = require('./reader');
 
 const SORGENTE_AGENTE = 'agent';
@@ -71,6 +71,31 @@ function etichettaSorgente(source) {
 }
 
 const getHistoryModel = () => (WatchHistory.getModel && WatchHistory.getModel()) || WatchHistory;
+const getRuleModel = () => (ProfileSeedRule && ProfileSeedRule.getModel && ProfileSeedRule.getModel()) || ProfileSeedRule;
+
+const CHIAVE_CANONICA_RE = /^(movie|tv):([1-9]\d*)$/;
+
+function validaChiaveCanonica(chiave, nomeCampo = 'chiave') {
+    if (typeof chiave !== 'string' || !CHIAVE_CANONICA_RE.test(chiave.trim())) {
+        throw new ErroreSegnale(
+            'richiesta_non_valida',
+            `${nomeCampo} non valida: formato atteso movie:<id> o tv:<id> in minuscolo.`
+        );
+    }
+    return chiave.trim();
+}
+
+function validaMotivo(motivo) {
+    if (motivo === undefined || motivo === null || motivo === '') return null;
+    if (typeof motivo !== 'string') {
+        throw new ErroreSegnale('richiesta_non_valida', 'motivo non valido: serve una stringa.');
+    }
+    const pulito = motivo.trim();
+    if (pulito.length > 240) {
+        throw new ErroreSegnale('richiesta_non_valida', 'motivo troppo lungo (massimo 240 caratteri).');
+    }
+    return pulito || null;
+}
 
 /** Errore di dominio della porta: il chiamante (rotta) lo traduce in `{ error: { code, message } }`. */
 class ErroreSegnale extends Error {
@@ -359,6 +384,135 @@ async function rimuoviSegnaleAgente({ userId, profileId, tmdbId, medium, tipo } 
     return { ...esito, rimosso: true };
 }
 
+/**
+ * Legge le regole per profilo sui semi (`ignora` e `override`).
+ * Degrada silenziosamente a liste vuote se il modello o la connessione Mongo non sono pronti,
+ * così i chiamanti e i test con mock parziali non rompono la lettura dei semi.
+ *
+ * @param {{userId: string, profileId?: string}} params
+ * @returns {Promise<{ignorati: Array<{chiave: string, motivo: string|null, il: string|null}>,
+ *   overrides: Array<{da: string, a: string, motivo: string|null, il: string|null}>}>}
+ */
+async function leggiRegoleSemi({ userId, profileId } = {}) {
+    if (!userId) return { ignorati: [], overrides: [] };
+    const RuleModel = getRuleModel();
+    if (!RuleModel || typeof RuleModel.find !== 'function') {
+        return { ignorati: [], overrides: [] };
+    }
+    if (RuleModel.db && RuleModel.db.readyState !== 1) {
+        return { ignorati: [], overrides: [] };
+    }
+    try {
+        const context = contestoCronologia(profileId);
+        const query = RuleModel.find({ owner: userId, context });
+        const docs = query && typeof query.lean === 'function' ? await query.lean() : await query;
+        const elenco = Array.isArray(docs) ? docs : [];
+        const ignorati = [];
+        const overrides = [];
+        for (const doc of elenco) {
+            if (!doc || !doc.chiave) continue;
+            const il = doc.il ? new Date(doc.il).toISOString() : null;
+            if (doc.kind === 'ignora') {
+                ignorati.push({ chiave: doc.chiave, motivo: doc.motivo || null, il });
+            } else if (doc.kind === 'override' && doc.a) {
+                overrides.push({ da: doc.chiave, a: doc.a, motivo: doc.motivo || null, il });
+            }
+        }
+        return { ignorati, overrides };
+    } catch (_err) {
+        return { ignorati: [], overrides: [] };
+    }
+}
+
+/**
+ * Marca un seme come ignorato per il profilo (non tocca la cronologia raw).
+ *
+ * @param {{userId: string, profileId?: string, chiave: string, motivo?: string}} params
+ */
+async function ignoraSeme({ userId, profileId, chiave, motivo } = {}) {
+    if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui ignorare il seme.");
+    const chiavePulita = validaChiaveCanonica(chiave, 'chiave');
+    const motivoPulito = validaMotivo(motivo);
+    const RuleModel = getRuleModel();
+    if (!RuleModel || typeof RuleModel.updateOne !== 'function') {
+        throw new ErroreSegnale('non_disponibile', 'Archivio regole semi non disponibile.');
+    }
+    const context = contestoCronologia(profileId);
+    const il = new Date();
+    await RuleModel.updateOne(
+        { owner: userId, context, kind: 'ignora', chiave: chiavePulita },
+        { $set: { motivo: motivoPulito, il } },
+        { upsert: true }
+    );
+    return { profileId: context, chiave: chiavePulita, motivo: motivoPulito, il: il.toISOString() };
+}
+
+/**
+ * Rimuove un seme dalla lista ignorati del profilo.
+ *
+ * @param {{userId: string, profileId?: string, chiave: string}} params
+ */
+async function rimuoviIgnoraSeme({ userId, profileId, chiave } = {}) {
+    if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui rimuovere l'esclusione.");
+    const chiavePulita = validaChiaveCanonica(chiave, 'chiave');
+    const RuleModel = getRuleModel();
+    if (!RuleModel || typeof RuleModel.deleteOne !== 'function') {
+        throw new ErroreSegnale('non_disponibile', 'Archivio regole semi non disponibile.');
+    }
+    const context = contestoCronologia(profileId);
+    const esito = await RuleModel.deleteOne({ owner: userId, context, kind: 'ignora', chiave: chiavePulita });
+    return {
+        profileId: context,
+        chiave: chiavePulita,
+        rimosso: Number(esito?.deletedCount || 0) > 0
+    };
+}
+
+/**
+ * Registra un override di medium per il profilo (`da` -> `a`, oppure `chiave` + `medium`).
+ * Permette di correggere un item Stremio risolto sul medium sbagliato (es. tv:12477 -> movie:12477)
+ * senza alterare la cronologia raw.
+ *
+ * @param {{userId: string, profileId?: string, da?: string, a?: string, chiave?: string, medium?: string, motivo?: string}} params
+ */
+async function overrideSeme({ userId, profileId, da, a, chiave, medium, motivo } = {}) {
+    if (!userId) throw new ErroreSegnale('richiesta_non_valida', "Serve l'account su cui registrare l'override.");
+    const sorgenteRaw = da !== undefined ? da : chiave;
+    const chiaveDa = validaChiaveCanonica(sorgenteRaw, da !== undefined ? 'da' : 'chiave');
+    const [, idStr] = chiaveDa.split(':');
+    let chiaveA;
+    if (a !== undefined && a !== null && a !== '') {
+        chiaveA = validaChiaveCanonica(a, 'a');
+    } else if (medium !== undefined && medium !== null && medium !== '') {
+        const tipoDest = validaMediumEsplicito(medium);
+        chiaveA = `${tipoDest}:${Number(idStr)}`;
+    } else {
+        throw new ErroreSegnale('richiesta_non_valida', 'Serve il campo `a` (chiave canonica) oppure `medium` (movie|series).');
+    }
+    if (chiaveDa === chiaveA) {
+        throw new ErroreSegnale('richiesta_non_valida', `Override inutile: ${chiaveDa} e ${chiaveA} coincidono.`);
+    }
+    const motivoPulito = validaMotivo(motivo);
+
+    // Verifica il medium di destinazione sull'indice, se disponibile, per evitare override
+    // verso chiavi che non esistono nel catalogo locale.
+    const [prefissoA, idAStr] = chiaveA.split(':');
+    await mediumDaIndice(Number(idAStr), prefissoA);
+
+    const RuleModel = getRuleModel();
+    if (!RuleModel || typeof RuleModel.updateOne !== 'function') {
+        throw new ErroreSegnale('non_disponibile', 'Archivio regole semi non disponibile.');
+    }
+    const context = contestoCronologia(profileId);
+    const il = new Date();
+    await RuleModel.updateOne(
+        { owner: userId, context, kind: 'override', chiave: chiaveDa },
+        { $set: { a: chiaveA, motivo: motivoPulito, il } },
+        { upsert: true }
+    );
+    return { profileId: context, da: chiaveDa, a: chiaveA, motivo: motivoPulito, il: il.toISOString() };
+}
+
 module.exports = {
     SORGENTE_AGENTE,
     TIPI_SEGNALE_AGENTE,
@@ -368,5 +522,9 @@ module.exports = {
     ErroreSegnale,
     unisciSegnaleAgente,
     scriviSegnaleAgente,
-    rimuoviSegnaleAgente
+    rimuoviSegnaleAgente,
+    leggiRegoleSemi,
+    ignoraSeme,
+    rimuoviIgnoraSeme,
+    overrideSeme
 };
