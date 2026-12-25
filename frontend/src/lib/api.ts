@@ -122,8 +122,6 @@ export const api = {
   },
   stremioAddonUpdate: (authKey?: string, manifestUrl?: string) =>
     post('/api/configurazione', { stremioAuthKey: authKey, manifestUrl }),
-  validateTmdbKey: (tmdbKey: string) =>
-    post('/api/configurazione/verifica', { tmdbKey }),
 
   // --- PROFILO & LIBRERIA ---
   getProfile: () =>

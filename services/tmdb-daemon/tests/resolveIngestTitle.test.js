@@ -1,12 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const duckdb = require('duckdb');
 
 const TmdbDumpClient = require('../tmdbDumpClient');
-const { findCompromisedIds } = require('../../../scripts/backfill-cjk-titles');
 
 const { resolveIngestTitle } = TmdbDumpClient;
 
@@ -160,55 +155,6 @@ test('resolveIngestTitle: preserves Italian-first behaviour and Latin/digit titl
         }
     }, true);
     assert.deepEqual(numericTitle, { title: '2046', title_en: '2046 EN' });
-});
-
-test('findCompromisedIds: selects non-Latin rows across languages only when title_en/name_en exists', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yaca-t13-backfill-'));
-    const db = new duckdb.Database(':memory:');
-    const con = db.connect();
-    const exec = (sql) => new Promise((res, rej) => con.exec(sql, (err) => err ? rej(err) : res()));
-
-    try {
-        const moviesParquet = path.join(tmpDir, 'movies.parquet').replace(/\\/g, '/');
-        const tvParquet = path.join(tmpDir, 'tv.parquet').replace(/\\/g, '/');
-
-        await exec(`
-            CREATE TABLE movies_test AS SELECT * FROM (VALUES
-                (1, '기생충', 'Parasite', 'ko', 100.0, 5000),
-                (2, 'Иди и смотри', 'Come and See', 'ru', 2.0, 10),
-                (3, 'दंगल', NULL, 'hi', 50.0, 200),
-                (4, 'अज्ञात', '   ', 'hi', 50.0, 200),
-                (5, 'Oldboy', 'Oldboy', 'ko', 80.0, 4000),
-                (6, '2046', '2046', 'zh', 20.0, 300)
-            ) AS t(id, title, title_en, original_language, popularity, vote_count);
-            COPY movies_test TO '${moviesParquet}' (FORMAT PARQUET);
-
-            CREATE TABLE tv_test AS SELECT * FROM (VALUES
-                (10, '오징어 게임', 'Squid Game', 'ko', 120.0, 3000),
-                (11, '進撃の巨人', 'Attack on Titan', 'ja', 3.0, 20),
-                (12, 'Слово пацана', NULL, 'ru', 40.0, 500)
-            ) AS t(id, name, name_en, original_language, popularity, vote_count);
-            COPY tv_test TO '${tvParquet}' (FORMAT PARQUET);
-        `);
-
-        await new Promise((res) => con.close(() => db.close(res)));
-
-        const allMovies = await findCompromisedIds(tmpDir, 'movies', false);
-        assert.deepEqual(allMovies.map(r => r.id), [1, 2]);
-
-        const visibleMovies = await findCompromisedIds(tmpDir, 'movies', true);
-        assert.deepEqual(visibleMovies.map(r => r.id), [1]);
-
-        const allTv = await findCompromisedIds(tmpDir, 'tv', false);
-        assert.deepEqual(allTv.map(r => r.id), [10, 11]);
-
-        const visibleTv = await findCompromisedIds(tmpDir, 'tv', true);
-        assert.deepEqual(visibleTv.map(r => r.id), [10]);
-    } finally {
-        try {
-            fs.rmSync(tmpDir, { recursive: true, force: true });
-        } catch (_) {}
-    }
 });
 
 // TMDB risponde `runtime: 0` quando la durata non la conosce. Nel dump «non lo so» deve essere

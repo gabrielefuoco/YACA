@@ -12,7 +12,6 @@ const { getCatalogKind } = require('../catalog/catalogKind');
 const { getHeroUiGroups } = require('../catalog/registry');
 const { formatPreviewResponse, PREVIEW_CAP } = require('../catalog/previewContract');
 const { catalogHandler } = require('../stremio');
-const { createTmdbClient } = require('../clients/tmdb');
 const { sanitizeString } = require('../infra/helpers');
 
 
@@ -516,51 +515,6 @@ router.post('/anteprima', async (req, res) => {
         console.error('[ConfigurazioneAPI] Errore anteprima catalogo:', err.message);
         return erroreDominio(res, 500, 'non_disponibile', 'Impossibile generare l\'anteprima del catalogo.');
     }
-});
-
-/**
- * POST /api/configurazione/verifica
- * Verifica la validità delle chiavi di configurazione (TMDB, Stremio).
- */
-router.post('/verifica', async (req, res) => {
-    const { tmdbKey, stremioKey, chiavi } = req.body || {};
-    const effectiveTmdb = tmdbKey || chiavi?.tmdb;
-    const effectiveStremio = stremioKey || chiavi?.stremio;
-
-    if (!effectiveTmdb && !effectiveStremio) {
-        return erroreDominio(res, 400, 'richiesta_non_valida', 'Nessuna chiave fornita per la verifica.');
-    }
-
-    const verificati = {};
-
-    // 1. Verifica chiave TMDB
-    if (effectiveTmdb) {
-        try {
-            const client = createTmdbClient(effectiveTmdb);
-            const testRes = await client.get('/configuration');
-            if (testRes.data && testRes.data.images) {
-                verificati.tmdb = true;
-            } else {
-                return erroreDominio(res, 400, 'chiave_non_valida', 'Risposta non valida dal provider TMDB.');
-            }
-        } catch (err) {
-            return erroreDominio(res, 400, 'chiave_non_valida', 'Chiave TMDB non valida o scaduta.');
-        }
-    }
-
-    // 2. Verifica chiave Stremio
-    if (effectiveStremio) {
-        if (typeof effectiveStremio === 'string' && effectiveStremio.trim().length >= 10) {
-            verificati.stremio = true;
-        } else {
-            return erroreDominio(res, 400, 'chiave_non_valida', 'Formato chiave Stremio non valido.');
-        }
-    }
-
-    return res.json({
-        valida: true,
-        verificati
-    });
 });
 
 /**

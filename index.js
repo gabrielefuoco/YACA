@@ -112,12 +112,6 @@ app.get('/health', (req, res) => {
     });
 });
 
-// Endpoint per mitigare l'ibernazione (Scale to Zero) sui free tier.
-// Uptime Robot chiama questa rotta per fare Keep-Alive e prevenire il cold start.
-app.get('/api/cron/warmup', (req, res) => {
-    res.json({ status: 'ok', message: 'Uptime Robot Keep-Alive. Il demone TmdbDumpDaemon gestisce la cache in background.' });
-});
-
 // Rate limiter for auth endpoints (brute-force protection)
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes

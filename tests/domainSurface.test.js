@@ -234,7 +234,6 @@ describe('Superficie di dominio: autenticazione e forma errore unica', () => {
         ['POST', '/api/profilo/aggiorna'],
         ['POST', '/api/configurazione'],
         ['POST', '/api/configurazione/anteprima'],
-        ['POST', '/api/configurazione/verifica'],
         ['GET', '/api/configurazione/preset'],
         ['GET', '/api/ricerca?tipo=titolo&q=matrix'],
         ['GET', '/api/auth/trakt'],
@@ -327,17 +326,6 @@ describe('Rotte /api/configurazione/*', () => {
         expect(res.body.diagnosi).toHaveProperty('candidati');
         expect(res.body.diagnosi).toHaveProperty('entrati');
         expect(res.body.diagnosi).toHaveProperty('tagliati');
-    });
-
-    test('POST /api/configurazione/verifica valida chiavi TMDB e segnala chiavi non valide', async () => {
-        const resValida = await request('POST', '/api/configurazione/verifica', { tmdbKey: 'tmdb-valida' });
-        expect(resValida.status).toBe(200);
-        expect(resValida.body.valida).toBe(true);
-        expect(resValida.body.verificati.tmdb).toBe(true);
-
-        const resVuota = await request('POST', '/api/configurazione/verifica', {});
-        expect(resVuota.status).toBe(400);
-        expect(resVuota.body.error.code).toBe('richiesta_non_valida');
     });
 
     test('GET /api/configurazione/preset restituisce i preset catalogo', async () => {
