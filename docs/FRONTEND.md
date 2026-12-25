@@ -69,7 +69,7 @@ frontend/src/
 │   │   └── DashboardSkeleton.tsx   # Scheletro responsive di caricamento allineato al layout a regime
 │   ├── modals/
 │   │   ├── EditCatalogModal.tsx    # Dialog fullscreen mobile / 95vw desktop con CreatorPanel in modifica
-│   │   ├── SyncLibraryModal.tsx    # Conferma conversione libreria verso formati arricchiti YACA/ERDB
+│   │   ├── SyncLibraryModal.tsx    # Conferma conversione libreria verso formati arricchiti YACA
 │   │   └── TraktAuthModal.tsx      # OAuth Device Flow Trakt (/api/auth/trakt/code + polling /token)
 │   ├── shared/
 │   │   ├── CatalogItem.tsx         # Card catalogo unificata tra Cataloghi Attivi ed Esplora + dialog spiegazione semi grafo
@@ -77,10 +77,12 @@ frontend/src/
 │   │   ├── PosterImage.tsx         # <img> lazy con fallback legato a failedSrc (riprova automaticamente se src cambia)
 │   │   ├── PosterRow.tsx           # Carosello lazy (IntersectionObserver) dei poster di anteprima per CatalogItem/Creator
 │   │   └── AutocompleteSearch.tsx  # Ricerca TMDB debouncata 400 ms (verticale per tag/persone, orizzontale con «+» per titoli)
+│   ├── settings/
+│   │   └── ArtProviderSettings.tsx # Configurazione globale arte a URL pattern (preset Pictorium/RPDB/TOP, 5 slot, chiavi, blur)
 │   └── ui/
 │       ├── action-sheet.tsx        # Menu azioni touch (48 px/riga) costruito in portal su Dialog
 │       ├── AnimatedBackground.tsx  # Canvas WebGL shader crema/terracotta con fallback statico
-│       └── badge.tsx, button.tsx, dialog.tsx, input.tsx, label.tsx, select.tsx, skeleton.tsx, slider.tsx, switch.tsx
+│       └── button.tsx, dialog.tsx, input.tsx, label.tsx, select.tsx, skeleton.tsx, slider.tsx, switch.tsx
 ├── hooks/
 │   ├── useAuth.ts                  # Verifica sessione /api/auth/me; mantiene stato stremioAuth/traktToken senza token in localStorage
 │   ├── useConfig.ts                # Segnale di mount lato client (isLoaded)
@@ -91,7 +93,7 @@ frontend/src/
 │   ├── useFinePointer.ts           # Media query (hover: hover) and (pointer: fine) per abilitare drag HTML5 solo con mouse
 │   └── useBackgroundSync.ts        # Stub no-op: la sync in background è gestita dal server
 ├── lib/
-│   ├── api.ts                      # Unico gateway HTTP del client: cookie (credentials: 'include'), parsing errori, invio opzionale di X-CSRF-Token (non attivo lato server)
+│   ├── api.ts                      # Unico gateway HTTP del client: cookie (credentials: 'include'), parsing errori
 │   ├── constants.ts                # HERO_PRESET_IDS, DEFAULT_PRESET_IDS, opzioni ordinamento/generi/lingue, chiavi storage
 │   ├── catalogKind.ts              # Calcolo mediaSet/anime e conformità ai selettori di tipo
 │   ├── catalogPresentation.ts      # Adapter catalogoVoceToCard() e mappe tipi/fonti UI
@@ -197,20 +199,17 @@ Fissata nei ticket 03 e 11 della mappa `confini` ([`frontend/README.md`](../fron
 | `POST /api/configurazione` | `POST /api/configure`, `POST /api/stremio-addon-update` | [`app/page.tsx`](../frontend/src/app/page.tsx#L219-L291), [`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L136), [`SettingsPage.tsx`](../frontend/src/components/pages/SettingsPage.tsx#L87) |
 | `POST /api/configurazione/anteprima` | `POST /api/preview-catalog`, `POST /api/tmdb/batch-{details,keywords}` | [`CatalogLivePreview.tsx`](../frontend/src/components/dashboard/CatalogLivePreview.tsx#L38), [`PosterRow.tsx`](../frontend/src/components/shared/PosterRow.tsx#L36), [`CreatorPanel.tsx`](../frontend/src/components/dashboard/CreatorPanel.tsx#L285) |
 | `GET /api/configurazione/preset` | `GET /api/presets` | [`usePresets.ts`](../frontend/src/hooks/usePresets.ts#L14) |
-| `POST /api/configurazione/verifica`, `POST /api/configurazione/nome` | `POST /api/validate-tmdb-key`, `POST /api/ai/generate-merged-name` | [`api.ts`](../frontend/src/lib/api.ts#L135-L138) |
-| `GET /api/ricerca?tipo=titolo\|genere\|keyword\|persona&q=...` | `GET /api/tmdb/search/{multi,genre,keyword,person}` | [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L367), [`CreatorPanel.tsx`](../frontend/src/components/dashboard/CreatorPanel.tsx#L694-L981) |
 | `POST /api/auth/{login,logout,stremio}`, `GET /api/auth/me`, `POST /api/auth/trakt/{code,token}`, `DELETE /api/auth/trakt` | `POST /api/stremio-auth`, `POST /trakt/device/{code,token}` | [`LoginPage.tsx`](../frontend/src/components/pages/LoginPage.tsx#L47), [`useAuth.ts`](../frontend/src/hooks/useAuth.ts#L19-L55), [`TraktAuthModal.tsx`](../frontend/src/components/modals/TraktAuthModal.tsx#L42-L86) |
 
-*Nota*: `api.authGuest()` in [`api.ts`](../frontend/src/lib/api.ts#L105-L106) chiama `POST /api/auth/guest`, ma la rotta non è esposta in [`index.js`](../index.js) né utilizzata in [`LoginPage.tsx`](../frontend/src/components/pages/LoginPage.tsx). Le rotte operatore `/api/admin/*` ([`src/api/admin.js`](../src/api/admin.js)) e le rotte del protocollo Stremio (`/manifest.json`, `/:userHandle/...`) non sono chiamate dal client; l'interfaccia web `/admin` è stata eliminata.
+Le rotte operatore `/api/admin/*` ([`src/api/admin.js`](../src/api/admin.js)) e le rotte del protocollo Stremio (`/manifest.json`, `/:userHandle/...`) non sono chiamate dal client; l'interfaccia web `/admin` è stata eliminata.
 
 ### Tabella completa `frontend/src/lib/api.ts` → Backend
 
-Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](../frontend/src/lib/api.ts#L101-L198) con la corrispondente rotta Express:
+Tutte le funzioni esportate da `api` in [`frontend/src/lib/api.ts`](../frontend/src/lib/api.ts) con la corrispondente rotta Express (rimossi nel ticket 07/08 i metodi orfani `authGuest`, `checkUser`, `getProfileAnalytics`, `getSyncStatus`, `clearCache`, `searchTmdbGenres`, `generateMergedName` e `validateTmdbKey`):
 
 | Funzione client (`api.ts`) | Rotta chiamante (client) | Rotta backend montata | Handler / Sorgente |
 |---|---|---|---|
 | `authLogin` ([L103-104](../frontend/src/lib/api.ts#L103)) | `POST /api/auth/login` | `POST /api/auth/login` | [index.js:162](../index.js#L162) → `loginHandler` ([auth/index.js:80](../src/api/auth/index.js#L80)) |
-| `authGuest` ([L105-106](../frontend/src/lib/api.ts#L105)) | `POST /api/auth/guest` | **NESSUNA CORRISPONDENZA** | Assente in [`index.js`](../index.js) e `src/api/auth/index.js` (non usata in `frontend/src/`) |
 | `authMe` ([L107-111](../frontend/src/lib/api.ts#L107)) | `GET /api/auth/me` | `GET /api/auth/me` | [index.js:163](../index.js#L163) → `meHandler` ([auth/index.js:172](../src/api/auth/index.js#L172)) |
 | `authLogout` ([L112](../frontend/src/lib/api.ts#L112)) | `POST /api/auth/logout` | `POST /api/auth/logout` | [index.js:164](../index.js#L164) → `logoutHandler` ([auth/index.js:226](../src/api/auth/index.js#L226)) |
 | `stremioAuth` ([L113-114](../frontend/src/lib/api.ts#L113)) | `POST /api/auth/stremio` | `POST /api/auth/stremio` | [index.js:165](../index.js#L165) → `stremioAuthHandler` ([auth/index.js:291](../src/api/auth/index.js#L291)) |
@@ -221,8 +220,6 @@ Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](.
 | `previewCatalog` ([L125-128](../frontend/src/lib/api.ts#L125)) | `POST /api/configurazione/anteprima` | `POST /api/configurazione/anteprima` | [index.js:174](../index.js#L174) → [configurazione.js:46](../src/api/configurazione.js#L46) |
 | `configure` ([L129-132](../frontend/src/lib/api.ts#L129)) | `POST /api/configurazione` | `POST /api/configurazione` | [index.js:174](../index.js#L174) → [configurazione.js:27](../src/api/configurazione.js#L27) |
 | `stremioAddonUpdate` ([L133-134](../frontend/src/lib/api.ts#L133)) | `POST /api/configurazione` | `POST /api/configurazione` | [index.js:174](../index.js#L174) → [configurazione.js:27](../src/api/configurazione.js#L27) |
-| `validateTmdbKey` ([L135-136](../frontend/src/lib/api.ts#L135)) | `POST /api/configurazione/verifica` | `POST /api/configurazione/verifica` | [index.js:174](../index.js#L174) → [configurazione.js:296](../src/api/configurazione.js#L296) |
-| `generateMergedName` ([L137-138](../frontend/src/lib/api.ts#L137)) | `POST /api/configurazione/nome` | `POST /api/configurazione/nome` | [index.js:174](../index.js#L174) → [configurazione.js:366](../src/api/configurazione.js#L366) |
 | `getProfile` | `GET /api/profilo` | `GET /api/profilo` | [index.js](../index.js) → [profilo.js](../src/api/profilo.js) |
 | `getProfili` | `GET /api/profilo/profili` | `GET /api/profilo/profili` | [profilo.js](../src/api/profilo.js) → `elencaProfili` ([anagrafica.js](../src/profile/anagrafica.js)) |
 | `creaProfilo` | `POST /api/profilo/profili` | `POST /api/profilo/profili` | [profilo.js](../src/api/profilo.js) → `creaProfilo` ([anagrafica.js](../src/profile/anagrafica.js)) |
@@ -238,11 +235,7 @@ Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](.
 | `agentGetIstantanee` | `GET /api/agent/v1/istantanee[?profileId=...]` | `GET /api/agent/v1/istantanee` | [agent/index.js](../src/api/agent/index.js) → `cura.elencaIstantanee` |
 | `agentCompile` | `POST /api/agent/v1/compile` (`{ profileId }`) | `POST /api/agent/v1/compile` | [agent/index.js](../src/api/agent/index.js) → `cura.compila` |
 | `agentAttivaIstantanea` | `POST /api/agent/v1/istantanee/:id/attiva` (`{ profileId }`) | `POST /api/agent/v1/istantanee/:id/attiva` | [agent/index.js](../src/api/agent/index.js) → `cura.tornaAIstantanea` |
-| `checkUser` ([L153-154](../frontend/src/lib/api.ts#L153)) | `GET /api/profilo` | `GET /api/profilo` | [index.js:173](../index.js#L173) → [profilo.js:33](../src/api/profilo.js#L33) |
-| `getProfileAnalytics` ([L155-156](../frontend/src/lib/api.ts#L155)) | `GET /api/profilo[?profileId=...]` | `GET /api/profilo` | [index.js:173](../index.js#L173) → [profilo.js:33](../src/api/profilo.js#L33) |
-| `getSyncStatus` ([L157-158](../frontend/src/lib/api.ts#L157)) | `GET /api/profilo/sincronizzazione?profileId=...` | `GET /api/profilo/sincronizzazione` | [index.js:173](../index.js#L173) → [profilo.js:512](../src/api/profilo.js#L512) |
 | `refreshSync` ([L159-160](../frontend/src/lib/api.ts#L159)) | `POST /api/profilo/sincronizzazione` | `POST /api/profilo/sincronizzazione` | [index.js:173](../index.js#L173) → [profilo.js:539](../src/api/profilo.js#L539) |
-| `clearCache` ([L161-162](../frontend/src/lib/api.ts#L161)) | `POST /api/profilo/aggiorna` | `POST /api/profilo/aggiorna` | [index.js:173](../index.js#L173) → [profilo.js:585](../src/api/profilo.js#L585) |
 | `getLibrary` ([L164-165](../frontend/src/lib/api.ts#L164)) | `GET /api/profilo/libreria` | `GET /api/profilo/libreria` | [index.js:173](../index.js#L173) → [profilo.js:252](../src/api/profilo.js#L252) |
 | `addToLibrary` ([L166-170](../frontend/src/lib/api.ts#L166)) | `POST /api/profilo/libreria` | `POST /api/profilo/libreria` | [index.js:173](../index.js#L173) → [profilo.js:289](../src/api/profilo.js#L289) |
 | `removeFromLibrary` ([L171-175](../frontend/src/lib/api.ts#L171)) | `DELETE /api/profilo/libreria/:itemId` | `DELETE /api/profilo/libreria/:itemId` | [index.js:173](../index.js#L173) → [profilo.js:370](../src/api/profilo.js#L370) |
@@ -251,21 +244,18 @@ Tutte le 36 funzioni esportate da `api` in [`frontend/src/lib/api.ts:101-198`](.
 | `removeWatchedLibrary` ([L184-185](../frontend/src/lib/api.ts#L184)) | `POST /api/profilo/libreria/visti` | `POST /api/profilo/libreria/visti` | [index.js:173](../index.js#L173) → [profilo.js:485](../src/api/profilo.js#L485) |
 | `convertLibrary` ([L186-187](../frontend/src/lib/api.ts#L186)) | `POST /api/profilo/sincronizzazione` | `POST /api/profilo/sincronizzazione` | [index.js:173](../index.js#L173) → [profilo.js:539](../src/api/profilo.js#L539) |
 | `searchTmdbKeywords` ([L190-191](../frontend/src/lib/api.ts#L190)) | `GET /api/ricerca?tipo=keyword&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
-| `searchTmdbGenres` ([L192-193](../frontend/src/lib/api.ts#L192)) | `GET /api/ricerca?tipo=genere&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
 | `searchTmdbPeople` ([L194-195](../frontend/src/lib/api.ts#L194)) | `GET /api/ricerca?tipo=persona&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
 | `searchTmdbMulti` ([L196-197](../frontend/src/lib/api.ts#L196)) | `GET /api/ricerca?tipo=titolo&q=...` | `GET /api/ricerca` | [index.js:175](../index.js#L175) → [ricerca.js:20](../src/api/ricerca.js#L20) |
 
 Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/trakt` ([index.js:164](../index.js#L164)), `GET /api/cron/warmup` ([index.js:145](../index.js#L145)) e le rotte operatore `src/api/admin.js` ([index.js:180](../index.js#L180)). Il 04/12/2026 sono state rimosse `GET /api/presets` e le rotte legacy di `src/api/tmdb.js`: nessun chiamante, e `tests/legacyRoutes.test.js` ne fissa il `404`.
 
-### Contratto di sessione, errore e CSRF
+### Contratto di sessione e errore
 
-1. **Cookie JWT `HttpOnly`**: al login (`POST /api/auth/login`), [`loginHandler`](../src/api/auth/index.js#L80-L164) autentica su Stremio, firma un JWT con scadenza `7d` e imposta il cookie `yaca_session` (`httpOnly: true`, `secure: true`, `sameSite: 'none'` per supportare contesti iframe/Stremio Web, [`src/api/auth/index.js`](../src/api/auth/index.js#L35-L45)). Tutte le chiamate in [`api.ts`](../frontend/src/lib/api.ts#L59-L97) inviano `credentials: 'include'`.
+1. **Cookie JWT `HttpOnly`**: al login (`POST /api/auth/login`), [`loginHandler`](../src/api/auth/index.js#L80-L164) autentica su Stremio, firma un JWT con scadenza `7d` e imposta il cookie `yaca_session` (`httpOnly: true`, `secure: true`, `sameSite: 'none'` per supportare contesti iframe/Stremio Web, [`src/api/auth/index.js`](../src/api/auth/index.js#L35-L45)). Tutte le chiamate in [`api.ts`](../frontend/src/lib/api.ts) inviano `credentials: 'include'`.
 2. **Identità lato server**: [`richiedeSessione`](../src/api/middleware/sessione.js#L40-L52) estrae `userId` esclusivamente dal cookie e lo assegna a `req.utenteId`; nessuna rotta di dominio si fida di un `userId` mandato dal client.
 3. **Nessun token sensibile in `localStorage`**: [`useAuth.ts`](../frontend/src/hooks/useAuth.ts#L6-L38) non legge né scrive token in `localStorage`. Al reload via `GET /api/auth/me`, `stremioAuth.authKey` resta `''` e `traktToken` assume la sentinella `'connected'` se Trakt è collegato. `localStorage` conserva solo `yaca_user_id`, `yaca_editing_profile_id` e `yaca_my_lists` ([`constants.ts`](../frontend/src/lib/constants.ts#L81-L89)).
-4. **Forma unica dell'errore**: le rotte di dominio rispondono con `{ error: { code, message } }` ([`sessione.js`](../src/api/middleware/sessione.js#L55-L62)). [`handleResponse`](../frontend/src/lib/api.ts#L23-L52) estrae `errData.error.message` e imposta `error.code` e `error.status` sull'eccezione (mantenendo fallback se arriva `{ error: string }`, come da [`src/api/configure/index.js`](../src/api/configure/index.js#L178-L182)).
-
-> [!IMPORTANT]
-> **Stato reale del CSRF**: [`frontend/src/lib/api.ts`](../frontend/src/lib/api.ts#L17-L21) legge un eventuale cookie `yaca_csrf` e inietta `X-CSRF-Token` nelle richieste `POST`, `PUT` e `DELETE`. Lato backend attuale ([`index.js`](../index.js), [`src/api/auth/index.js`](../src/api/auth/index.js), [`src/api/middleware/sessione.js`](../src/api/middleware/sessione.js)), il server **non emette** il cookie `yaca_csrf` né **valida** `X-CSRF-Token`: la protezione contro accessi cross-user si basa sulla sessione `yaca_session` letta via `cookieParser()` e sul rate limiting (`authLimiter`: 20 req/15 min; `domainLimiter`: 120 req/min in [`index.js`](../index.js#L153-L175)).
+4. **Forma unica dell'errore**: le rotte di dominio rispondono con `{ error: { code, message } }` ([`sessione.js`](../src/api/middleware/sessione.js#L55-L62)). [`handleResponse`](../frontend/src/lib/api.ts) estrae `errData.error.message` e imposta `error.code` e `error.status` sull'eccezione (mantenendo fallback se arriva `{ error: string }`, come da [`src/api/configure/index.js`](../src/api/configure/index.js#L178-L182)).
+5. **Protezione cross-user**: si basa sulla sessione `yaca_session` letta via `cookieParser()` e sul rate limiting (`authLimiter`: 20 req/15 min; `domainLimiter`: 120 req/min). Il codice CSRF morto lato client è stato rimosso (ticket 07).
 
 ---
 
@@ -295,6 +285,13 @@ Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/t
 
 > **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api` e dalla migrazione frontend del 23/12/2026: le cinque modalità (`generale`, `film`, `serie`, `anime`, `bambini`), le rotte `/api/profilo/modi*`, `useModoCatalogs.ts` e il parametro `?modo=` sono stati rimossi sia dal backend sia dal frontend. Il modello in vigore è §«Profili-persona e tipi» qui sopra e [PROFILE_AND_IDENTITY.md](PROFILE_AND_IDENTITY.md).
 
+### Configurazione arte e URL pattern (`ArtProviderSettings.tsx`)
+
+In [`SettingsPage.tsx`](../frontend/src/components/pages/SettingsPage.tsx) è montato [`ArtProviderSettings.tsx`](../frontend/src/components/settings/ArtProviderSettings.tsx), che gestisce `artConfig` a livello globale di account (`api.configure({ artConfig })`):
+- selezione preset (`Nessuno (TMDB)`, `Pictorium (ElfHosted)` con `fmt=jpeg`, `RPDB`, `TOP Posters`);
+- editing dei 5 slot pattern (`poster`, `background`, `landscape`, `logo`, `thumbnail`), delle chiavi provider (`pictorium_u`, `pictorium_key`, `rpdb_key`, `top_key`) e delle opzioni (`language`, `blur`, `rv`, `badge`);
+- al salvataggio il backend invalida la cache dei cataloghi dell'account (`cache.invalidaCataloghiUtente`, Q24).
+
 ### Cursori di raccomandazione (`tonalita` e `notorieta`)
 
 Sia [`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L98-L146) (nella sezione modalità e nella tab `gusti`) sia [`SettingsPage.tsx`](../frontend/src/components/pages/SettingsPage.tsx#L75-L97) espongono due cursori a livello di account (`tonalita` da cupa/tesa a leggera/cozy e `notorieta` da nicchia/cult a mainstream, range `-1..+1`, passo `0.1`). Nella tab `gusti`, [`CatalogLivePreview.tsx`](../frontend/src/components/dashboard/CatalogLivePreview.tsx) interroga `POST /api/configurazione/anteprima` quantizzando i valori a `0.1` e mostrando fino a 20 card con il badge `% Match`.
@@ -304,7 +301,7 @@ Sia [`DashboardPage.tsx`](../frontend/src/components/pages/DashboardPage.tsx#L98
 - **Costruttore cataloghi** ([`CreatorPanel.tsx`](../frontend/src/components/dashboard/CreatorPanel.tsx)): supporta le strategie `ai` (*Scrivi in sintassi*, con `LEGENDA` cliccabile a `:22-39` e parsing deterministico lato server su `POST /api/configurazione/anteprima`), `discovery`, `similar` e `manual_list` (con ricerca TMDB via [`AutocompleteSearch.tsx`](../frontend/src/components/shared/AutocompleteSearch.tsx) su `/api/ricerca?tipo=titolo`). Al salvataggio (`handleSave`, `:431-497`), le liste manuali restano `queries`, mentre gli altri blocchi vengono serializzati in `testo` (una riga per blocco tramite `testoDaBlocco`, `:369-395`).
 - **Esplora** ([`ExplorePanel.tsx`](../frontend/src/components/dashboard/ExplorePanel.tsx#L11-L65)): costruisce pillole dinamiche (`Raccomandazioni`, `Le mie creazioni`, `Tutti`, le 19 categorie `ESPLORA_CATEGORIES` e la separazione `Film anime` / `Serie anime`) normalizzando case e spazi con `cleanCategory()`, e rende i cataloghi con lo stesso componente [`CatalogItem.tsx`](../frontend/src/components/shared/CatalogItem.tsx) usato in `ActiveCatalogsPanel` tramite [`catalogoVoceToCard`](../frontend/src/lib/catalogPresentation.ts#L34-L65).
 - **Contratto locandine e touch** (decisioni D2-D4 e D8 di `.scratch/frontend-verifica/map.md`):
-  - Nessun velo cliccabile o titolo sovrapposto sopra l'immagine: [`PosterCard.tsx`](../frontend/src/components/shared/PosterCard.tsx#L52-L112) espone `titlePlacement: 'none' | 'below'` (`none` in [`PosterRow.tsx`](../frontend/src/components/shared/PosterRow.tsx) e [`CatalogLivePreview.tsx`](../frontend/src/components/dashboard/CatalogLivePreview.tsx) perché i poster ERDB portano già titolo e badge; `below` in [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx), [`AutocompleteSearch.tsx`](../frontend/src/components/shared/AutocompleteSearch.tsx) e liste manuali del `CreatorPanel`).
+  - Nessun velo cliccabile o titolo sovrapposto sopra l'immagine: [`PosterCard.tsx`](../frontend/src/components/shared/PosterCard.tsx#L52-L112) espone `titlePlacement: 'none' | 'below'` (`none` in [`PosterRow.tsx`](../frontend/src/components/shared/PosterRow.tsx) e [`CatalogLivePreview.tsx`](../frontend/src/components/dashboard/CatalogLivePreview.tsx) quando i poster del provider portano già titolo/voto; `below` in [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx), [`AutocompleteSearch.tsx`](../frontend/src/components/shared/AutocompleteSearch.tsx) e liste manuali del `CreatorPanel`).
   - Il tap sulla locandina è inerte fuori dalla modalità selezione; le azioni esplicite stanno nello slot `actions` in alto a destra (`44×44 px`), aprendo [`ActionSheet`](../frontend/src/components/ui/action-sheet.tsx) su `Dialog` in libreria.
   - Il drag HTML5 (`draggable`) è abilitato solo con mouse tramite [`useFinePointer()`](../frontend/src/hooks/useFinePointer.ts) in [`CatalogItem.tsx`](../frontend/src/components/shared/CatalogItem.tsx#L99) e [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L408); su touch il riordino passa dalle frecce su/giù (`CatalogItem`) o dalla modalità «Ordina» con frecce ←/→ (`UserLibraryPanel`).
 - **Libreria utente** ([`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx)): deduplica difensiva tramite [`getCanonicalLibraryKey`](../frontend/src/lib/libraryCanonical.ts#L10-L39), ordine personalizzato persistito via `PUT /api/profilo/libreria/ordine` (`raw_ui_state.libraryOrder`), e rimozione dei titoli visti in due passi (`GET /api/profilo/libreria/visti` per il conteggio di anteprima con conferma esplicita, poi `POST /api/profilo/libreria/visti`).

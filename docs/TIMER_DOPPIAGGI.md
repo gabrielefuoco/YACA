@@ -31,7 +31,7 @@ A differenza del modulo gemello [`services/anime-source`](../services/anime-sour
 2. **Accesso diretto ai dump del catalogo & Lock**:
    Il modulo ha bisogno di leggere `master_movies.jsonl` e `master_tv.jsonl` e di scrivere `ita_annotations.*` nel volume Docker `yaca_tmdb` (`/var/lib/docker/volumes/yaca_tmdb/_data`). Per evitare sovrapposizioni tra giri consecutivi sullo stesso artefatto, `ops/yaca-doppiaggi.sh:95-96` acquisisce un lock esclusivo `flock -w 300 9` su `/run/yaca-doppiaggi.lock` **dopo** la gestione rapida di `--health-check`.
 3. **Coerenza con le operazioni esistenti**:
-   Segue il pattern dei job batch schedulati di YACA in [`ops/`](../ops) (`yaca-poster-eventi.*`, `yaca-poster-gc.*`, `yaca-backup.*`, `yaca-dump-backup.*`).
+   Segue il pattern dei job batch schedulati di YACA in [`ops/`](../ops) (`yaca-backup.*`, `yaca-dump-backup.*`).
 
 ---
 
@@ -136,7 +136,7 @@ cat /var/lib/docker/volumes/yaca_tmdb/_data/ita_annotations.diff.json
 ```
 
 Dal lato dell'app, [`scripts/push-diff-in-coda.js`](../scripts/push-diff-in-coda.js) legge quell'artefatto e mette in coda
-([`src/posters/codaEventi.js`](../src/posters/codaEventi.js)) un evento per ogni cambiamento, così i poster vengono ricomposti senza
+[`scripts/push-diff-in-coda.js`](../scripts/push-diff-in-coda.js), che invalida in Redis le pagine `tmdb_catalog:*` contenenti i titoli cambiati (così il suffisso ` · ITA` nel nome si aggiorna subito senza attendere il TTL di 14 giorni).
 aspettare il TTL. L'app legge invece le annotazioni finali tramite [`src/catalog/itaAnnotations.js:37`](../src/catalog/itaAnnotations.js#L37) (snapshot in RAM con TTL 60 s).
 
 **Dal 04/10/2026 la push è dentro il giro** (`ops/yaca-doppiaggi.sh`, passo 8), non più un comando a

@@ -1,6 +1,6 @@
 # Kitsu & TMDB: Strategia Ibrida di Mapping
 
-Questo documento descrive come **YACA** classifica i contenuti anime (`_isAnime`), mappa gli identificativi TMDB↔Kitsu per serie multi-stagione e film, gestisce fallback/collisioni in `metaHandler` e integra gli id Kitsu nella cache poster ERDB. È rivolto a chi lavora su `src/anime/`, `src/stremio/meta.js` e `src/indice/`.
+Questo documento descrive come **YACA** classifica i contenuti anime (`_isAnime`), mappa gli identificativi TMDB↔Kitsu per serie multi-stagione e film e gestisce fallback/collisioni in `metaHandler`. È rivolto a chi lavora su `src/anime/`, `src/stremio/meta.js` e `src/indice/`.
 
 > **Superata il 23/12/2026** dal ticket 02 della mappa `cura-e-api`: `MODI_ABILITATI` non esiste più. La politica anime si legge dai `typeSelectors` passati dai consumatori (proiezione delle leve del tipo del profilo, `selettoriDaLeve` in [`src/profile/tipo.js`](../src/profile/tipo.js)): dove questo documento dice «con `MODI_ABILITATI=1` … `neutral`», leggi che senza selettore la politica è `neutral`.
 
@@ -150,17 +150,13 @@ Ogni episodio mappato riceve `video.id = 'kitsu:' + mapped.kitsuId + ':' + mappe
 
 ---
 
-## 4. Poster ERDB e `resolveKitsuDaTmdbId`
+## 4. `resolveKitsuDaTmdbId` (risoluzione con motivo)
 
-- **Chiave ERDB**: `getErdbId` ([StremioFormatter.js:112-114](../src/stremio/formatters/StremioFormatter.js#L112-L114)) mantiene `kitsu:<id>` invariato per gli item Kitsu, così ERDB serve la copertina della singola stagione anziché quella generica TMDB della serie.
-- **Lista offline anime**: [scripts/erdb-builder/dump-list-anime.js](../scripts/erdb-builder/dump-list-anime.js) incrocia Fribb con `movies.parquet` e `tv.parquet` (gestendo `themoviedb_id.movie` come array) ed emette `{ erdbId: "kitsu:{id}", badge: "ITA" }` per [src/posters/erdb/build.js](../src/posters/erdb/build.js).
-- **Risoluzione a runtime con motivo (`resolveKitsuDaTmdbId`)**: [src/anime/mapping.js:79-86,559-591](../src/anime/mapping.js#L559-L591) distingue 6 motivi (`MOTIVI_RESOLVE_KITSU`: `mappato`, `non_e_un_anime`, `anime_senza_kitsu`, `store_non_pronto`, `tipo_non_gestito`, `id_mancante`). Il drenatore [src/posters/drenaCodaPoster.js:129-158](../src/posters/drenaCodaPoster.js#L129-L158) conta i motivi e segnala `store_non_pronto` così i poster anime non vengono ricostruiti solo lato TMDB in silenzio.
+[src/anime/mapping.js:79-86,559-591](../src/anime/mapping.js#L559-L591) distingue 6 motivi (`MOTIVI_RESOLVE_KITSU`: `mappato`, `non_e_un_anime`, `anime_senza_kitsu`, `store_non_pronto`, `tipo_non_gestito`, `id_mancante`). *(I poster ERDB e `scripts/erdb-builder/` sono stati rimossi il 25/12/2026 con il ticket 03 della mappa `poster-e-cancellazioni`.)*
 
 ---
 
 ## 5. ~~Part Detection via `src/clients/kitsu.js`~~ — superata dal 09/07/2026
 
 > [!CAUTION]
-> Il modulo `src/clients/kitsu.js` (insieme a `TmdbToKitsuMapper.js`, `KitsuProvider` e `TmdbToKitsuMapping`) è stato rimosso il **09/07/2026** (commit `a028ff6`). Nessun codice popola più `item._kitsuPart`, quindi il ramo `if (item._kitsuPart)` in [StremioFormatter.js:313-319](../src/stremio/formatters/StremioFormatter.js#L313-L319) è dormiente.
-
-Resta invece attivo il fallback testuale sul titolo dell'item in [StremioFormatter.js:291-296,321-336](../src/stremio/formatters/StremioFormatter.js#L321-L336): se il nome contiene `Stagione|Season N` o `Parte|Part|Cour N`, `sanitizeCatalogMeta` estrae rispettivamente `S{N}` e `Pt{N}` in `tlBadge` (quando il badge stagione/parte è attivo) e ripulisce la dicitura da `baseName`.
+> Il modulo `src/clients/kitsu.js` (insieme a `TmdbToKitsuMapper.js`, `KitsuProvider` e `TmdbToKitsuMapping`) è stato rimosso il **09/07/2026** (commit `a028ff6`). Il badge stagione/parte (`tlBadge`) e lo strip di `Parte X` / `Part X` / `Cour X` sono stati rimossi il **25/12/2026** (ticket 02, Q20); in `StremioFormatter.js` resta solo lo strip di `Stagione X` / `Season X` dal nome (`pulisciNomeBase`).

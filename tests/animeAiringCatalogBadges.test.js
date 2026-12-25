@@ -380,10 +380,12 @@ describe('Badge sub/ITA dal documento di stato', () => {
         const [sub, dub] = result.metas;
 
         expect(sub.id).toBe('kitsu:48269');
-        // Decisione aperta EP 12 / ITA 8: nessun badge disegnato sul poster con ERDB spento.
+        // Ticket 10: EP 12 / ITA 8 persi come tlBadge — niente _forceBadgeText né /erdb-poster/.
+        expect(sub._forceBadgeText).toBeUndefined();
         expect(sub.poster).not.toContain('/erdb-poster/');
 
         expect(dub.id).toBe('kitsu:48269_ita_offset');
+        expect(dub._forceBadgeText).toBeUndefined();
         expect(dub.poster).not.toContain('/erdb-poster/');
 
         // Entrambe le card puntano allo stesso `kitsu:{id}` sotto il suffisso di presentazione.

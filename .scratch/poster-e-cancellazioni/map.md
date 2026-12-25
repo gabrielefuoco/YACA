@@ -2,6 +2,8 @@
 
 ## Destination
 
+**Stato mappa: chiusa (25/12/2026)** — ticket 01–06, 09, 10 `resolved`; ticket 07–08 `done`.
+
 Togliere ERDB da YACA e mettere i poster su **URL pattern** configurabile (default Pictorium
 hosted), come fa AIO: spariscono container, volume da 15,9 GB, coda, drenatore, GC e due
 timer. Insieme: i campi della scheda che Stremio legge (da AIO, Q1–Q7), il serve-stale su
