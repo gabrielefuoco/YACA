@@ -16,6 +16,7 @@ const posterIndex = require('../../posters/posterIndex');
 // unica fonte di verità, così il riallineamento non punta a un numero diverso da quello che
 // il formatter scrive negli URL nuovi.
 const { BADGE_IMG_VERSION, calcolaVersionePoster } = require('./posterBadgeVersion');
+const { resolveArtForMeta } = require('../artPatterns');
 
 // Etichetta del badge "doppiato" nella cache: la stessa costante del costruttore
 // (scripts/erdb-builder/dump-list.js, BADGE_ITA). Non è un'invenzione: se non coincide,
@@ -254,8 +255,9 @@ function sanitizeCatalogMeta(item, options = {}) {
     // più perso dalla seconda sanitizzazione/cache.
     normalizeAnimeMarker(item);
 
-    // `userConfig` non serve più: l'immagine non dipende più dalla configurazione ERDB del profilo.
-    const { shouldApplyEpisodeBadge, isLandscapeEnabled, hostUrl } = options;
+    const { shouldApplyEpisodeBadge, isLandscapeEnabled, hostUrl, userConfig } = options;
+    const artConfig = options.artConfig || userConfig?.artConfig || null;
+    const tmdbKey = options.tmdbKey || userConfig?.apiKeys?.tmdb || '';
     let badgeText = (shouldApplyEpisodeBadge || item._forceBadgeText) ? getEpisodeBadgeText(item) : null;
 
     if (item._itaBadge) {
@@ -345,73 +347,32 @@ function sanitizeCatalogMeta(item, options = {}) {
         sourceImage = item._rawPoster || item.poster;
     }
 
-    // Save _rawPoster for idempotency on repeated formats (e.g. applyPostCacheBadges)
     const rawPoster = item._rawPoster || sourceImage;
 
+    // Sfondo, logo e miniature: fallback TMDB (il logo può arrivare solo in `rawTMDB.images.logos`).
+    const rawBackground = item.background;
+    const rawLogo = item.logo || logoTmdbDaRaw(item);
 
-    // Sfondo, logo e miniature: **non più ERDB**.
-    // - `background` e `logo` arrivano già da TMDB (`src/clients/tmdb.js`, `image.tmdb.org`):
-    //   qui non li si sovrascrive più, si usa quello che c'è. Il logo può mancare sul meta
-    //   ricostruito da DuckDB (che porta solo `rawTMDB.images.logos`): in quel caso lo si
-    //   ricava da lì, sempre da TMDB — togliere ERDB non deve far sparire il logo dalla scheda.
-    // - `videos`: ogni episodio porta già il proprio `thumbnail` di TMDB (è il `still_path`,
-    //   costruito in `fetchTmdbEpisodes`). Una scheda con 373 episodi non deve più fare 373
-    //   richieste a un server remoto per disegnare le miniature.
-    const background = item.background;
-    const logo = item.logo || logoTmdbDaRaw(item);
-    const videos = item.videos;
+    // Unico punto di decisione per l'arte (Q14–Q18, Q21, Q22): risolve i 5 slot
+    // via URL pattern globale dell'account. Pattern vuoto o placeholder obbligatorio
+    // mancante ⇒ fallback all'arte normale (TMDB). Nessuna composizione locale del badge.
+    const art = resolveArtForMeta(item, {
+        artConfig,
+        tmdbKey,
+        isLandscapeEnabled,
+        rawPoster,
+        rawBackground,
+        rawLogo
+    });
 
+    const poster = art.poster;
+    const background = art.background;
+    const logo = art.logo;
+    const videos = art.videos;
+    const landscapePoster = art.landscapePoster;
 
     // Anime fuori dal catalogo novità: fuori resta SOLO il badge ITA, quindi la stagione non si mostra.
     if (item._itaOnlyBadge) tlBadge = null;
-
-    let poster = sourceImage;
-    if ((badgeText || tlBadge) && hostUrl && sourceImage) {
-        if (!posterErdbId && item.id) {
-            posterErdbId = getErdbId(item, 'poster') || getErdbId(item);
-        }
-        if (posterErdbId) {
-            poster = urlPosterComposto(hostUrl, {
-                erdbId: posterErdbId,
-                badge: badgeText,
-                source: sourceImage,
-                tlBadge
-            }) || sourceImage;
-        }
-    } else if (badgeText) {
-        // Log why poster URL wasn't rewritten (only first time to avoid spam)
-        if (!sanitizeCatalogMeta._loggedOnce) {
-            // console.warn(`[Badge] Poster URL NOT rewritten! badgeText="${badgeText}", hostUrl="${hostUrl}", sourceImage="${sourceImage ? sourceImage.substring(0, 60) : 'null'}"`);
-            sanitizeCatalogMeta._loggedOnce = true;
-        }
-    }
-
-    // ---- Cache dei poster già composti: si PREFERISCE il file, non si sostituisce la logica ----
-    // Se il file c'è si serve quello (hit statico immediato). Se non c'è:
-    // - per titoli doppiati (soloIta o itaCacheBadge) si rimanda a urlPosterComposto per rendering on-miss;
-    // - per titoli non doppiati e senza badge, si resta sul poster di TMDB (nessuna composizione necessaria).
-    if (hostUrl && posterErdbId && finalPosterShape === 'poster') {
-        const soloIta = !tlBadge && badgeText === BADGE_ITA;
-        const senzaBadge = !badgeText && !tlBadge;
-        if (soloIta) {
-            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, BADGE_ITA);
-            if (urlInCache) {
-                poster = urlInCache;
-            } else {
-                poster = urlPosterComposto(hostUrl, {
-                    erdbId: posterErdbId,
-                    badge: BADGE_ITA,
-                    source: sourceImage
-                }) || poster;
-            }
-        } else if (senzaBadge) {
-            const cacheBadge = (options.itaCacheBadge === true) ? BADGE_ITA : null;
-            const urlInCache = urlPosterInCache(hostUrl, posterErdbId, cacheBadge);
-            if (urlInCache) {
-                poster = urlInCache;
-            }
-        }
-    }
 
 
 
@@ -437,6 +398,10 @@ function sanitizeCatalogMeta(item, options = {}) {
         _rawName: baseName, // Save raw base name for idempotency in applyPostCacheBadges
         _rawPoster: rawPoster, // Save raw poster to prevent nested proxies
     };
+
+    if (landscapePoster) {
+        baseItem.landscapePoster = landscapePoster;
+    }
 
     if (item._yacaMatch !== undefined) {
         baseItem._yacaMatch = item._yacaMatch;

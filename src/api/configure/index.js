@@ -1,5 +1,6 @@
 const UserConfig = require('../../models/UserConfig');
 const { validateAuth, validateKeys, sanitizeCustomCatalogs } = require('./validators');
+const { normalizeArtConfig } = require('../../stremio/artPatterns');
 // La validazione di DOMINIO delle definizioni di catalogo (decisione 23: il catalogo possiede
 // tipo + validazione + derivazioni). Fino al 18/10/2026 esisteva e non la chiamava nessuno: una
 // definizione con un filtro che la fonte non sa servire veniva accettata e falliva DOPO, al
@@ -141,6 +142,9 @@ module.exports = async (req, res) => {
         }
 
         if (hasApiKeys) updateData.apiKeys = apiKeys;
+        if (req.body.artConfig !== undefined && req.body.artConfig !== null && typeof req.body.artConfig === 'object') {
+            updateData.artConfig = normalizeArtConfig(req.body.artConfig);
+        }
         if (parsedProfiles !== undefined) updateData.profiles = parsedProfiles;
         if (customCatalogs !== undefined) {
             validaDefinizioniCatalogo(customCatalogs);
@@ -172,6 +176,7 @@ module.exports = async (req, res) => {
             manifestUrl,
             configVersion: userDoc.config?.configVersion,
             apiKeys: userDoc.apiKeys, // Return keys for frontend state sync
+            artConfig: userDoc.artConfig || null,
             warnings,
             heroCatalogs: getHeroUiGroups(),
             message: userDoc.apiKeys?.stremio && manifestChanged

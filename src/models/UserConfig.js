@@ -15,6 +15,7 @@ const UserAccount = require('./UserAccount');
 const { buildManifestFingerprint } = require('../stremio');
 const { isTipoValido } = require('../profile/tipo');
 const { profiloDiPartenza } = require('../profile/door');
+const { mergeArtConfig, normalizeArtConfig } = require('../stremio/artPatterns');
 const UserConfig = {
     _decryptApiKeys(apiKeysObj) {
         if (!apiKeysObj) return {};
@@ -231,6 +232,11 @@ const UserConfig = {
                     });
                 }
 
+                if (localData.artConfig !== undefined) {
+                    const existingArt = existingAccount?.artConfig?.toObject?.() || existingAccount?.artConfig || null;
+                    accountUpdate.$set.artConfig = mergeArtConfig(existingArt, localData.artConfig);
+                }
+
                 if (Object.keys(accountUnset).length > 0) accountUpdate.$unset = accountUnset;
                 if (Object.keys(accountUpdate.$set).length === 0) delete accountUpdate.$set;
 
@@ -364,6 +370,9 @@ const UserConfig = {
             userId: account?.userId || null,
             addonUuid: addonConfig?.uuid || account?.addonUuid || null,
             apiKeys: this._decryptApiKeys(account?.apiKeys?.toObject?.() || account?.apiKeys || {}),
+            artConfig: account?.artConfig
+                ? normalizeArtConfig(account.artConfig?.toObject?.() || account.artConfig)
+                : null,
             profiles: resolvedProfiles,
             customCatalogs: addonConfig?.customCatalogs || [],
             activeProfileId: addonConfig?.config?.activeProfileId,
@@ -399,6 +408,7 @@ const UserConfig = {
             email: accountObj.email,
             addonUuid: accountObj.addonUuid,
             apiKeys: this._decryptApiKeys(accountObj.apiKeys || {}),
+            artConfig: accountObj.artConfig ? normalizeArtConfig(accountObj.artConfig) : null,
             profiles: configObj.profiles || [],
             customCatalogs: configObj.customCatalogs || [],
             config: configObj.config || {},

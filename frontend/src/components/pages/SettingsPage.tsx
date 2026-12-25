@@ -1,11 +1,12 @@
 'use client';
 import { useState, useRef } from 'react';
 import { TraktAuthModal } from '@/components/modals/TraktAuthModal';
-import { Profile, Catalog, MyList, CataloghiEsploraResponse } from '@/types';
+import { Profile, Catalog, MyList, ArtConfig, CataloghiEsploraResponse } from '@/types';
 import { AppTab } from '@/components/layout/TabNav';
 import { UserLibraryPanel } from '@/components/dashboard/UserLibraryPanel';
 import { CreatorPanel } from '@/components/dashboard/CreatorPanel';
 import { CatalogLivePreview } from '@/components/dashboard/CatalogLivePreview';
+import { ArtProviderSettings } from '@/components/settings/ArtProviderSettings';
 import { Slider } from '@/components/ui/slider';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
@@ -36,6 +37,8 @@ interface SettingsPageProps {
   onSaveMyList?: (list: MyList) => void;
   onConfigChanged?: (configVersion: string) => void;
   cataloghiData?: CataloghiEsploraResponse | null;
+  artConfig?: ArtConfig | null;
+  onArtConfigSaved?: (artConfig: ArtConfig) => void;
 }
 
 export function SettingsPage({
@@ -58,6 +61,8 @@ export function SettingsPage({
   onSaveMyList,
   onConfigChanged,
   cataloghiData,
+  artConfig,
+  onArtConfigSaved,
 }: SettingsPageProps) {
   const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
   const settings = activeProfile?.settings ?? {};
@@ -367,6 +372,9 @@ export function SettingsPage({
               </Button>
             </div>
           </section>
+
+          {/* Configurazione arte globale (URL pattern, Q15) */}
+          <ArtProviderSettings initialArtConfig={artConfig} onSaved={onArtConfigSaved} />
         </div>
       )}
 
