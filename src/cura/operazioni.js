@@ -23,6 +23,7 @@ const OPERAZIONI_AMMESSE = Object.freeze([
     'riga.ordina',
     'riga.aggiungi',
     'riga.togli',
+    'riga.nascondi',
     'riga.semi',
     'riga.semiMotore',
     'riga.sposta',
@@ -38,6 +39,7 @@ const CAMPI_PER_OPERAZIONE = Object.freeze({
     'riga.ordina': ['op', 'ids'],
     'riga.aggiungi': ['op', 'rowId', 'nome', 'semi'],
     'riga.togli': ['op', 'rowId'],
+    'riga.nascondi': ['op', 'rowId', 'nascosto'],
     'riga.semi': ['op', 'rowId', 'aggiungi', 'togli'],
     'riga.semiMotore': ['op', 'rowId', 'aggiungi', 'togli'],
     'riga.sposta': ['op', 'seme', 'da', 'a'],
@@ -275,6 +277,17 @@ function validaOperazioniStruttura(operazioni) {
             case 'riga.togli':
                 uscite.push({ op: op.op, rowId: validaRowId(op.rowId) });
                 break;
+            case 'riga.nascondi': {
+                let nascosto = true;
+                if (op.nascosto !== undefined) {
+                    if (typeof op.nascosto !== 'boolean') {
+                        throw richiestaNonValida('Il campo `nascosto` deve essere booleano (true/false).');
+                    }
+                    nascosto = op.nascosto;
+                }
+                uscite.push({ op: op.op, rowId: validaRowId(op.rowId), nascosto });
+                break;
+            }
             case 'riga.semi': {
                 const haAggiungi = op.aggiungi !== undefined;
                 const haTogli = op.togli !== undefined;

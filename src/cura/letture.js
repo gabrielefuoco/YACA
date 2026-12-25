@@ -13,7 +13,7 @@ const Istantanea = require('./models/Istantanea');
 const library = require('../library');
 const { risolviProfiloDiAccount } = require('./contesto');
 const { raccoltaSemi, conteggiSemi, chiaveDaMedium, eChiaveTipizzata, mediumDaChiave, tmdbIdDaChiave } = require('./semi');
-const { rigaPubblica } = require('./istantanea');
+const { rigaPubblica, chiaveTitolo } = require('./istantanea');
 const { isoData, versioniDi } = require('./versioni');
 const { richiestaNonValida } = require('./errori');
 
@@ -289,7 +289,10 @@ async function leggiStato({ userId, profileId } = {}) {
     ]);
     const conteggi = conteggiSemi(mappaSemi);
 
-    const righeVive = Array.isArray(viva?.righe) ? viva.righe : [];
+    const nascosteCura = new Set(Array.isArray(curaDoc?.nascoste) ? curaDoc.nascoste.map(String) : []);
+    const haCura = Boolean(curaDoc);
+    const righeVive = (Array.isArray(viva?.righe) ? viva.righe : [])
+        .filter(r => r && !(haCura ? nascosteCura.has(String(r.rowId)) : Boolean(r.nascosta)));
     const righe = righeVive
         .slice()
         .sort((a, b) => (Number(a.ordine) || 0) - (Number(b.ordine) || 0))
@@ -399,17 +402,31 @@ async function leggiSemi({ userId, profileId, dettagli = false } = {}) {
  */
 async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
-    const viva = await leggiViva(userId, profilo.id);
+    const [curaDoc, viva] = await Promise.all([
+        Cura.findOne({ owner: userId, profilo: profilo.id }).lean(),
+        leggiViva(userId, profilo.id)
+    ]);
+    const nascosteCura = new Set(Array.isArray(curaDoc?.nascoste) ? curaDoc.nascoste.map(String) : []);
+    const haCura = Boolean(curaDoc);
     const righe = (Array.isArray(viva?.righe) ? viva.righe : [])
+        .filter(r => r && !(haCura ? nascosteCura.has(String(r.rowId)) : Boolean(r.nascosta)))
         .slice()
         .sort((a, b) => (Number(a.ordine) || 0) - (Number(b.ordine) || 0))
-        .map(rigaPubblica);
+        .map(riga => {
+            const pubblica = rigaPubblica(riga);
+            pubblica.anteprimabile = Array.isArray(pubblica.titoli) && pubblica.titoli.length > 0;
+            return pubblica;
+        });
 
     if (dettagli && righe.length > 0) {
         const tutteChiavi = [];
         for (const riga of righe) {
             for (const chiave of (Array.isArray(riga.semiChiavi) ? riga.semiChiavi : [])) {
                 tutteChiavi.push(chiave);
+            }
+            for (const titolo of (Array.isArray(riga.titoli) ? riga.titoli : [])) {
+                const chiave = chiaveTitolo(titolo, riga.medium);
+                if (chiave && eChiaveTipizzata(chiave)) tutteChiavi.push(chiave);
             }
         }
         const metaMappa = await leggiMetaSemiBatch(tutteChiavi);
@@ -424,6 +441,34 @@ async function leggiRighe({ userId, profileId, dettagli = false } = {}) {
                     titolo: meta.titolo,
                     generi: meta.generi,
                     anno: meta.anno,
+                    voto: meta.voto,
+                    anime: meta.anime
+                };
+            });
+            const titoliRiga = Array.isArray(riga.titoli) ? riga.titoli : [];
+            riga.titoliTotale = titoliRiga.length;
+            riga.titoliDettagli = titoliRiga.map(t => {
+                const chiave = chiaveTitolo(t, riga.medium);
+                if (!chiave || !eChiaveTipizzata(chiave)) {
+                    return {
+                        chiave: null,
+                        tmdbId: null,
+                        medium: null,
+                        titolo: t?.titolo ?? t?.title ?? t?.name ?? null,
+                        anno: null,
+                        generi: [],
+                        voto: null,
+                        anime: false
+                    };
+                }
+                const meta = metaMappa.get(chiave) || estraiMetaSeme(null);
+                return {
+                    chiave,
+                    tmdbId: tmdbIdDaChiave(chiave),
+                    medium: mediumDaChiave(chiave),
+                    titolo: meta.titolo ?? t?.titolo ?? t?.title ?? t?.name ?? null,
+                    anno: meta.anno,
+                    generi: meta.generi,
                     voto: meta.voto,
                     anime: meta.anime
                 };

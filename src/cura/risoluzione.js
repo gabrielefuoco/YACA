@@ -64,6 +64,8 @@ function rigaBaseDaSnapshot(riga, mappaSemi, chiaviNumeriche) {
         rowId,
         nome: riga.nome || '',
         origine: riga.origine || (rowId.startsWith('r_') ? 'agente' : 'motore'),
+        stato: riga.stato === 'spenta' ? 'spenta' : 'accesa',
+        nascosta: Boolean(riga.nascosta),
         semi,
         dichiarata: false
     };
@@ -134,6 +136,7 @@ function risolviCura({
             rinomina: new Map(),
             stato: new Map(),
             rimosse: new Set(),
+            nascoste: new Set(),
             ordine: [],
             origini: new Map(),
             righeIds: [],
@@ -197,6 +200,7 @@ function risolviCura({
     const rinomina = new Map();
     const stato = new Map();
     const rimosse = new Set();
+    const nascoste = new Set();
     const ordine = [];
 
     const prendiRiga = (rowId, op) => {
@@ -238,6 +242,28 @@ function risolviCura({
                 } else {
                     // Una riga del motore non si cancella: si spegne.
                     stato.set(riga.rowId, false);
+                }
+                break;
+            }
+            case 'riga.nascondi': {
+                const riga = prendiRiga(op.rowId, op);
+                if (eRigaAgente(riga)) {
+                    throw richiestaNonValida(
+                        `\`riga.nascondi\` vale solo per righe del motore: ${riga.rowId} è dell'agente. Usa \`riga.togli\`.`
+                    );
+                }
+                const statoEffettivo = stato.has(riga.rowId)
+                    ? (stato.get(riga.rowId) ? 'accesa' : 'spenta')
+                    : (riga.stato === 'spenta' ? 'spenta' : 'accesa');
+                if (op.nascosto !== false) {
+                    if (statoEffettivo !== 'spenta') {
+                        throw richiestaNonValida(
+                            `La riga del motore ${riga.rowId} è accesa: spegnila prima con \`riga.stato\` ({ rowId: "${riga.rowId}", acceso: false }) prima di nasconderla.`
+                        );
+                    }
+                    nascoste.add(riga.rowId);
+                } else {
+                    nascoste.delete(riga.rowId);
                 }
                 break;
             }
@@ -458,6 +484,7 @@ function risolviCura({
         rinomina,
         stato,
         rimosse,
+        nascoste,
         ordine,
         origini,
         righeIds: [...righe.keys()],

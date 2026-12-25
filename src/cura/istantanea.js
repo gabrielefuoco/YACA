@@ -74,7 +74,8 @@ function costruisciRighe(scaffali, risolto) {
             ? [...gruppo.semiTmdb]
             : semiChiavi.map(tmdbIdDaChiave).filter(n => n !== null);
         const nome = risolto?.rinomina?.get(rowId) || shelf.nome || shelf.nome_display || '';
-        const stato = risolto?.stato?.get(rowId) === false ? 'spenta' : 'accesa';
+        const nascosta = Boolean(risolto?.nascoste?.has(rowId));
+        const stato = (nascosta || risolto?.stato?.get(rowId) === false) ? 'spenta' : 'accesa';
         const origine = (gruppo && gruppo.origine)
             || risolto?.origini?.get(rowId)
             || (dichiarata && rowId.startsWith('r_') ? 'agente' : 'motore');
@@ -95,6 +96,7 @@ function costruisciRighe(scaffali, risolto) {
             ordine: 0,
             origine,
             stato,
+            ...(nascosta ? { nascosta: true } : {}),
             medium: shelf.medium || 'movie',
             semi,
             semiChiavi,
@@ -104,7 +106,10 @@ function costruisciRighe(scaffali, risolto) {
 
     // Il tetto delle 24 righe: il motore torna prima le dichiarate e poi le automatiche,
     // quindi si taglia in coda — una riga senza titoli o in eccesso non entra nella home.
-    let righe = grezze.slice(0, LIMITI.RIGHE_PER_PROFILO);
+    // Le righe nascoste non consumano slot del tetto visibile.
+    const righeVisibili = grezze.filter(r => !r.nascosta).slice(0, LIMITI.RIGHE_PER_PROFILO);
+    const righeNascoste = grezze.filter(r => r.nascosta);
+    let righe = [...righeVisibili, ...righeNascoste];
 
     const ordine = Array.isArray(risolto?.ordine) ? risolto.ordine : [];
     if (ordine.length > 0) {
@@ -371,6 +376,7 @@ function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, 
     const rimosse = [];
     const riattivate = [];
     const spente = [];
+    const nascoste = [];
     const righeCambiate = [];
 
     for (const [oldId, newId] of Object.entries(migrazioniRighe || {})) {
@@ -385,6 +391,10 @@ function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, 
             azione: 'rigenerata',
             motivo
         });
+        if (n.nascosta) {
+            nascoste.push({ rowId: String(newId), nome: n.nome || v.nome || '', motivo });
+            continue;
+        }
         const statoPrima = v.stato === 'spenta' ? 'spenta' : 'accesa';
         const statoDopo = n.stato === 'spenta' ? 'spenta' : 'accesa';
         if (statoPrima === 'spenta' && statoDopo === 'accesa') {
@@ -397,6 +407,10 @@ function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, 
     for (const n of nuove) {
         const id = String(n.rowId);
         if (migTarget.has(id)) continue;
+        if (n.nascosta) {
+            nascoste.push({ rowId: id, nome: n.nome || '' });
+            continue;
+        }
         const v = mapVecchie.get(id);
         if (!v) {
             aggiunte.push({ rowId: id, nome: n.nome || '' });
@@ -418,7 +432,7 @@ function calcolaDiffRigheMotore(righeVecchie, righeNuove, migrazioniRighe = {}, 
     }
 
     return {
-        righeMotore: { aggiunte, rimosse, riattivate, spente },
+        righeMotore: { aggiunte, rimosse, riattivate, spente, nascoste },
         righeCambiate
     };
 }
@@ -461,8 +475,8 @@ function trovaRigheMotoreNonRispettate(operazioni, righeVecchie, righeNuove, mig
 
     const nonRispettate = [];
     for (const [rowId, ops] of opsPerRiga.entries()) {
-        // Se l'unica operazione è `riga.togli` e la riga è sparita, è già idempotente.
-        if (ops.every(o => o.op === 'riga.togli')) continue;
+        // Se l'operazione è solo `riga.togli` o `riga.nascondi` e la riga è sparita, è già idempotente.
+        if (ops.every(o => o.op === 'riga.togli' || o.op === 'riga.nascondi')) continue;
         const vecchia = mapVecchie.get(rowId);
         const opRinomina = ops.find(o => o.op === 'riga.rinomina');
         const opStato = [...ops].reverse().find(o => o.op === 'riga.stato');

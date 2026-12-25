@@ -265,6 +265,7 @@ async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNo
     validaRisultatoRisoluzione(risolto);
 
     const aggiornataIl = new Date();
+    const nascoste = risolto?.nascoste ? [...risolto.nascoste] : [];
     const ultimaScrittura = { origine: origineNorm, il: aggiornataIl };
     const voceStorico = {
         versione: versioneAttuale + 1,
@@ -283,6 +284,7 @@ async function validaESalvaCura({ userId, profilo, esistente, viva, operazioniNo
                     owner: userId,
                     profilo: profilo.id,
                     operazioni: operazioniNormalizzate,
+                    nascoste,
                     aggiornataIl,
                     ultimaScrittura
                 },

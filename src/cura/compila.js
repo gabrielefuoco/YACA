@@ -364,6 +364,7 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             const vecchiePerId = new Map((viva?.righe || []).map(r => [String(r.rowId), r]));
             const nuovePerId = new Map(righe.map(r => [String(r.rowId), r]));
             const statoEsplicito = new Map();
+            const nascostoEsplicito = new Map();
             const nomeEsplicito = new Map();
             for (const op of operazioniFinali) {
                 if (!op || typeof op !== 'object') continue;
@@ -371,6 +372,8 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
                     statoEsplicito.set(op.rowId, Boolean(op.acceso));
                 } else if (op.op === 'riga.togli' && typeof op.rowId === 'string') {
                     statoEsplicito.set(op.rowId, false);
+                } else if (op.op === 'riga.nascondi' && typeof op.rowId === 'string') {
+                    nascostoEsplicito.set(op.rowId, op.nascosto !== false);
                 } else if (op.op === 'riga.rinomina' && typeof op.rowId === 'string' && typeof op.nome === 'string') {
                     nomeEsplicito.set(op.rowId, op.nome);
                 }
@@ -379,7 +382,17 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
                 const vecchia = vecchiePerId.get(String(oldId));
                 const nuova = nuovePerId.get(String(newId));
                 if (!vecchia || !nuova) continue;
-                if (statoEsplicito.has(String(newId))) {
+                if (nascostoEsplicito.has(String(newId))) {
+                    if (nascostoEsplicito.get(String(newId))) {
+                        nuova.nascosta = true;
+                        nuova.stato = 'spenta';
+                    } else {
+                        delete nuova.nascosta;
+                    }
+                } else if (vecchia.nascosta) {
+                    nuova.nascosta = true;
+                    nuova.stato = 'spenta';
+                } else if (statoEsplicito.has(String(newId))) {
                     nuova.stato = statoEsplicito.get(String(newId)) ? 'accesa' : 'spenta';
                 } else if (vecchia.stato === 'spenta') {
                     nuova.stato = 'spenta';
@@ -465,7 +478,7 @@ async function compila({ userId, profileId, opzioni: opzioniRichiesta } = {}) {
             creataIl: isoData(creataIl),
             durataMs,
             duplicatiRimossi,
-            righe: righeFinali.map(rigaPubblica),
+            righe: righeFinali.filter(r => !r.nascosta).map(rigaPubblica),
             righeMotore,
             ...(righeCambiate.length > 0 ? { righeCambiate } : {}),
             ...(haMigrazioni ? { migrazioniRighe } : {}),
@@ -506,8 +519,8 @@ async function elencaIstantanee({ userId, profileId } = {}) {
                     rowId: r.rowId,
                     nome: r.nome,
                     ordine: r.ordine,
-                    origine: r.origine,
-                    stato: r.stato,
+                    origine: r.origine || 'motore',
+                    stato: r.stato === 'spenta' ? 'spenta' : 'accesa',
                     medium: r.medium,
                     semi: Array.isArray(r.semi) ? r.semi.length : 0,
                     titoli: Array.isArray(r.titoli) ? r.titoli.length : 0,

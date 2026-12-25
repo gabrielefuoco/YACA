@@ -50,6 +50,7 @@ async function istantaneaViva({ userId = null, profileId = null } = {}) {
             ordine: Number(r.ordine) || 0,
             origine: r.origine || 'motore',
             stato: r.stato === 'spenta' ? 'spenta' : 'accesa',
+            ...(r.nascosta ? { nascosta: true } : {}),
             medium: r.medium === 'series' || r.medium === 'tv' ? 'series' : 'movie',
             semi: Array.isArray(r.semi) ? r.semi : [],
             titoli: Array.isArray(r.titoli) ? r.titoli : []
