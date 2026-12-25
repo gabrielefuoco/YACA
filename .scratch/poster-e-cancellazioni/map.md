@@ -39,18 +39,23 @@ sync, e le **cancellazioni** dell'audit (1.014 righe tracciate, di cui 373 a ris
 | Q25 | libreria: copertine riscritte al sync | [06](issues/06-libreria-copertine-al-sync.md) |
 | audit | cancellazioni a rischio basso (373 righe) | [07](issues/07-cancellazioni-rischio-basso.md) |
 | audit | script una-tantum e route a rischio medio (641 righe) | [08](issues/08-script-unatantum-e-route.md) |
+| — | residui: badge del simulcast perso, `tabula-rasa-profili.js` via | [10](issues/10-residui-badge-simulcast-e-tabula-rasa.md) |
 | — | docs, changelog, chiusura | [09](issues/09-docs-e-chiusura.md) |
 
 ## Not yet specified
 
-- **Badge `EP 12` del simulcast / novità anime**: non è mai stato messo a decisione. Con i
-  badge sui poster che spariscono, sparisce anche quello (era disegnato da ERDB). Va deciso
-  prima di chiudere il ticket 02: o nel nome, o si perde come tlBadge.
 - **Fonte del voto IMDb** (Q8): rimandata. Per ora resta `vote_average` TMDB dentro
   `imdbRating`. Lo slot della proiezione a lettura si costruisce quando c'è la fonte (dataset
   IMDb locale).
 - **`extra=` di Pictorium per il badge ITA**: verificato che su hosted non funziona (stessa
   immagine con e senza `extra`). Se un giorno si self-hosta Pictorium si può riaprire.
+
+## Deciso dopo (25/12, in corso d'opera)
+
+- **Badge `EP 12` / `ITA 8` del simulcast**: perso, come il `tlBadge` → ticket 10.
+- **`scripts/tabula-rasa-profili.js`**: si cancella con il suo test (reset già eseguito) → ticket 10.
+- **`scripts/push-diff-in-coda.js`**: resta — il ticket 02 l'ha riconvertito a invalidare la
+  cache dei cataloghi (non più coda poster).
 
 ## Trovato per strada (fuori scope, non è una cancellazione)
 
