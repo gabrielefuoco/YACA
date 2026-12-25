@@ -3,14 +3,15 @@
 Questo documento è il riferimento completo del modulo **cura** (`src/cura/`) e della superficie
 HTTP **`/api/agent/v1`** (mappa `.scratch/cura-e-api`, ticket 01–23): il modello
 cura → compilazione → istantanea, l'autenticazione con token proprietario e Bearer, ogni rotta
-con schemi ed esempi reali, le 11 operazioni ammesse, i limiti dichiarati, gli errori, il
+con schemi ed esempi reali, le 12 operazioni ammesse, i limiti dichiarati, gli errori, il
 contratto del motore (`gruppi` su `POST /scaffali` e `POST /spiegazione`), il comportamento in
 Stremio e cosa è volutamente fuori perimetro.
 
 La storia del *perché* e delle decisioni prese durante i lavori sta in `.scratch/cura-e-api/`
 (`spec.md` e `issues/`), `.scratch/handoff-v3/` (dopo il primo test utente reale del
-24/12/2026) e `.scratch/handoff-v4/` (dopo il secondo test utente reale del 25/12/2026); qui è
-documentato **il codice com'è adesso**.
+24/12/2026), `.scratch/handoff-v4/` (dopo il secondo test utente reale del 25/12/2026) e
+`.scratch/handoff-v5/` (dopo il test sul pannello del 25/12/2026); qui è documentato **il
+codice com'è adesso**.
 
 ---
 
@@ -437,21 +438,27 @@ assente, `'trakt'` legacy) → `'manuale'`. Non si attribuisce mai a Stremio un 
 
 ### 4.5 `GET /api/agent/v1/rows`
 
-Tutte le righe dell'istantanea viva **con i titoli dentro**, nell'ordine dichiarato. Senza
-istantanea viva risponde `righe: []` (nessun 404). Non chiama il motore.
+Tutte le righe visibili dell'istantanea viva **con i titoli dentro**, nell'ordine dichiarato
+(escluse le righe nascoste con `riga.nascondi`, §6). Una riga con `stato: 'spenta'` (non
+nascosta) **restituisce comunque `titoli` e `semiChiavi`** (e `semiDettagli`/`titoliDettagli`
+con `?dettagli=1`). Senza istantanea viva risponde `righe: []` (nessun 404). Non chiama il
+motore.
 
 **Query**:
 - `profileId?` (string);
-- `dettagli=1` (o `arricchisci=semi`, opzionale): aggiunge `semiDettagli` a ogni riga con i
-  metadati Tier 1 dei suoi semi, letti in batch attraverso la cache condivisa (`leggiMetaSemiBatch`,
-  così un seme presente in più righe viene letto dall'indice una volta sola).
+- `dettagli=1` (o `arricchisci=semi`, opzionale): aggiunge `semiDettagli`, **`titoliTotale`**
+  e **`titoliDettagli`** a ogni riga con i metadati Tier 1 dei suoi semi e dei titoli serviti,
+  raccolti e letti in un'**unica chiamata** alla cache condivisa (`leggiMetaSemiBatch`,
+  [`src/cura/letture.js:117-166`](../src/cura/letture.js#L117-L166), zero chiamate TMDB). Un
+  titolo senza chiave valida produce una voce con campi `null`, `generi: []`, `anime: false` e
+  `titolo` preso dal titolo stesso, senza far fallire la riga.
 
 **Risposta `200`**
 
 | Campo | Tipo | Significato |
 |---|---|---|
 | `versioni` | object | `{ artefatto, ricetta, istantanea? }` |
-| `righe` | array | Righe in forma pubblica (`rigaPubblica`, [`src/cura/istantanea.js:626-646`](../src/cura/istantanea.js#L626-L646)) |
+| `righe` | array | Righe in forma pubblica (`rigaPubblica`, [`src/cura/istantanea.js:640-660`](../src/cura/istantanea.js#L640-L660)) |
 | `righe[].rowId` | string | Id stabile della riga: `yaca_<sha1(semi ordinati)[:10]>_<medium>` per righe del motore (vedi §6; vecchi id numerici compatibili in lettura), `r_…` per righe dell'agente |
 | `righe[].catalog_id` | string \| null | Identificativo catalogo dichiarato al motore / Stremio |
 | `righe[].nome` | string | Nome visualizzato della riga |
@@ -459,10 +466,13 @@ istantanea viva risponde `righe: []` (nessun 404). Non chiama il motore.
 | `righe[].origine` | string | `'motore'` \| `'agente'` |
 | `righe[].stato` | string | `'accesa'` \| `'spenta'` |
 | `righe[].medium` | string | `'movie'` \| `'series'` |
+| `righe[].anteprimabile` | boolean | `true` se la riga ha titoli con cui costruire l'anteprima (`Array.isArray(titoli) && titoli.length > 0`), `false` altrimenti |
 | `righe[].semi` | number[] | `tmdbId` dei semi della riga |
 | `righe[].semiChiavi` | string[] | Chiavi canoniche `'movie:<id>'` \| `'tv:<id>'`, sempre presenti e allineate per lunghezza e ordine a `semi` (per istantanee vecchie prive del campo o con lunghezza diversa, ripiego dichiarato `chiaveDaMedium(riga.medium, id)`). Esposto anche in `POST /compile` e `POST /istantanee/:id/attiva` |
 | `righe[].semiDettagli` | array | Solo con `?dettagli=1` / `?arricchisci=semi`: `[{ chiave, tmdbId, medium, titolo, generi, anno, voto, anime }]` |
 | `righe[].titoli` | array | Oggetti titolo così come restituiti dal motore (`{ key, tmdbId, medium, punteggio, anime }`; **non** contiene `titolo`) |
+| `righe[].titoliTotale` | number | Solo con `?dettagli=1` / `?arricchisci=semi`: numero totale di titoli nella riga dell'istantanea |
+| `righe[].titoliDettagli` | array | Solo con `?dettagli=1` / `?arricchisci=semi`: `[{ chiave, tmdbId, medium, titolo, anno, generi, voto, anime }]` per i titoli serviti dalla riga (chiave ricavata con `chiaveTitolo`, [`src/cura/istantanea.js:502-520`](../src/cura/istantanea.js#L502-L520)) |
 | `righe[].metriche` | object | `{ titoli, giaVisti, duplicatiConRighePrecedenti, punteggioMin, punteggioMax }` (per istantanee vecchie prive del campo, ricalcolate con ripiego `giaVisti: 0`) |
 
 ```json
@@ -709,8 +719,8 @@ motore e mettendo online la nuova istantanea. Il dettaglio del ciclo di vita è 
 | `creataIl` | string | Data ISO 8601 |
 | `durataMs` | number | Durata totale della compilazione in ms |
 | `duplicatiRimossi` | number | Totale titoli rimossi per deduplica (`0` se `dedupRighe` è `false` o assente) |
-| `righe` | array | Righe pubbliche (stessa forma di `GET /rows`, inclusa `metriche`) |
-| `righeMotore` | object | Diff delle righe motore rispetto all'istantanea viva precedente: `{ aggiunte, rimosse, riattivate, spente }`, ciascuno array di `{ rowId, nome, motivo? }` |
+| `righe` | array | Righe pubbliche visibili (stessa forma di `GET /rows`, inclusa `metriche`; escluse quelle nascoste con `riga.nascondi`) |
+| `righeMotore` | object | Diff delle righe motore rispetto all'istantanea viva precedente: `{ aggiunte, rimosse, riattivate, spente, nascoste }`, ciascuno array di `{ rowId, nome, motivo? }`. Una riga nascosta con `riga.nascondi` è dichiarata in `nascoste` (mai in `aggiunte`/`riattivate`) |
 | `righeCambiate` | array | Presente solo se almeno un cluster motore è stato riconciliato: `{ rowId, oldRowId, nome, azione: "rigenerata", motivo }` |
 | `migrazioniRighe` | object | Presente solo se almeno un `rowId` del motore è stato riconciliato (`{ [idVecchio]: idNuovo }`). La cura salvata viene riscritta con i nuovi id **senza incrementare `versione`** (incrementa `revisioneMigrazione`, aggiorna `migrazione: { il, da, a }` e accoda una voce in `storico` con `origine: 'migrazione'` e `soloId: true`). Persistita anche nell'istantanea e visibile in `GET /istantanee` |
 | `righeMotoreNonRispettate` | array | Presente solo se un'op cita una riga motore scomparsa senza riconciliazione: `[{ rowId, nome, statoRichiesto, esito }]` (`esito: 'scomparsa_non_riconciliata'`). `riga.togli` su riga motore scomparsa è idempotente e non viene segnalata |
@@ -771,7 +781,7 @@ più recente alla più vecchia. Non chiama il motore.
 | `istantanee[].duplicatiRimossi` | number | Riepilogo globale dei duplicati rimossi in compilazione (`0` per istantanee vecchie) |
 | `istantanee[].migrazioniRighe` | object | Presente solo se la compilazione ha riconciliato id del motore (`{ [idVecchio]: idNuovo }`) |
 | `istantanee[].errore` | object | Presente solo se `esito === 'errore'`: `{ code, message }` |
-| `istantanee[].righe` | array | Sommario per riga: `{ rowId, nome, ordine, origine, stato, medium, semi, titoli, metriche }` (`semi` e `titoli` qui sono **conteggi**; per istantanee vecchie prive di `metriche`, ripiego dichiarato `metricheDiRigaConRipiego` con ricalcolo su titoli salvati e `giaVisti: 0`, [`src/cura/istantanea.js:597-623`](../src/cura/istantanea.js#L597-L623)) |
+| `istantanee[].righe` | array | Sommario per riga: `{ rowId, nome, ordine, origine, stato, medium, semi, titoli, metriche }` (`origine` e `stato` presenti come in `/rows` con fallback `'motore'` / `'accesa'` per istantanee vecchie; `semi` e `titoli` qui sono **conteggi**; per istantanee vecchie prive di `metriche`, ripiego dichiarato `metricheDiRigaConRipiego` con ricalcolo su titoli salvati e `giaVisti: 0`, [`src/cura/istantanea.js:611-637`](../src/cura/istantanea.js#L611-L637)) |
 
 ```json
 {
@@ -1120,22 +1130,76 @@ Rotta di dominio protetta da `richiedeSessione` (cookie o Bearer,
 
 ---
 
-### 4.16 Libreria normalizzata (`GET /api/profilo/libreria`)
+### 4.16 Libreria normalizzata, override e rimozione (`/api/profilo/libreria`)
 
-[`src/api/profilo.js:325-445`](../src/api/profilo.js#L325-L445) normalizza ogni voce di
-libreria con:
+Tutte le rotte sotto `/api/profilo/libreria` passano da `richiedeSessione` (accettano sia la
+sessione cookie del pannello sia il Bearer dell'agente) e verificano la proprietà di
+`profileId` contro l'account autenticato (`404 non_trovato` se altrui o inesistente).
+
+#### `GET /api/profilo/libreria?profileId=`
+
+[`src/api/profilo.js:370-421`](../src/api/profilo.js#L370-L421) normalizza ogni voce di
+libreria usando le funzioni di [`src/library/diagnostica.js`](../src/library/diagnostica.js)
+(`normalizzaVoceLibreria`, `applicaOverrideLibreria`, `arricchisciConTipoIncoerente`):
 
 - `itemId` canonico (`movie:<id>` / `tv:<id>`) e `rawItemId` (quando differisce dall'originale);
 - `tmdbId`, `medium` (`movie` | `tv`), `fonte` (`stremio` | `yaca`);
-- `risoluzione: { ok, motivo? }` con motivi possibili:
+- `override`: `{ da, a, motivo, il }` se sul profilo è presente una regola `ProfileSeedRule`
+  (`kind: 'override'`) che corregge quell'item (in tal caso `risoluzione` diventa
+  `{ ok: true, override: true }`);
+- `risoluzione: { ok, motivo?, alternative?, chiaveSuggerita?, override? }` con motivi possibili:
   - `doppio-prefisso` (es. `tmdb:movie:671`),
   - `kitsu-senza-mappa`,
   - `imdb-non-mappato`,
   - `id-non-risolto`,
   - `tipo-incoerente` (es. genere News su un titolo marcato film/anime, o serie News quando
-    esiste il film con lo stesso `tmdbId`).
+    esiste il film con lo stesso `tmdbId`),
+  - `titolo-ambiguo` (calcolato in ingest da `LibrarySyncService.rilevaTitoliAmbigui`,
+    [`src/library/ingestion/LibrarySyncService.js:554-555,723`](../src/library/ingestion/LibrarySyncService.js#L554-L555)
+    → [`src/library/diagnostica.js:205`](../src/library/diagnostica.js#L205), e salvato nel
+    campo `risoluzione` di [`UserLibraryItem`](../src/library/models/UserLibraryItem.js#L39)):
+    quando lo stesso titolo normalizzato corrisponde a **≥ 2 identità canoniche** distinte
+    `(medium, tmdbId)` (es. *Scrubs* `tv:295778` 2026 vs `tv:4556` 2001), entrambi restano in
+    libreria con `risoluzione: { ok: false, motivo: 'titolo-ambiguo', alternative: [{ itemId, tmdbId, medium, name, year }] }`;
+    stesso titolo + stesso `tmdbId` resta `ok: true`.
 
-L'ingest Stremio è stato corretto per evitare i casi originali:
+#### `POST /api/profilo/libreria/:itemId/override`
+
+[`src/api/profilo.js:512-584`](../src/api/profilo.js#L512-L584): corregge la risoluzione di
+un item di libreria per profilo salvando una regola `ProfileSeedRule` (`kind: 'override'`)
+senza mutare il documento raw di Stremio (la correzione resiste ai sync successivi ed è
+reversibile). Individua l'item anche per chiave canonica (`movie:<id>`/`tv:<id>`) tramite
+`trovaItemLibreriaCanonico` ([`src/library/reader.js:132`](../src/library/reader.js#L132)).
+
+- **Body**: `{ profileId?, medium?, tmdbId?, a?, motivo? }`.
+- **Risposta `200`**: `{ success: true, profileId, da, a, motivo, il }`.
+- **Errori**: `400 richiesta_non_valida`, `401 non_autenticato`, `404 non_trovato` (`profileId`
+  altrui o account assente), `500 non_disponibile`.
+
+#### `DELETE /api/profilo/libreria/:itemId`
+
+[`src/api/profilo.js:593-664`](../src/api/profilo.js#L593-L664): rimuove un item dalla
+libreria (accetta anche chiavi canoniche `movie:<id>`/`tv:<id>` tramite
+`trovaItemLibreriaCanonico`).
+
+- **Query / body**: `profileId?` (404 se altrui).
+- **Effetto**: soft-delete (`removed: true` su `UserLibraryItem`, propagato a Stremio se
+  disponibile) **più** regola `ignoraSeme` (`motivo: 'rimosso-da-libreria'`) sulla chiave
+  canonica quando nota, così anche gli item già visti (che `visioniDaItemsLibreria` mantiene
+  nonostante `removed: true`) spariscono sia da `GET /api/profilo/libreria` sia da `/seeds` e
+  `/state`.
+- **Risposta `200`**: `{ success: true, chiave? }`.
+
+#### `ignora_seme` vs libreria
+
+Un item escluso con `POST /api/agent/v1/signals/ignora` (`ignora_seme`) **resta visibile in
+`GET /api/profilo/libreria`**: la regola esclude il titolo solo dai gusti e dai semi (`/seeds`,
+`/state.semi`, righe e motore). Per evitare che resti invisibile all'agente,
+`risoluzioniSospette` in `GET /api/agent/v1/state` lo cita comunque con **`ignorato: true`**
+(`motivo: 'ignorato-come-seme'` se la risoluzione era `ok: true`, altrimenti il motivo di
+errore esistente).
+
+L'ingest Stremio include inoltre le correzioni:
 - `LibrarySyncService.classifySyncItemType`
   ([`src/library/ingestion/LibrarySyncService.js:57-65`](../src/library/ingestion/LibrarySyncService.js#L57-L65))
   non sovrascrive più `type: 'movie'` con `'anime'`;
@@ -1172,6 +1236,7 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
     "libreria": 4
   },
   "ignorati": [],
+  "risoluzioniSospette": [],
   "righe": [
     {
       "rowId": "r_Ab12Cd34Ef",
@@ -1202,17 +1267,18 @@ array di semi: quelli stanno in `/rows` e `/seeds`.
 | `profilo` | object | `{ id, nome, tipo, attivo }` del profilo interrogato (`tipo` ∈ `generale \| anime \| bambini`) |
 | `semi` | object | `{ totale, loved, liked, watched, libreria }`. Ogni seme **canonico** (`movie:<id>` / `tv:<id>`) conta **una volta**, per il suo segnale **più forte** — quindi `movie:1420` e `tv:1420` sono due (`conteggiSemi`, [`src/cura/semi.js:162-172`](../src/cura/semi.js#L162-L172)). I semi ignorati sono esclusi dai conteggi |
 | `ignorati` | array | Semi ignorati per il profilo: `[{ chiave, titolo, motivo, il }]` |
-| `righe` | array | Righe dell'istantanea viva (vuoto se non esiste): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
+| `risoluzioniSospette` | array | Riepilogo delle voci di libreria sospette o ignorate (`calcolaRisoluzioniSospette`, [`src/library/diagnostica.js:299-374`](../src/library/diagnostica.js#L299-L374)): `[{ itemId, rawItemId, titolo, motivo, chiaveSuggerita?, alternative?, ignorato? }]`. Motivi possibili: `titolo-ambiguo`, `tipo-incoerente`, `doppio-prefisso`, `kitsu-senza-mappa`, `imdb-non-mappato`, `id-non-risolto`, `ignorato-come-seme`. Gli item corretti da `override` escono dall'elenco |
+| `righe` | array | Righe visibili dell'istantanea viva (vuoto se non esiste; escluse le righe nascoste con `riga.nascondi`): `{ rowId, nome, ordine, origine, semi, stato }`, dove `semi` è un **conteggio** |
 | `cura` | object | `{ versione, operazioni, aggiornataIl }`, dove `operazioni` è il **numero** di operazioni nella cura salvata |
 | `compilata` | object \| null | Ultimo tentativo di compilazione (`{ il, durataMs, esito, errore? }`). Se l'ultimo tentativo è fallito riporta `esito: 'errore'` e `errore: { code, message }`, mentre `righe` continua a mostrare l'istantanea viva precedente. `null` se mai compilato |
 | `segnaliDopo` | number | Numero di segnali in cronologia con data successiva a `viva.creataIl` (`0` se non esiste istantanea viva) |
 
 ---
 
-## 6. Le 11 operazioni della cura (lista chiusa)
+## 6. Le 12 operazioni della cura (lista chiusa)
 
 Il campo discriminante è `op`. Ogni operazione accetta **solo** i campi elencati
-([`src/cura/operazioni.js:20-47`](../src/cura/operazioni.js#L20-L47)): qualunque campo extra
+([`src/cura/operazioni.js:20-49`](../src/cura/operazioni.js#L20-L49)): qualunque campo extra
 o `op` sconosciuta restituisce `400 richiesta_non_valida`.
 
 | `op` | Campi ammessi | Cosa fa e regole chiave |
@@ -1222,6 +1288,7 @@ o `op` sconosciuta restituisce `400 richiesta_non_valida`.
 | `riga.ordina` | `ids` | Ordine esplicito delle righe (lista senza duplicati, max 24). Ogni id ignoto ⇒ `400`. |
 | `riga.aggiungi` | `rowId?`, `nome`, `semi` | Aggiunge una riga dell'agente. Se `rowId` manca viene generato `r_<nanoid(10)>`; se fornito deve rispettare `/^r_[A-Za-z0-9_-]{1,64}$/`. `semi`: lista non vuota di `tmdbId` o chiavi tipizzate `movie:<id>` \| `tv:<id>` unici per chiave canonica (max 20). |
 | `riga.togli` | `rowId` | Su una riga dell'agente la rimuove (e non compare in `righeOrfane`); **su una riga del motore la spegne** (`stato: false`, non si cancella, idempotente anche se la riga scompare). |
+| `riga.nascondi` | `rowId`, `nascosto?` | (12ª op, handoff v5) Nasconde in modo reversibile una riga del motore **già spenta** (default `nascosto: true`). Solo `origine: 'motore'` (altrimenti `400` indicando `riga.togli`) e solo se `spenta` (nell'istantanea viva o per op precedente nella stessa cura; altrimenti `400` che invita a spegnerla prima con `riga.stato`). `rowId` ignoto ⇒ `400`. Idempotente; conta nel limite di 60 op/richiesta. Persiste `Cura.nascoste: [rowId]` ([`src/cura/models/Cura.js:33`](../src/cura/models/Cura.js#L33)) + `nascosta: true` sulla riga dell'istantanea ([`src/cura/models/Istantanea.js:24`](../src/cura/models/Istantanea.js#L24)). Esclusa da `GET /rows`, `GET /state.righe`, manifest (`righeServibili`) e `POST /compile.righe`; in `POST /compile` è dichiarata in `righeMotore.nascoste` (mai in `aggiunte`/`riattivate`) e non torna nemmeno se il cluster riappare con lo stesso `rowId`. Non pesa sul tetto delle 24 righe visibili. Reversibile con `nascosto: false`, `PATCH /cure` `rimuovi: [{ op: 'riga.nascondi', rowId }]`, `PUT` senza l'op o `cura.svuota`. La garanzia v4 resta invariata: una riga spenta **non nascosta** non torna accesa da sola. |
 | `riga.semi` | `rowId`, `aggiungi?`, `togli?` | Aggiunge e/o toglie semi (`tmdbId` o chiavi tipizzate) **solo su righe dell'agente** (su una riga del motore è `400`). Almeno uno dei due campi non vuoto; la riga non può restare senza semi. |
 | `riga.semiMotore` | `rowId`, `aggiungi?`, `togli?` | Aggiunge e/o toglie semi **solo tipizzati** (`movie:<id>` \| `tv:<id>`, mai numeri nudi) **solo su righe del motore** (su una riga dell'agente ⇒ `400`, indica di usare `riga.semi`). Valida 1..20 semi, duplicati, riga non vuota ⇒ `400`. `togli` di un seme presente nella riga viva ma non risolvibile nell'indice (es. `movie:79788`) è accettato (`semiRimozioneTollerati`, [`src/cura/semi.js:395-430`](../src/cura/semi.js#L395-L430)); gli array vuoti vengono omessi in uscita da `GET /cure`; la ri-validazione di un'op già accettata è idempotente. La riga resta `origine: 'motore'` con `catalog_id` = `rowId`, inviata al motore come gruppo dichiarato. |
 | `riga.sposta` | `seme`, `da`, `a` | **Macro**: sposta un `seme` (`tmdbId` o chiave tipizzata) dalla riga `da` alla riga `a` (`da !== a`). Deve essere presente nella riga `da`; la riga `da` non può restare senza semi. |
@@ -1393,8 +1460,9 @@ Il ponte unico è [`src/pool/istantanea.js`](../src/pool/istantanea.js).
   - `catalogHandler` ([`src/stremio/catalogHandler.js:160-173`](../src/stremio/catalogHandler.js#L160-L173))
     e `hybridServing` ([`src/stremio/hybridServing.js:56-57,169`](../src/stremio/hybridServing.js#L56-L57))
     servono solo i titoli dell'istantanea viva (senza riempimento ulteriore).
-  - **Righe spente o vuote non si dichiarano né si servono** (`righeServibili`,
-    [`src/pool/istantanea.js:58-72`](../src/pool/istantanea.js#L58-L72)).
+  - **Righe spente, nascoste o vuote non si dichiarano né si servono** (`righeServibili`,
+    [`src/pool/istantanea.js:58-72`](../src/pool/istantanea.js#L58-L72), filtra
+    `riga.stato !== 'spenta' && !riga.nascosta`).
   - **Cache**: l'id dell'istantanea entra nella chiave solo quando esiste
     ([`src/cache/shelfKey.js:87-105,123-127`](../src/cache/shelfKey.js#L87-L105)), evitando
     invalidazioni globali per gli altri profili.
@@ -1421,15 +1489,29 @@ registrato come nome di prima classe in
 
 ### 8.2 Anteprima esplicita (`POST /api/configurazione/anteprima`)
 
-Per id non-preset (`watchlist`, creazioni manuali, righe del grafo), l'endpoint di anteprima
-risolve prima la definizione ([`src/api/configurazione.js:103-152`](../src/api/configurazione.js#L103-L152))
-invece di restituire silenziosamente `total: 0`:
+L'endpoint accetta **`id` oppure `rowId`** ([`src/api/configurazione.js:160-163`](../src/api/configurazione.js#L160-L163)).
+Per id non-preset (`watchlist`, creazioni manuali, righe del grafo), risolve prima la
+definizione invece di restituire silenziosamente `total: 0`:
 
-- id sconosciuto ⇒ **`404 non_trovato`** (`«Catalogo sconosciuto: <id>.»`);
-- `type` diverso da `"movie"` / `"series"` ⇒ **`400 richiesta_non_valida`**;
-- `type` incoerente con la definizione risolta (es. id di una riga `series` senza
-  `type: "series"`) ⇒ **`400 richiesta_non_valida`** (`«Tipo incoerente per il catalogo <id>: ...»`).
+- **Riga spenta o catalogo manuale disattivato** (`rispondiAnteprimaSpenta`,
+  [`src/api/configurazione.js:72-135`](../src/api/configurazione.js#L72-L135)): se `id`/`rowId`
+  corrisponde a una riga dell'istantanea viva (non nel manifest perché `spenta`) o a un
+  catalogo manuale disattivato (`enabled: false` / `disabled: true` / `attivo: false`):
+  - valida `type` come oggi (`400 richiesta_non_valida` se incoerente);
+  - **con titoli salvati**: risponde `200` con **`spenta: true`** al top level e card dai
+    `titoli` salvati (cap `PREVIEW_CAP = 20`), arricchite tramite la cache metadati condivisa
+    (zero chiamate TMDB);
+  - **senza titoli salvati**: risponde **`409`** con errore strutturato
+    `{ error: { code: 'riga_spenta', message } }` (non più `404 catalogo_sconosciuto`).
+- **Id sconosciuto** (non preset, non nel manifest, non nell'istantanea viva, non catalogo
+  manuale disattivato) ⇒ **`404 non_trovato`** (`«Catalogo sconosciuto: <id>.»`).
+- **`type` invalido o incoerente**: diverso da `"movie"` / `"series"` oppure incoerente con la
+  definizione risolta ⇒ **`400 richiesta_non_valida`** (`«Tipo incoerente per il catalogo <id>: ...»`).
   Per i cataloghi manuali il `type` può essere omesso (usa il tipo dichiarato del catalogo).
+- **Flag `anime` su tutte le card**: `formatPreviewResponse`
+  ([`src/catalog/previewContract.js:39-101`](../src/catalog/previewContract.js#L39-L101))
+  espone **`anime: boolean`** su **ogni card** (righe accese, spente e cataloghi di profilo) e
+  imposta `spenta: true` al top level solo quando richiesto.
 
 ---
 
@@ -1482,6 +1564,7 @@ la mappa di dominio `STATI` in [`src/cura/errori.js:8-16`](../src/cura/errori.js
 | `non_trovato` | `404` | `AGENT_API` spento, profilo o istantanea inesistenti o di altro account, nessuna istantanea viva o `rowId` inesistente in `/explain` |
 | `conflitto_versione` | `409` | `expectedVersion` diversa dalla versione corrente della cura, o due `PUT`/`PATCH /cure` concorrenti; include `versioneAttuale`, `origine`, `aggiornataIl`, `soloId`, `operazioniCambiate` |
 | `compilazione_in_corso` | `409` | Un'altra compilazione o attivazione d'istantanea è già attiva per quel profilo |
+| `riga_spenta` | `409` | In `POST /api/configurazione/anteprima` ([`src/api/configurazione.js:90-98`](../src/api/configurazione.js#L90-L98)): riga spenta o catalogo manuale disattivato privo di titoli salvati |
 | `non_disponibile` | `429` | Superato il rate limit su `POST /auth` o `POST /auth/revoke` (20 richieste / 15 min) |
 | `motore_giu` | `503` | Motore Python irraggiungibile/timeout (> 20 s)/5xx, oppure Stremio irraggiungibile durante `POST /auth` |
 | `non_disponibile` | `500` | Errore interno, indice non disponibile, cronologia non disponibile, risposta del motore senza `scaffali` |
@@ -1585,18 +1668,18 @@ Nessun artefatto nuovo, nessun sidecar di canali.
 | Errori di dominio | [`src/cura/errori.js`](../src/cura/errori.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js) |
 | Verifica proprietà profilo | [`src/cura/contesto.js`](../src/cura/contesto.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js) |
 | Versioni in testa alle risposte | [`src/cura/versioni.js`](../src/cura/versioni.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js) |
-| Operazioni (lista chiusa) | [`src/cura/operazioni.js`](../src/cura/operazioni.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js) |
-| Risoluzione in `gruppi` | [`src/cura/risoluzione.js`](../src/cura/risoluzione.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js) |
+| Operazioni (lista chiusa, 12 op incl. `riga.nascondi`) | [`src/cura/operazioni.js`](../src/cura/operazioni.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
+| Risoluzione in `gruppi` | [`src/cura/risoluzione.js`](../src/cura/risoluzione.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Lettura/scrittura/delta cura, storico | [`src/cura/cura.js`](../src/cura/cura.js), [`src/cura/models/Cura.js`](../src/cura/models/Cura.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/versioneECuraDeltaV4.test.js`](../tests/versioneECuraDeltaV4.test.js) |
-| Compilazione, lock, rollback | [`src/cura/compila.js`](../src/cura/compila.js), [`src/cura/models/Istantanea.js`](../src/cura/models/Istantanea.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js) |
+| Compilazione, lock, rollback, `stato`/`origine` in `/istantanee` | [`src/cura/compila.js`](../src/cura/compila.js), [`src/cura/models/Istantanea.js`](../src/cura/models/Istantanea.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Costruzione righe, dedup, metriche, lineage | [`src/cura/istantanea.js`](../src/cura/istantanea.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/rowidStabili.test.js`](../tests/rowidStabili.test.js), [`tests/dedupSemiMotore.test.js`](../tests/dedupSemiMotore.test.js), [`tests/lineageEAddendumV4.test.js`](../tests/lineageEAddendumV4.test.js) |
 | Cataloghi manuali («creazioni») | [`src/profile/cataloghiManuali.js`](../src/profile/cataloghiManuali.js), [`src/stremio/CatalogRouter.js`](../src/stremio/CatalogRouter.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js) |
-| Letture (`/state`, `/seeds`, `/rows`, `/semi/dettagli`) | [`src/cura/letture.js`](../src/cura/letture.js), [`src/cura/semi.js`](../src/cura/semi.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/semiMedium.test.js`](../tests/semiMedium.test.js), [`tests/v4MetadatiSemiLetture.test.js`](../tests/v4MetadatiSemiLetture.test.js) |
+| Letture (`/state`, `/seeds`, `/rows`, `/semi/dettagli`, `titoliDettagli`, `anteprimabile`) | [`src/cura/letture.js`](../src/cura/letture.js), [`src/cura/semi.js`](../src/cura/semi.js) | [`tests/curaModulo.test.js`](../tests/curaModulo.test.js), [`tests/semiMedium.test.js`](../tests/semiMedium.test.js), [`tests/v4MetadatiSemiLetture.test.js`](../tests/v4MetadatiSemiLetture.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Ricerca titoli (film+serie, forma unica, cache) | [`src/api/ricerca.js`](../src/api/ricerca.js), [`src/ricerca/door.js`](../src/ricerca/door.js), [`src/ricerca/registry.js`](../src/ricerca/registry.js), [`src/ricerca/fusione.js`](../src/ricerca/fusione.js) | [`tests/ricercaTitoliTicket03.test.js`](../tests/ricercaTitoliTicket03.test.js) |
 | Scheda meta Tier 1 e cache | [`src/indice/duckDbProvider.js`](../src/indice/duckDbProvider.js), [`src/stremio/meta.js`](../src/stremio/meta.js), [`src/cache/index.js`](../src/cache/index.js) | [`tests/metaTier1Campi.test.js`](../tests/metaTier1Campi.test.js), [`tests/metaCacheNome.test.js`](../tests/metaCacheNome.test.js) |
-| Segnali agente, ignorati/override, libreria, ingest | [`src/library/signals.js`](../src/library/signals.js), [`src/library/models/ProfileSeedRule.js`](../src/library/models/ProfileSeedRule.js), [`src/library/seeds.js`](../src/library/seeds.js), [`src/library/identity.js`](../src/library/identity.js), [`src/library/ingestion/LibrarySyncService.js`](../src/library/ingestion/LibrarySyncService.js), [`src/library/models/WatchHistory.js`](../src/library/models/WatchHistory.js), [`src/library/reader.js`](../src/library/reader.js), [`scripts/migra-watchhistory-indice-medium.js`](../scripts/migra-watchhistory-indice-medium.js) | [`tests/agentSegnaliTicket18.test.js`](../tests/agentSegnaliTicket18.test.js), [`tests/tipoDelSemeDichiarato.test.js`](../tests/tipoDelSemeDichiarato.test.js), [`tests/watchHistoryPerMedium.test.js`](../tests/watchHistoryPerMedium.test.js), [`tests/v4SemiIgnoraOverrideLibreria.test.js`](../tests/v4SemiIgnoraOverrideLibreria.test.js) |
-| Profili-persone, duplica, leve | [`src/profile/tipo.js`](../src/profile/tipo.js), [`src/profile/anagrafica.js`](../src/profile/anagrafica.js), [`src/api/profilo.js`](../src/api/profilo.js) | [`tests/anagraficaProfili.test.js`](../tests/anagraficaProfili.test.js) |
-| Anteprima cataloghi | [`src/api/configurazione.js`](../src/api/configurazione.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js), [`tests/shelfLivePreview.test.js`](../tests/shelfLivePreview.test.js) |
+| Segnali agente, ignorati/override, libreria, diagnostica, ingest | [`src/library/signals.js`](../src/library/signals.js), [`src/library/diagnostica.js`](../src/library/diagnostica.js), [`src/library/models/ProfileSeedRule.js`](../src/library/models/ProfileSeedRule.js), [`src/library/models/UserLibraryItem.js`](../src/library/models/UserLibraryItem.js), [`src/library/seeds.js`](../src/library/seeds.js), [`src/library/identity.js`](../src/library/identity.js), [`src/library/ingestion/LibrarySyncService.js`](../src/library/ingestion/LibrarySyncService.js), [`src/library/models/WatchHistory.js`](../src/library/models/WatchHistory.js), [`src/library/reader.js`](../src/library/reader.js), [`scripts/migra-watchhistory-indice-medium.js`](../scripts/migra-watchhistory-indice-medium.js) | [`tests/agentSegnaliTicket18.test.js`](../tests/agentSegnaliTicket18.test.js), [`tests/tipoDelSemeDichiarato.test.js`](../tests/tipoDelSemeDichiarato.test.js), [`tests/watchHistoryPerMedium.test.js`](../tests/watchHistoryPerMedium.test.js), [`tests/v4SemiIgnoraOverrideLibreria.test.js`](../tests/v4SemiIgnoraOverrideLibreria.test.js), [`tests/v5LibreriaOverrideSospette.test.js`](../tests/v5LibreriaOverrideSospette.test.js) |
+| Profili-persone, duplica, leve | [`src/profile/tipo.js`](../src/profile/tipo.js), [`src/profile/anagrafica.js`](../src/profile/anagrafica.js), [`src/api/profilo.js`](../src/api/profilo.js) | [`tests/anagraficaProfili.test.js`](../tests/anagraficaProfili.test.js), [`tests/v5LibreriaOverrideSospette.test.js`](../tests/v5LibreriaOverrideSospette.test.js) |
+| Anteprima cataloghi (anche spente) e `anime` nelle card | [`src/api/configurazione.js`](../src/api/configurazione.js), [`src/catalog/previewContract.js`](../src/catalog/previewContract.js) | [`tests/cataloghiManuali.test.js`](../tests/cataloghiManuali.test.js), [`tests/shelfLivePreview.test.js`](../tests/shelfLivePreview.test.js), [`tests/v5RigheEAnteprima.test.js`](../tests/v5RigheEAnteprima.test.js) |
 | Istantanea servita a Stremio | [`src/pool/istantanea.js`](../src/pool/istantanea.js), [`src/pool/index.js`](../src/pool/index.js), [`src/stremio/shelvesResolver.js`](../src/stremio/shelvesResolver.js), [`src/stremio/catalogHandler.js`](../src/stremio/catalogHandler.js), [`src/stremio/hybridServing.js`](../src/stremio/hybridServing.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js), [`tests/istantaneaManifestCatalogo.test.js`](../tests/istantaneaManifestCatalogo.test.js) |
 | Chiave cache con istantanea | [`src/cache/shelfKey.js`](../src/cache/shelfKey.js) | [`tests/istantaneaHomePool.test.js`](../tests/istantaneaHomePool.test.js) |
 | Client HTTP grafo | [`src/clients/graphClient.js`](../src/clients/graphClient.js) | [`tests/graphClientGruppi.test.js`](../tests/graphClientGruppi.test.js), [`tests/graphClientSpiegazione.test.js`](../tests/graphClientSpiegazione.test.js) |

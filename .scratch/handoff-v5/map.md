@@ -50,3 +50,20 @@ serviti** (non solo dei semi) e le card dell'anteprima dicono `anime`, più i mi
 - `GET /rows` espone `stato: "spenta"`, `catalog_id`, `semiChiavi`, `semiDettagli`,
   `titoli` (senza metadati).
 - Il modello `ProfileSeedRule` (`kind: 'ignora' | 'override'`) esiste già (`src/library/models/`).
+
+## Esito (25/12/2026)
+
+Tutti i ticket 01–06 sono chiusi e integrati su `main`:
+
+- **Ticket 03 (libreria: override, rimozione, `risoluzioniSospette`, `titolo-ambiguo`)**: merge `f9772934` (`tests/v5LibreriaOverrideSospette.test.js`).
+- **Ticket 01, 02, 04, 05 (anteprima riga spenta + `riga_spenta` + `anime` + `anteprimabile`, `riga.nascondi`, `titoliDettagli`/`titoliTotale`, `stato`/`origine` in `/istantanee`)**: merge `a470304a` (`tests/v5RigheEAnteprima.test.js`, aggiornamento `tests/lineageEAddendumV4.test.js`).
+- **Ticket 06 (documentazione e chiusura)**: aggiornati `docs/CURA_AND_AGENT_API.md`, `docs/CHANGELOG.md`, questa mappa e il ticket 06; verificati link relativi, riferimenti `file:riga` (`bad=0`) e presenza di tutti i nuovi termini.
+
+### Verifica
+
+- Solo documentazione nel ticket 06: nessuna modifica a `src/`, `services/`, `tests/`, `scripts/`.
+- Controllo automatico su `docs/CURA_AND_AGENT_API.md` e `docs/CHANGELOG.md`: link relativi validi, `file:riga` verificati sul sorgente corrente, tutti i termini v5 presenti.
+
+### Cosa resta
+
+- Deploy di `main` sul server e verifica viva sul pannello di FuegoLAB.
