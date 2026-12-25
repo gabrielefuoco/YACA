@@ -488,18 +488,18 @@ describe('Ticket 13/15 — validazione e limiti dichiarati: oltre il tetto nessu
         expect(Cura.__store[0].operazioni).toHaveLength(1);
     });
 
-    test('confine delle operazioni per richiesta: 30 sì, 31 no', async () => {
-        const trenta = [{ op: 'riga.aggiungi', rowId: 'r_base', nome: 'Base', semi: [603] }];
-        for (let i = 0; i < 29; i += 1) {
-            trenta.push({ op: 'riga.rinomina', rowId: 'r_base', nome: `Nome ${i}` });
+    test('confine delle operazioni per richiesta: 60 sì, 61 no', async () => {
+        const sessanta = [{ op: 'riga.aggiungi', rowId: 'r_base', nome: 'Base', semi: [603] }];
+        for (let i = 0; i < 59; i += 1) {
+            sessanta.push({ op: 'riga.rinomina', rowId: 'r_base', nome: `Nome ${i}` });
         }
-        const ok = await richiesta('PUT', '/api/agent/v1/cure', { operazioni: trenta });
+        const ok = await richiesta('PUT', '/api/agent/v1/cure', { operazioni: sessanta });
         expect(ok.status).toBe(200);
 
-        const trentuno = [...trenta, { op: 'riga.rinomina', rowId: 'r_base', nome: 'Ancora' }];
-        const no = await richiesta('PUT', '/api/agent/v1/cure', { operazioni: trentuno });
+        const sessantuno = [...sessanta, { op: 'riga.rinomina', rowId: 'r_base', nome: 'Ancora' }];
+        const no = await richiesta('PUT', '/api/agent/v1/cure', { operazioni: sessantuno });
         expect(no.status).toBe(400);
-        expect(no.body.error.message).toContain('30');
+        expect(no.body.error.message).toContain('60');
         expect(Cura.__store[0].versione).toBe(1);
     });
 
