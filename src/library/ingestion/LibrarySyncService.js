@@ -548,6 +548,25 @@ class LibrarySyncService {
             }));
 
             if (bulkOps.length > 0) {
+                // Diagnostica titoli ambigui (es. Scrubs 2001 tv:4556 vs Scrubs 2026 tv:295778):
+                // entrambi restano in libreria ma vengono segnalati con `risoluzione.motivo = 'titolo-ambiguo'`
+                // e `alternative` valorizzato, così `GET /api/profilo/libreria` e `/state` li espongono.
+                const { rilevaTitoliAmbigui } = require('../diagnostica');
+                const risoluzioni = rilevaTitoliAmbigui(bulkOps.map(op => op?.updateOne?.update?.$set));
+                let ambiguiCount = 0;
+                for (const op of bulkOps) {
+                    const set = op?.updateOne?.update?.$set;
+                    if (!set || !set.itemId) continue;
+                    const ris = risoluzioni.get(String(set.itemId));
+                    if (ris) {
+                        set.risoluzione = ris;
+                        if (ris.motivo === 'titolo-ambiguo') ambiguiCount += 1;
+                    }
+                }
+                if (ambiguiCount > 0) {
+                    console.warn(`[LibrarySync] Titoli ambigui rilevati per ${userId}: ${ambiguiCount}`);
+                }
+
                 // Ordine: prima si ripristina la copertina già in archivio quando quella in
                 // arrivo è vuota, POI la si ripara/riallinea. Al contrario un poster
                 // ripristinato (spento su Stremio, `resolvePoster` a vuoto) salterebbe sia
@@ -701,5 +720,6 @@ class LibrarySyncService {
 }
 
 LibrarySyncService.classifySyncItemType = classifySyncItemType;
+LibrarySyncService.rilevaTitoliAmbigui = (...args) => require('../diagnostica').rilevaTitoliAmbigui(...args);
 
 module.exports = LibrarySyncService;

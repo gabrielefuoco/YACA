@@ -124,6 +124,39 @@ async function trovaItemLibreria({ addonUuid, itemId }) {
 }
 
 /**
+ * Trova un item di libreria accettando sia l'id raw (`tmdb:12477`, `tt...`, `kitsu:...`)
+ * sia la chiave canonica (`movie:12477` / `tv:12477`) esposta da `GET /api/profilo/libreria`.
+ * Quando la chiave è canonica si vincola anche il medium, perché film e serie condividono
+ * lo stesso namespace numerico TMDB.
+ */
+async function trovaItemLibreriaCanonico({ addonUuid, itemId }) {
+    if (!addonUuid || !itemId) return null;
+    const cleanId = String(itemId).trim();
+    const diretto = await trovaItemLibreria({ addonUuid, itemId: cleanId });
+    if (diretto) return diretto;
+
+    const match = /^(movie|tv):([1-9]\d*)$/i.exec(cleanId);
+    if (!match) return null;
+
+    const medium = match[1].toLowerCase();
+    const tmdbId = Number(match[2]);
+    const tipi = medium === 'movie' ? ['movie'] : ['series', 'tv', 'anime'];
+    const rawIds = [
+        `tmdb:${tmdbId}`,
+        `tmdb:${medium}:${tmdbId}`,
+        ...(medium === 'tv' ? [`tmdb:series:${tmdbId}`] : []),
+        String(tmdbId)
+    ];
+
+    const model = getLibraryModel();
+    return model.findOne({
+        addonUuid,
+        type: { $in: tipi },
+        $or: [{ tmdbId }, { itemId: { $in: rawIds } }]
+    });
+}
+
+/**
  * Salva un nuovo documento UserLibraryItem.
  */
 async function salvaItemLibreria(doc) {
@@ -383,6 +416,7 @@ module.exports = {
     leggiWatchlist,
     leggiTitolo,
     trovaItemLibreria,
+    trovaItemLibreriaCanonico,
     salvaItemLibreria,
     marcaRimossoLibreria,
     leggiLibreria,
