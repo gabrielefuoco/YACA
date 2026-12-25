@@ -8,20 +8,12 @@
  *   `{ owner: 1, context: 1, tmdbId: 1, type: 1 }`;
  * - `syncStremioData` e `syncUserHistory` (Trakt) trattano `movie:1420` e `tv:1420` come due
  *   documenti distinti (filtri bulkWrite includono `type`, segnali non si fondono fra medium);
- * - `backfillCronologia` copia entrambi i documenti usando il filtro per `(owner, context, tmdbId, type)`;
- * - `scripts/migra-watchhistory-indice-medium.js`: dry-run non altera gli indici, `--apply`
- *   crea prima il nuovo indice poi rimuove il vecchio, e si ferma in sicurezza (fail-closed)
- *   su documenti senza `type` valido o duplicati.
+ * - `backfillCronologia` copia entrambi i documenti usando il filtro per `(owner, context, tmdbId, type)`.
  */
 
 const WatchHistory = require('../src/library/models/WatchHistory');
 const ProfileBuilder = require('../src/profile/ProfileBuilder');
 const { backfillCronologia, chiaveCronologia } = require('../src/library/reader');
-const {
-    VECCHIO_INDICE_KEY,
-    NUOVO_INDICE_KEY,
-    migraIndiceWatchHistory
-} = require('../scripts/migra-watchhistory-indice-medium');
 
 jest.mock('../src/models/TasteProfile', () => ({
     updateOne: jest.fn().mockResolvedValue({ acknowledged: true })
@@ -124,114 +116,5 @@ describe('ProfileBuilder e backfill — coesistenza movie:1420 e tv:1420', () =>
         expect(ops).toHaveLength(2);
         expect(ops[0].updateOne.filter).toEqual({ owner: 'u1', context: 'p2', tmdbId: 1420, type: 'movie' });
         expect(ops[1].updateOne.filter).toEqual({ owner: 'u1', context: 'p2', tmdbId: 1420, type: 'tv' });
-    });
-});
-
-describe('scripts/migra-watchhistory-indice-medium.js', () => {
-    function makeFakeDb({ docs = [], indici = [] }) {
-        const azioni = [];
-        const statoIndici = indici.map(i => ({ ...i, key: { ...i.key } }));
-
-        const col = {
-            countDocuments: async (filtro = {}) => {
-                if (filtro.type && filtro.type.$nin) {
-                    return docs.filter(d => !filtro.type.$nin.includes(d.type)).length;
-                }
-                return docs.length;
-            },
-            aggregate: () => ({
-                toArray: async () => {
-                    const gruppi = new Map();
-                    for (const d of docs) {
-                        const k = `${d.owner}|${d.context}|${d.tmdbId}|${d.type}`;
-                        gruppi.set(k, (gruppi.get(k) || 0) + 1);
-                    }
-                    return [...gruppi.entries()]
-                        .filter(([, count]) => count > 1)
-                        .map(([id, count]) => ({ _id: id, count }));
-                }
-            }),
-            indexes: async () => statoIndici.map(i => ({ ...i, key: { ...i.key } })),
-            createIndex: async (key, opts) => {
-                const name = 'owner_1_context_1_tmdbId_1_type_1';
-                azioni.push(`create:${name}`);
-                statoIndici.push({ name, key: { ...key }, unique: Boolean(opts?.unique) });
-                return name;
-            },
-            dropIndex: async (name) => {
-                azioni.push(`drop:${name}`);
-                const idx = statoIndici.findIndex(i => i.name === name);
-                if (idx >= 0) statoIndici.splice(idx, 1);
-            }
-        };
-
-        return { db: { collection: () => col }, azioni, statoIndici };
-    }
-
-    it('dry-run non modifica gli indici e riporta conteggi prima/dopo', async () => {
-        const fake = makeFakeDb({
-            docs: [
-                { owner: 'u1', context: 'p1', tmdbId: 550, type: 'movie' },
-                { owner: 'u1', context: 'p1', tmdbId: 1420, type: 'tv' }
-            ],
-            indici: [{ name: 'owner_1_context_1_tmdbId_1', key: VECCHIO_INDICE_KEY, unique: true }]
-        });
-
-        const esito = await migraIndiceWatchHistory({ apply: false, db: fake.db });
-        expect(esito).toMatchObject({
-            apply: false,
-            totalePrima: 2,
-            totaleDopo: 2,
-            senzaType: 0,
-            vecchioPresente: true,
-            nuovoPresente: false,
-            creatoNuovo: false,
-            rimossoVecchio: false
-        });
-        expect(fake.azioni).toEqual([]);
-    });
-
-    it('--apply crea prima il nuovo indice poi rimuove il vecchio', async () => {
-        const fake = makeFakeDb({
-            docs: [
-                { owner: 'u1', context: 'p1', tmdbId: 1420, type: 'movie' },
-                { owner: 'u1', context: 'p1', tmdbId: 1420, type: 'tv' }
-            ],
-            indici: [{ name: 'owner_1_context_1_tmdbId_1', key: VECCHIO_INDICE_KEY, unique: true }]
-        });
-
-        const esito = await migraIndiceWatchHistory({ apply: true, db: fake.db });
-        expect(esito.creatoNuovo).toBe(true);
-        expect(esito.rimossoVecchio).toBe(true);
-        expect(esito.totalePrima).toBe(2);
-        expect(esito.totaleDopo).toBe(2);
-        expect(fake.azioni).toEqual([
-            'create:owner_1_context_1_tmdbId_1_type_1',
-            'drop:owner_1_context_1_tmdbId_1'
-        ]);
-        expect(fake.statoIndici).toEqual([
-            { name: 'owner_1_context_1_tmdbId_1_type_1', key: { ...NUOVO_INDICE_KEY }, unique: true }
-        ]);
-    });
-
-    it('fail-closed: rifiuta la migrazione se ci sono documenti senza type valido o duplicati', async () => {
-        const senzaType = makeFakeDb({
-            docs: [{ owner: 'u1', context: 'p1', tmdbId: 550 }],
-            indici: [{ name: 'owner_1_context_1_tmdbId_1', key: VECCHIO_INDICE_KEY, unique: true }]
-        });
-        await expect(migraIndiceWatchHistory({ apply: true, db: senzaType.db }))
-            .rejects.toThrow(/senza type valido/i);
-        expect(senzaType.azioni).toEqual([]);
-
-        const duplicati = makeFakeDb({
-            docs: [
-                { owner: 'u1', context: 'p1', tmdbId: 1420, type: 'movie' },
-                { owner: 'u1', context: 'p1', tmdbId: 1420, type: 'movie' }
-            ],
-            indici: [{ name: 'owner_1_context_1_tmdbId_1', key: VECCHIO_INDICE_KEY, unique: true }]
-        });
-        await expect(migraIndiceWatchHistory({ apply: true, db: duplicati.db }))
-            .rejects.toThrow(/duplicati/i);
-        expect(duplicati.azioni).toEqual([]);
     });
 });

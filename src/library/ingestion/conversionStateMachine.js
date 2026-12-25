@@ -77,7 +77,6 @@
  */
 
 const {
-    OUTCOME_REASONS,
     UNRESOLVED_LABELS,
     UNKNOWN_REASON
 } = require('./libraryConversionOutcome');

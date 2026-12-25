@@ -1,6 +1,5 @@
 const { nanoid } = require('nanoid');
 const { getPresets } = require('../../catalog/presets');
-const { sanitizeCustomCatalogs } = require('./validators');
 const { isTipoValido } = require('../../profile/tipo');
 
 /**

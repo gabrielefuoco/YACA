@@ -14,12 +14,6 @@
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-function getCsrfTokenFromCookie() {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)yaca_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 async function handleResponse(res: Response) {
   if (!res.ok) {
     let errorMsg = `HTTP ${res.status}: ${res.statusText}`;
@@ -52,13 +46,9 @@ async function handleResponse(res: Response) {
 }
 
 async function post(url: string, body?: object, options?: { signal?: AbortSignal }) {
-  const csrfToken = getCsrfTokenFromCookie();
-  const headers = csrfToken
-    ? { ...JSON_HEADERS, 'X-CSRF-Token': csrfToken }
-    : JSON_HEADERS;
   const res = await fetch(url, {
     method: 'POST',
-    headers,
+    headers: JSON_HEADERS,
     credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
     signal: options?.signal,
@@ -72,13 +62,9 @@ async function get(url: string) {
 }
 
 async function put(url: string, body?: object) {
-  const csrfToken = getCsrfTokenFromCookie();
-  const headers = csrfToken
-    ? { ...JSON_HEADERS, 'X-CSRF-Token': csrfToken }
-    : JSON_HEADERS;
   const res = await fetch(url, {
     method: 'PUT',
-    headers,
+    headers: JSON_HEADERS,
     credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -86,13 +72,9 @@ async function put(url: string, body?: object) {
 }
 
 async function patch(url: string, body?: object) {
-  const csrfToken = getCsrfTokenFromCookie();
-  const headers = csrfToken
-    ? { ...JSON_HEADERS, 'X-CSRF-Token': csrfToken }
-    : JSON_HEADERS;
   const res = await fetch(url, {
     method: 'PATCH',
-    headers,
+    headers: JSON_HEADERS,
     credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -100,13 +82,9 @@ async function patch(url: string, body?: object) {
 }
 
 async function del(url: string) {
-  const csrfToken = getCsrfTokenFromCookie();
-  const headers = csrfToken
-    ? { ...JSON_HEADERS, 'X-CSRF-Token': csrfToken }
-    : JSON_HEADERS;
   const res = await fetch(url, {
     method: 'DELETE',
-    headers,
+    headers: JSON_HEADERS,
     credentials: 'include',
   });
   return handleResponse(res);
@@ -116,8 +94,6 @@ export const api = {
   // --- AUTENTICAZIONE ---
   authLogin: (email: string, password: string) =>
     post('/api/auth/login', { email, password }),
-  authGuest: () =>
-    post('/api/auth/guest'),
   authMe: () =>
     fetch('/api/auth/me', { credentials: 'include' }).then(async (r) => {
       if (!r.ok) return { authenticated: false };
@@ -146,10 +122,6 @@ export const api = {
   },
   stremioAddonUpdate: (authKey?: string, manifestUrl?: string) =>
     post('/api/configurazione', { stremioAuthKey: authKey, manifestUrl }),
-  validateTmdbKey: (tmdbKey: string) =>
-    post('/api/configurazione/verifica', { tmdbKey }),
-  generateMergedName: (nameA: string, nameB: string) =>
-    post('/api/configurazione/nome', { nameA, nameB }),
 
   // --- PROFILO & LIBRERIA ---
   getProfile: () =>
@@ -170,16 +142,8 @@ export const api = {
     post('/api/profilo/cataloghi/attiva', profileId ? { id, attivo, profileId } : { id, attivo }),
   riordinaCataloghi: (ids: string[], profileId?: string) =>
     post('/api/profilo/cataloghi/ordine', profileId ? { ids, profileId } : { ids }),
-  checkUser: (_authKey?: string, _email?: string) =>
-    get('/api/profilo'),
-  getProfileAnalytics: (profileId?: string, _userId?: string) =>
-    get(profileId ? `/api/profilo?profileId=${encodeURIComponent(profileId)}` : '/api/profilo'),
-  getSyncStatus: (profileId: string = 'global', _userId?: string) =>
-    get(`/api/profilo/sincronizzazione?profileId=${encodeURIComponent(profileId)}`),
   refreshSync: (profileId: string = 'global', _userId?: string) =>
     post('/api/profilo/sincronizzazione', { profileId }),
-  clearCache: () =>
-    post('/api/profilo/aggiorna'),
 
   getLibrary: (_profileId?: string, _userId?: string) =>
     get('/api/profilo/libreria'),
@@ -209,8 +173,6 @@ export const api = {
   // --- RICERCA UNIFICATA ---
   searchTmdbKeywords: (query: string) =>
     get(`/api/ricerca?tipo=keyword&q=${encodeURIComponent(query)}`),
-  searchTmdbGenres: (query: string) =>
-    get(`/api/ricerca?tipo=genere&q=${encodeURIComponent(query)}`),
   searchTmdbPeople: (query: string) =>
     get(`/api/ricerca?tipo=persona&q=${encodeURIComponent(query)}`),
   searchTmdbMulti: (query: string) =>

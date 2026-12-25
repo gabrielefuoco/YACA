@@ -13,7 +13,7 @@
  */
 
 const cache = require('../cache');
-const { hybridRecommendationsCache, shelvesCache } = require('../cache/cacheInstances');
+const { shelvesCache } = require('../cache/cacheInstances');
 const { SCAFFALI_PER_MODALITA, buildShelfCacheKey, chiaveCacheScaffali } = require('../cache/shelfKey');
 const {
     flagAgenteAcceso,
@@ -25,13 +25,13 @@ const {
 const { normalizeContentId } = require('../catalog/contentId');
 const { getHeroPoolSpec, getHeroRuoli } = require('../catalog/registry');
 const { applicaDecadimento } = require('./impressioni');
-const { fetchProfileContext, selectedPresetsDi } = require('../profile');
+const { fetchProfileContext } = require('../profile');
 const { tipoDiProfilo, derivaLeve, selettoriDaLeve } = require('../profile/tipo');
 const { risolviProfiloAttivo, opzioniGrafo } = require('../profile/door');
 
-const { heroPriority: HERO_PRIORITY, slugAdditivi: SLUG_ADDITIVI } = getHeroPoolSpec();
+const { heroPriority: HERO_PRIORITY } = getHeroPoolSpec();
 const { graphClient } = require('../clients');
-const { resolveAnimePolicy, isAnimeContent } = require('../anime');
+const { isAnimeContent } = require('../anime');
 const { SEED_RECENTI_QUANTI } = require('../library');
 
 // Ticket 13: il payload delle righe hero ora porta anche classici, ultime visioni, punti d'incontro e
@@ -186,14 +186,8 @@ function isMockFunction(fn) {
 // qui si legge e basta. Una riga calcolata e poi buttata via era il difetto (i `mondo_*` sparivano
 // senza un log): ora ogni ruolo non servito finisce in `senza catalogo (dichiarate)`.
 const { hero: RUOLI_HERO, micro: RUOLI_MICRO, ponte: RUOLI_PONTE } = getHeroRuoli();
-const RUOLI_SERVITI = new Set([
-    ...RUOLI_HERO.map((r) => r.ruolo),
-    ...RUOLI_MICRO,
-    ...RUOLI_PONTE
-]);
 
 const HERO_CACHE_SCHEMA_VERSION = 8;
-const HERO_MIN_FALLBACK_ITEMS = 10;
 const HERO_MAX_ITEMS_PER_CATALOG = 100;
 const activeHeroGroupBuilds = new Map();
 
@@ -442,7 +436,7 @@ function convertiSemiPerGrafo(seeds, { medium = 'movie', animePolicy = 'neutral'
  * Era un registro di strategie con UNA strategia, un flag `additive` e un runner che la
  * avvolgeva: un'impalcatura per un caso solo. Ora è una funzione, chiamata una volta.
  */
-async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { traktAvailable: false, ids: [] }, istantanea: istantaneaPassata } = {}) {
+async function righeDelGrafo(ctx, { assigned, sharedState, istantanea: istantaneaPassata } = {}) {
 
     const med = ctx.mediaType === 'movie' ? 'movie'
         : (ctx.mediaType === 'series' || ctx.mediaType === 'tv' ? 'series' : null);
@@ -487,7 +481,6 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
             // Un profilo che isola i semi (bambini) non legge la libreria dell'account.
             isolaSemi: Boolean((ctx.leve || ctx.userConfig?.context?.leve)?.isolaSemi)
         });
-        const tipoSeed = med === 'movie' ? 'movie' : 'tv';
         // Un solo posto per la politica anime del profilo (la usano i semi e i filtri a monte).
         // Con i tipi accesi le leve arrivano da `derivaLeve(tipo)` (ctx.leve). Se il pool
         // leggesse i selettori del profilo, chiederebbe al grafo una politica diversa da
@@ -503,29 +496,7 @@ async function righeDelGrafo(ctx, { assigned, sharedState, rawTraktResult = { tr
                 || ctx.userConfig?.typeSelectors?.anime);
         const kidsPool = levePool ? Boolean(levePool.kids) : Boolean(ctx.kidsMode);
 
-        const isAnimeSeed = (id) => isAnimeContent({ tmdbId: Number(id), tipo: tipoSeed });
         const semi = convertiSemiPerGrafo(seeds, { medium: med, animePolicy, ultimaVisione, tipi, plays });
-        const visti = new Set(semi.map((s) => s.tmdbId));
-        let traktCount = 0;
-        if (rawTraktResult?.traktAvailable) {
-            for (const voce of (rawTraktResult.ids || [])) {
-                const id = Number(typeof voce === 'object' && voce !== null ? voce.id : voce);
-                if (!Number.isFinite(id) || visti.has(id)) continue;
-                if (animePolicy === 'exclude' && isAnimeSeed(id)) continue;
-                // Ticket 11: i semi Trakt non vengono potati per animePolicy === 'only'
-                visti.add(id);
-                // I semi Trakt non hanno una data nel payload di oggi: entrano fra i semi, mai fra i recenti.
-                // Nessuna data per i semi Trakt: l'età si omette, non si inventa con l'indice.
-                //
-                // RAMO MORTO, e resta: entrambi i chiamanti di `righeDelGrafo` passano
-                // `rawTraktResult: { traktAvailable: false, ids: [] }`, quindi questo ciclo non gira mai.
-                // Il `medium` qui sotto è un'INVENZIONE: un seme Trakt non dichiara se è film o serie, e
-                // `med` vale `null` nelle modalità generale/anime/bambini (dove prima del ticket 01 valeva
-                // 'series'). Chi riaccende questo ramo deve risolvere il medium, non ereditare il default.
-                semi.push({ tmdbId: id, medium: med || 'movie', tipo: 'liked', plays: 1 });
-                traktCount++;
-            }
-        }
 
         if (semi.length === 0) {
             // Nessun seme (cold start): nessun catalogo generato.
@@ -757,7 +728,6 @@ async function buildSharedHeroCatalogs({ userId, context, mediaType, traktToken,
         await righeDelGrafo(ctx, {
             assigned,
             sharedState,
-            rawTraktResult: { traktAvailable: false, ids: [] },
             istantanea
         });
     } catch (err) {

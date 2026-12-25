@@ -72,8 +72,7 @@ describe('Ticket 01: med null e chiave versioni del manifest', () => {
                 { userId: 'u_med', context: 'p_med', mediaType: null, userConfig: {} },
                 {
                     assigned,
-                    sharedState,
-                    rawTraktResult: { traktAvailable: true, ids: [{ id: 999 }] }
+                    sharedState
                 }
             );
 

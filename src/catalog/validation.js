@@ -11,7 +11,7 @@
  * capacità dichiarate (senza dipendere dal servire).
  */
 
-const { ALLOWED_MEDIA_SET_VALUES, ALLOWED_ANIME_AXIS, defineCatalog } = require('./definition');
+const { ALLOWED_MEDIA_SET_VALUES, ALLOWED_ANIME_AXIS } = require('./definition');
 const { getSourceCapabilities } = require('./capabilities');
 const { isHeroCatalogId } = require('./registry');
 const { isMappedSortBy } = require('./catalogSorting');

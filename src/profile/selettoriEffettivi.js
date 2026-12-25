@@ -34,15 +34,7 @@ function selettoriEffettivi(profilo = null, richiesta = null) {
     // 2. Estrazione selettori salvati nel profilo
     const profileSelectors = profileObj.settings?.typeSelectors || profileObj.typeSelectors || {};
 
-    // 3. Risoluzione KidsMode (la richiesta vince sul profilo)
-    const isKidsMode = Boolean(
-        reqObj.kidsMode !== undefined ? reqObj.kidsMode :
-        reqObj.isKidsMode !== undefined ? reqObj.isKidsMode :
-        profileObj.settings?.kidsMode !== undefined ? profileObj.settings.kidsMode :
-        profileObj.kidsMode
-    );
-
-    // 4. Risoluzione politica anime
+    // 3. Risoluzione politica anime
     let animePolicy;
     if (requestSelectors.anime) {
         animePolicy = requestSelectors.anime;

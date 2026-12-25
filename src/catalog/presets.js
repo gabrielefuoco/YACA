@@ -1,6 +1,6 @@
 // src/catalog/presets.js
 
-const { F, S } = require('../indice/filters');
+const { F } = require('../indice/filters');
 const { buildPresetFromFilters } = require('../indice');
 const { defineCatalog } = require('./definition');
 

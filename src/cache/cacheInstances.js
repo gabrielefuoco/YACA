@@ -4,7 +4,6 @@ const { RECOMMENDATIONS_CACHE_TTL_MS } = require('../config');
 const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 const TEN_MINUTES_MS = 1000 * 60 * 10;
 const ONE_HOUR_MS = 1000 * 60 * 60;
-const ONE_MINUTE_MS = 1000 * 60;
 
 const hybridRecommendationsCache = new CacheManager('recommendation_cache', {
     ramMax: 30,

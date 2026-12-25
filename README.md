@@ -1,6 +1,6 @@
 # YACA
 
-![YACA](public/fiamma_yaca.png)
+![YACA](frontend/public/fiamma_yaca.png)
 
 A stateful Stremio addon that answers catalog requests from a local columnar dataset instead of calling TMDB's discovery endpoint, and ranks titles with a PageRank service over clusters of related films and series.
 

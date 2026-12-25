@@ -774,7 +774,6 @@ router.get('/sincronizzazione', async (req, res) => {
             requested: req.query && req.query.profileId,
             addonConfig: addonConfig || { profiles: [] }
         });
-        const profileSettings = (addonConfig?.profiles || []).find((p) => String(p.id) === String(profileId))?.settings || {};
         const profile = await TasteProfile.findOne({ owner: req.utenteId, context: profileId });
 
         return res.json({

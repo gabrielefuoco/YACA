@@ -1,17 +1,8 @@
-const { getTmdbIdByName, createTmdbClient } = require('../../clients/tmdb');
+const { getTmdbIdByName } = require('../../clients/tmdb');
 const { applyConsensusScoring } = require('../../infra');
 const { getDuckDbCatalogFromFilters } = require('../../indice');
-const { hydrateResultsFromLocalDetailsCache } = require('../processors/MetadataHydrator');
-const { G } = require('../../indice/filters');
 const { normalizza } = require('../../infra/testo');
 const { sortItemsBySort } = require('../../catalog/catalogSorting');
-
-function getTmdbVoteScore(item) {
-    const rawVote = item?.rawTMDB?.vote_average ?? item?.vote_average ?? item?.imdbRating;
-    const vote = Number.parseFloat(rawVote);
-    return Number.isFinite(vote) ? vote : 0;
-}
-
 
 function applyAiQualityFilters(query) {
     if (query.strategy === 'discovery') {
@@ -162,9 +153,6 @@ async function executeUniversalPipeline(universalCatalog, tmdbClient, tmdbApiKey
 
         let primaryResults = await executeComplexStrategy(query, tmdbClient, tmdbApiKey, type, skip, settings, cacheOptions);
 
-        const withGenres = Array.isArray(query.with_genres)
-            ? query.with_genres.map(String)
-            : String(query.with_genres ?? '').split(/[|,]/);
         // Universally relax keywords if primaryResults are empty to prevent 0 items bugs
         if (!settings?.noFallback && (!primaryResults || primaryResults.length === 0) && (query.with_keywords || query.keyword)) {
             const fallbackKeywords = getKeywordFallbackSequence(query.keyword || query.with_keywords, query.fallback_keywords);
