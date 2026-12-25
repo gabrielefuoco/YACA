@@ -1,4 +1,4 @@
-Status: open
+Status: resolved
 Type: task
 Blocked by: —
 
@@ -32,3 +32,10 @@ Tre difetti trovati dal collaudo v4 sul campo (profilo temporaneo). Specifica:
 ## Come si verifica
 
 `npx jest` verde + test nuovi.
+
+## Esito
+
+- **Rimozione seme rotto (`src/cura/semi.js`, `src/cura/cura.js`, `src/cura/compila.js`)**: introdotta `semiRimozioneTollerati` e opzione `semiTollerati` in `risolviRiferimentiSemi`: se `riga.semiMotore.togli` rimuove una chiave tipizzata già presente nella riga viva (e non usata per aggiunte nella stessa cura), viene accettata anche se non risolve nell'indice (es. `movie:79788`).
+- **Array vuoti e idempotenza (`src/cura/operazioni.js`, `src/cura/risoluzione.js`, `src/cura/cura.js`)**: `validaOperazioniStruttura` accetta `togli: []`/`aggiungi: []` quando l'altro campo non è vuoto e li omette in uscita; `compattaOperazioniInLettura` omette array vuoti anche in `GET /cure` per documenti legacy. `scriviCura` controlla `expectedVersion` prima della risoluzione semantica (evitando falsi 400 al posto di 409) e passa `semiMotoreGiaAccettati` così ri-validare un'op già accettata è idempotente.
+- **`righeOrfane` (`src/cura/istantanea.js`)**: esclude le righe agente (`r_...`) rimosse esplicitamente con `riga.togli` e `riga.togli` su righe motore già scomparse.
+- **Test**: aggiunti test mirati per tutti e tre i punti in `tests/lineageEAddendumV4.test.js`.

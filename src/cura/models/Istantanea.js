@@ -46,6 +46,7 @@ const istantaneaSchema = new mongoose.Schema({
     },
     righe: { type: [rigaSchema], default: [] },
     duplicatiRimossi: { type: Number, default: 0 },
+    migrazioniRighe: { type: mongoose.Schema.Types.Mixed, default: null },
     viva: { type: Boolean, default: false }
 }, {
     collection: 'istantanee',

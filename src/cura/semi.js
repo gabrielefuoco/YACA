@@ -208,10 +208,14 @@ function indicaChiaviProfiloPerTmdb(chiaviProfilo) {
  *
  * @param {Iterable<string|number>} riferimenti
  * @param {Map<string, object>|Iterable<string>|null} [chiaviProfilo]
+ * @param {{semiTollerati?: Set<string>|null}} [opzioni]
+ *   Semi tipizzati che si stanno rimuovendo da una riga viva che li contiene già:
+ *   se non risolvono nell'indice (es. seme risolto sul medium sbagliato), si accettano
+ *   per permettere la pulizia invece di bloccare con «Seme sconosciuto».
  * @returns {Promise<{mappa: Map<string, {tmdbId: number, medium: 'movie'|'series', key: string}>,
  *   chiaviNumeriche: Map<number, string>}>}
  */
-async function risolviRiferimentiSemi(riferimenti, chiaviProfilo = null) {
+async function risolviRiferimentiSemi(riferimenti, chiaviProfilo = null, { semiTollerati = null } = {}) {
     const tipizzati = new Set();
     const numerici = new Set();
     for (const raw of riferimenti || []) {
@@ -273,6 +277,10 @@ async function risolviRiferimentiSemi(riferimenti, chiaviProfilo = null) {
             throw nonDisponibile("L'indice non è disponibile per validare i semi.");
         }
         if (!trovato) {
+            if (semiTollerati && semiTollerati.has(chiave)) {
+                mappa.set(chiave, { tmdbId, medium: mediumDaChiave(chiave), key: chiave });
+                continue;
+            }
             throw richiestaNonValida(
                 `Seme sconosciuto: ${chiave} non esiste nell'indice come ${etichettaMedium(prefisso)}.`
             );
@@ -335,6 +343,49 @@ function mappaSemiDaRighe(righe) {
     return mappa;
 }
 
+/**
+ * Individua i semi tipizzati presenti in `riga.semiMotore.togli` che compaiono davvero
+ * nella riga viva indicata e non vengono aggiunti altrove nella stessa cura.
+ * Serve a rimuovere un seme rotto (es. Watchmen risolto come `movie:79788`) anche se
+ * non risolve nell'indice.
+ */
+function semiRimozioneTollerati(operazioni, righeVive) {
+    const righePerId = new Map((Array.isArray(righeVive) ? righeVive : [])
+        .filter(r => r && r.rowId)
+        .map(r => [String(r.rowId), r]));
+    const usatiPerAggiunta = new Set();
+    const candidati = new Set();
+
+    for (const op of Array.isArray(operazioni) ? operazioni : []) {
+        if (!op || typeof op !== 'object') continue;
+        if (op.op === 'riga.aggiungi' || op.op === 'riga.separa') {
+            for (const s of op.semi || []) usatiPerAggiunta.add(String(s));
+        } else if (op.op === 'riga.semi' || op.op === 'riga.semiMotore') {
+            for (const s of op.aggiungi || []) usatiPerAggiunta.add(String(s));
+            if (op.op === 'riga.semiMotore') {
+                const riga = righePerId.get(String(op.rowId));
+                if (!riga) continue;
+                const semiRiga = new Set(Array.isArray(riga.semiChiavi) && riga.semiChiavi.length > 0
+                    ? riga.semiChiavi
+                    : (Array.isArray(riga.semi) ? riga.semi.map(id => chiaveDaMedium(riga.medium, id)) : []));
+                for (const s of op.togli || []) {
+                    if (eChiaveTipizzata(s) && semiRiga.has(s)) {
+                        candidati.add(s);
+                    }
+                }
+            }
+        } else if (op.op === 'riga.sposta' && op.seme !== undefined) {
+            usatiPerAggiunta.add(String(op.seme));
+        }
+    }
+
+    const tollerati = new Set();
+    for (const c of candidati) {
+        if (!usatiPerAggiunta.has(c)) tollerati.add(c);
+    }
+    return tollerati;
+}
+
 module.exports = {
     raccoltaSemi,
     conteggiSemi,
@@ -346,5 +397,6 @@ module.exports = {
     semiPerMotore,
     risolviRiferimentiSemi,
     risolviSemiDaIndice,
-    mappaSemiDaRighe
+    mappaSemiDaRighe,
+    semiRimozioneTollerati
 };

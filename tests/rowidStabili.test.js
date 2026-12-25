@@ -132,19 +132,23 @@ describe('rowId stabili — riconciliazione e migrazione operazioni', () => {
         expect(riconciliaRighe(vecchie, nuove)).toEqual({ yaca_1668_series: HASH_SITCOM });
     });
 
-    test('riconciliaRighe riconosce un cluster con overlap Jaccard >= 0.5 e rifiuta overlap deboli', () => {
+    test('riconciliaRighe riconosce anche overlap sotto Jaccard 0.5 con stesso medium e rifiuta medium diversi senza semi comuni', () => {
         const vecchie = [
             { rowId: 'yaca_aaaaaaaaaa_series', origine: 'motore', medium: 'series', semi: [1, 2, 3], semiChiavi: ['tv:1', 'tv:2', 'tv:3'] },
-            { rowId: 'yaca_bbbbbbbbbb_movie', origine: 'motore', medium: 'movie', semi: [10, 11, 12, 13], semiChiavi: ['movie:10', 'movie:11', 'movie:12', 'movie:13'] }
+            { rowId: 'yaca_bbbbbbbbbb_movie', origine: 'motore', medium: 'movie', semi: [10, 11, 12, 13], semiChiavi: ['movie:10', 'movie:11', 'movie:12', 'movie:13'] },
+            { rowId: 'yaca_eeeeeeeeee_movie', origine: 'motore', medium: 'movie', semi: [50], semiChiavi: ['movie:50'] }
         ];
         const nuove = [
             // 2/3 in comune su unione 3 -> Jaccard 0.667 >= 0.5
             { rowId: 'yaca_cccccccccc_series', origine: 'motore', medium: 'series', semi: [1, 2], semiChiavi: ['tv:1', 'tv:2'] },
-            // 1/5 -> Jaccard 0.2 < 0.5
-            { rowId: 'yaca_dddddddddd_movie', origine: 'motore', medium: 'movie', semi: [10, 99], semiChiavi: ['movie:10', 'movie:99'] }
+            // 1/5 -> Jaccard 0.2 < 0.5, ma stesso medium + seme in comune (ticket 01 v4)
+            { rowId: 'yaca_dddddddddd_movie', origine: 'motore', medium: 'movie', semi: [10, 99], semiChiavi: ['movie:10', 'movie:99'] },
+            // medium diverso e nessun seme in comune -> rifiutato
+            { rowId: 'yaca_ffffffffff_series', origine: 'motore', medium: 'series', semi: [50], semiChiavi: ['tv:50'] }
         ];
         expect(riconciliaRighe(vecchie, nuove)).toEqual({
-            yaca_aaaaaaaaaa_series: 'yaca_cccccccccc_series'
+            yaca_aaaaaaaaaa_series: 'yaca_cccccccccc_series',
+            yaca_bbbbbbbbbb_movie: 'yaca_dddddddddd_movie'
         });
     });
 
