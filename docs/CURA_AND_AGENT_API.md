@@ -1296,6 +1296,17 @@ nuovo campo `errori` contiene solo le voci con `richiedeIntervento: true`. Le vo
 (watchlist, preset, creazione, riga); le card dell'anteprima normalizzano l'id (`tmdb:tv:79788` →
 `tmdb:79788`, `tmdb:movie:603` → `tmdb:603`, `tt…` invariato).
 
+**Rifiniture v9 (handoff v9-fix).** `POST /api/profilo/cataloghi/valuta` calcola `votoMedio`/`quotaSotto7`/`quotaAnime`
+con id riconosciuti in tutte le forme (`tmdb:123`, `tmdb: 123 `, `tmdb:tv:123`, numeri nudi, `tmdbId`/`rawTMDB.id`): i
+titoli senza voto non entrano nel denominatore del voto, e `quotaAnime` è il rapporto sugli item con informazione anime nota
+(`null` se nessuno; per `yaca_watchlist_anime` e i preset anime tutti gli item sono anime).
+`scripts/riconcilia-cataloghi-profili.js` (dry-run di default, `--apply`) applica `riconciliaCataloghiProfilo` a **tutti**
+i profili con lista esplicita usando la home corrente, per riparare gli orfani dei profili non ricompilati.
+`/state` con `?timings=1` è servito dalla cache quando caldo (`timings.cache: "hit"`); `/stremio/libreria` e `diagnostica`
+memoizzano le voci arricchite 20 s (epoch delle scritture). Il frontend YACA non chiama più `/istantanee` (`CuraPanel`
+mostra «Righe della home corrente», niente storico). URL poster con `api_key` (Pictorium): **noto e accettato** in v9
+(finche' non c'è un proxy `/api/poster/<hash>` lato YACA, l'URL con chiave resta nei payload di dettaglio).
+
 **Performance delle letture (§10).** `indice.getByIds([{ id, type }])` fa due query DuckDB
 (`WHERE id IN (...)`) invece di N `getById`: la usano `leggiMetaSemiBatch` (quindi `/rows?dettagli=1`,
 `/seeds?dettagli=1`, `/semi/dettagli`) e `arricchisciConTipoIncoerente` (libreria e
@@ -1392,7 +1403,7 @@ o `op` sconosciuta restituisce `400 richiesta_non_valida`.
 | `riga.sposta` | `seme`, `da`, `a` | **Macro**: sposta un `seme` (`tmdbId` o chiave tipizzata) dalla riga `da` alla riga `a` (`da !== a`). Deve essere presente nella riga `da`; la riga `da` non può restare senza semi. |
 | `riga.unisci` | `righe`, `nome` | **Macro**: fonde due righe diverse (`righe: [id1, id2]`) nella prima, applica il nuovo `nome` e rimuove la seconda. |
 | `riga.separa` | `rowId`, `nome`, `semi` | **Macro**: estrae i `semi` indicati (`tmdbId` o chiavi tipizzate) da `rowId` in una nuova riga dell'agente con id deterministico `r_s<sha1(10)>` (formula legacy per soli numeri; prefisso `v2|` su chiavi canoniche ordinate se almeno un seme è tipizzato). La riga di partenza non può restare senza semi. |
-| `cura.svuota` | *(solo `op`)* | Riporta tutto all'automatico. **Deve essere l'unica operazione** nella richiesta. |
+| `cura.svuota` | *(solo `op`)* | Riporta tutto all'automatico. **Deve essere l'unica operazione** nella richiesta. Lo stato canonico salvato è `operazioni: []` (handoff v9 §5): `GET /cure` non mostra la sentinella e il limite operazioni non la conta. |
 
 ### Semi numerici e chiavi tipizzate
 

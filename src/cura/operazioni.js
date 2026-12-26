@@ -204,6 +204,12 @@ function validaOperazioniStruttura(operazioni) {
     if (operazioni.some(o => o && o.op === 'cura.svuota') && operazioni.length > 1) {
         throw richiestaNonValida('`cura.svuota` deve essere l\'unica operazione della richiesta.');
     }
+    // `cura.svuota` è la sentinella di «tutto automatico»: lo stato canonico salvato è la
+    // lista vuota (handoff v9 §5), così `GET /cure` non mostra un'operazione fantasma e il
+    // limite operazioni non la conta.
+    if (operazioni.length === 1 && operazioni[0] && operazioni[0].op === 'cura.svuota') {
+        return [];
+    }
 
     const uscite = [];
     const rowIdAggiunti = new Set();

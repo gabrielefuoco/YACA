@@ -62,7 +62,7 @@ frontend/src/
 │   ├── dashboard/
 │   │   ├── ActiveCatalogsPanel.tsx # Lista ordinabile dei cataloghi attivi (drag su desktop, frecce su mobile, skeleton loading)
 │   │   ├── ExplorePanel.tsx        # 19 pillole di categoria + gruppi dinamici (Raccomandazioni, Creazioni, Tutti, Anime) + ricerca interna
-│   │   ├── CuraPanel.tsx           # Pannello Cura & Istantanee su /api/agent/v1 (righe vive, istruzioni, storico, compila, ripristina; nascosto se 404)
+│   │   ├── CuraPanel.tsx           # Pannello Cura & Home su /api/agent/v1 (righe della home corrente, istruzioni, compila; nascosto se 404)
 │   │   ├── CreatorPanel.tsx        # Costruttore cataloghi: sintassi deterministica (LEGENDA), discovery, simili, lista manuale
 │   │   ├── UserLibraryPanel.tsx    # Griglia libreria: aggiunta TMDB, selezione multipla, «Rimuovi visti», modalità «Ordina», «⋯» ActionSheet
 │   │   ├── CatalogLivePreview.tsx  # Anteprima live su POST /api/configurazione/anteprima (fino a 20 poster con % Match)
@@ -88,7 +88,7 @@ frontend/src/
 │   ├── useConfig.ts                # Segnale di mount lato client (isLoaded)
 │   ├── useProfiles.ts              # Stato profili, preset selezionati, ordine cataloghi/libreria, helper refreshSync
 │   ├── useProfileCatalogs.ts       # Stato profili-persona (/api/profilo/profili*) e cataloghi Esplora/Attivi (?profileId=) con aggiornamenti ottimistici e rollback
-│   ├── useCura.ts                  # Lettura stato/righe/cure/istantanee e azioni compila/ripristina su /api/agent/v1 (silenzioso su 404)
+│   ├── useCura.ts                  # Lettura stato/righe/cure e azione compila su /api/agent/v1 (silenzioso su 404)
 │   ├── usePresets.ts               # Carica GET /api/configurazione/preset ed estrae le categorie
 │   ├── useFinePointer.ts           # Media query (hover: hover) and (pointer: fine) per abilitare drag HTML5 solo con mouse
 │   └── useBackgroundSync.ts        # Stub no-op: la sync in background è gestita dal server
@@ -192,7 +192,7 @@ Fissata nei ticket 03 e 11 della mappa `confini` ([`frontend/README.md`](../fron
 | `GET /api/profilo` | `GET /api/user/:userId`, `POST /api/check-user` | [`app/page.tsx`](../frontend/src/app/page.tsx#L100), [`api.ts`](../frontend/src/lib/api.ts#L141-L156) |
 | `GET /api/profilo/profili`, `POST /api/profilo/profili`, `PATCH\|DELETE .../profili/:profileId`, `POST .../profili/:profileId/attiva` | `GET /api/profilo/modi`, `POST /api/profilo/modi/attiva` (rimosse) | [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) |
 | `GET /api/profilo/cataloghi?profileId=...`, `POST .../cataloghi/{attiva,ordine}` | `GET /api/profilo/cataloghi?modo=...` | [`useProfileCatalogs.ts`](../frontend/src/hooks/useProfileCatalogs.ts) |
-| `GET /api/agent/v1/{state,rows,cure,istantanee}`, `POST .../compile`, `POST .../istantanee/:id/attiva` | — | [`useCura.ts`](../frontend/src/hooks/useCura.ts), [`CuraPanel.tsx`](../frontend/src/components/dashboard/CuraPanel.tsx) |
+| `GET /api/agent/v1/{state,rows,cure}`, `POST .../compile` | — | [`useCura.ts`](../frontend/src/hooks/useCura.ts), [`CuraPanel.tsx`](../frontend/src/components/dashboard/CuraPanel.tsx) |
 | `GET\|POST /api/profilo/libreria`, `DELETE .../libreria/:id`, `PUT .../libreria/ordine`, `GET\|POST .../libreria/visti` | `GET\|POST\|DELETE /api/profiles/:id/library*` | [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L51-L175) |
 | `GET\|POST /api/profilo/sincronizzazione` | `POST /api/sync/global-queue`, `/api/sync/enrich`, `/api/profiles/:id/sync-vectors`, `/api/profiles/:id/convert-library` | [`useProfiles.ts`](../frontend/src/hooks/useProfiles.ts#L335), [`UserLibraryPanel.tsx`](../frontend/src/components/dashboard/UserLibraryPanel.tsx#L68) |
 | `POST /api/profilo/aggiorna` | `POST /api/clear-cache` | [`api.ts`](../frontend/src/lib/api.ts#L161-L162) |
@@ -268,18 +268,18 @@ Rotte `/api/*` esposte dal backend ma non chiamate da `api.ts`: `GET /api/auth/t
 - Ogni profilo ha `id`, `name` (in scrittura il body accetta `nome`), `emoji`, `tipo: 'generale' | 'anime' | 'bambini'`, `sliders`, `settings` e `attivo`.
 - **Operazioni dalla UI**:
   - **Crea** (`POST /api/profilo/profili`): dialog con nome, emoji (selettore rapido o testo libero) e tipo.
-  - **Modifica** (`PATCH /api/profilo/profili/:profileId`): rinomina, cambia emoji o cambia `tipo`. Se cambia `tipo`, il dialog mostra un avviso esplicito: le istantanee curate del profilo vengono eliminate, mentre le istruzioni di cura restano.
+  - **Modifica** (`PATCH /api/profilo/profili/:profileId`): rinomina, cambia emoji o cambia `tipo`. Se cambia `tipo`, il dialog mostra un avviso esplicito: la home compilata del profilo viene svuotata, mentre le istruzioni di cura restano.
   - **Elimina** (`DELETE /api/profilo/profili/:profileId`): disabilitato sull'ultimo profilo rimasto; eliminando il profilo attivo la selezione passa al primo rimasto.
   - **Attiva** (`POST /api/profilo/profili/:profileId/attiva`): rende il profilo quello servito da Stremio.
 - I cataloghi attivi e di Esplora sono interrogati per profilo (`?profileId=`), con aggiornamenti ottimistici locali e ricarica silenziosa (`fetchCataloghi(profileId, { silenzioso: true })`).
 
-### Pannello Cura & Istantanee (`/api/agent/v1`)
+### Pannello Cura & Home (`/api/agent/v1`)
 
 [`useCura.ts`](../frontend/src/hooks/useCura.ts) e [`CuraPanel.tsx`](../frontend/src/components/dashboard/CuraPanel.tsx) integrano le rotte di `/api/agent/v1` autenticandosi con lo stesso cookie di sessione `yaca_session` (`richiedeSessione` accetta sia cookie che Bearer):
 
 - La scheda **Cura** nella barra interna del profilo compare **solo se `GET /api/agent/v1/state` risponde OK**. Se `AGENT_API` è spento e le rotte rispondono `404`, la scheda si nasconde silenziosamente senza errori in pagina.
-- Mostra: stato compatto (`versione` cura, numero operazioni, ultima compilazione con esito e durata, badge `+N segnali nuovi` se `segnaliDopo > 0`), elenco delle righe dell'istantanea viva (`GET /api/agent/v1/rows`, espandibile sui primi 20 titoli), istruzioni di cura (`GET /api/agent/v1/cure`), e storico istantanee (`GET /api/agent/v1/istantanee`, con badge `Viva`/`OK`/`Errore`).
-- Azioni disponibili: **«Compila cura»** (`POST /api/agent/v1/compile`), **«Aggiorna»**, e **«Ripristina»** (`POST /api/agent/v1/istantanee/:id/attiva`) sulle istantanee `ok` non vive.
+- Mostra: stato compatto (`versione` cura, numero operazioni, ultima compilazione con esito e durata, badge `+N segnali nuovi` se `segnaliDopo > 0`), elenco delle righe della home corrente (`GET /api/agent/v1/rows`, espandibile sui primi 20 titoli), istruzioni di cura (`GET /api/agent/v1/cure`). Lo storico istantanee non esiste più (handoff v7).
+- Azioni disponibili: **«Compila cura»** (`POST /api/agent/v1/compile`) e **«Aggiorna»**.
 
 ### Le cinque modalità dell'account (storico)
 

@@ -3,7 +3,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { api } from '@/lib/api';
 import {
   AgentCuraResponse,
-  AgentIstantaneeResponse,
   AgentRowsResponse,
   AgentStateResponse,
 } from '@/types';
@@ -19,7 +18,6 @@ export function useCura(profileId?: string) {
   const [state, setState] = useState<AgentStateResponse | null>(null);
   const [rows, setRows] = useState<AgentRowsResponse | null>(null);
   const [cure, setCure] = useState<AgentCuraResponse | null>(null);
-  const [istantanee, setIstantanee] = useState<AgentIstantaneeResponse | null>(null);
 
   const refresh = useCallback(async () => {
     if (!profileId) return;
@@ -31,14 +29,12 @@ export function useCura(profileId?: string) {
       setAvailable(true);
       setChecked(true);
 
-      const [r, c, i] = await Promise.all([
+      const [r, c] = await Promise.all([
         api.agentGetRows(profileId).catch(() => null),
         api.agentGetCure(profileId).catch(() => null),
-        api.agentGetIstantanee(profileId).catch(() => null),
       ]);
       if (r) setRows(r as AgentRowsResponse);
       if (c) setCure(c as AgentCuraResponse);
-      if (i) setIstantanee(i as AgentIstantaneeResponse);
     } catch (err: any) {
       // Se AGENT_API è spento le rotte rispondono 404: la sezione si nasconde senza errori.
       if (err?.status === 404) {
@@ -47,7 +43,6 @@ export function useCura(profileId?: string) {
         setState(null);
         setRows(null);
         setCure(null);
-        setIstantanee(null);
         setError(null);
       } else {
         setChecked(true);
@@ -70,7 +65,7 @@ export function useCura(profileId?: string) {
     try {
       const res = await api.agentCompile(profileId);
       setNotice(
-        `Istantanea compilata (${res?.righe?.length ?? 0} righe in ${Math.round(Number(res?.durataMs) || 0)} ms).`
+        `Home compilata (${res?.righe?.length ?? 0} righe in ${Math.round(Number(res?.durataMs) || 0)} ms).`
       );
       await refresh();
       return res;
@@ -80,26 +75,6 @@ export function useCura(profileId?: string) {
       setBusy(false);
     }
   }, [profileId, busy, refresh]);
-
-  const restoreIstantanea = useCallback(
-    async (istantaneaId: string) => {
-      if (!profileId || busy) return;
-      setBusy(true);
-      setError(null);
-      setNotice(null);
-      try {
-        const res = await api.agentAttivaIstantanea(istantaneaId, profileId);
-        setNotice(`Istantanea ripristinata (${res?.righe?.length ?? 0} righe).`);
-        await refresh();
-        return res;
-      } catch (err: any) {
-        setError(err?.message || "Impossibile ripristinare l'istantanea.");
-      } finally {
-        setBusy(false);
-      }
-    },
-    [profileId, busy, refresh]
-  );
 
   return {
     available,
@@ -111,9 +86,7 @@ export function useCura(profileId?: string) {
     state,
     rows,
     cure,
-    istantanee,
     refresh,
     compile,
-    restoreIstantanea,
   };
 }

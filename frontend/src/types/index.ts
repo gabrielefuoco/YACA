@@ -362,7 +362,6 @@ export type TmdbMetadataMap = Record<number, TmdbMetadata>;
 export interface CuraVersioni {
   artefatto?: string | null;
   ricetta?: string | null;
-  istantanea?: string | null;
 }
 
 export interface AgentStateRigaSummary {
@@ -456,26 +455,8 @@ export interface AgentIstantaneaRigaSummary {
   titoli: number;
 }
 
-export interface AgentIstantanea {
-  id: string;
-  creataIl: string | null;
-  durataMs: number;
-  esito: 'ok' | 'errore';
-  viva: boolean;
-  errore?: { code: string; message: string };
-  righe: AgentIstantaneaRigaSummary[];
-}
-
-export interface AgentIstantaneeResponse {
-  versioni?: CuraVersioni;
-  profileId: string;
-  istantanee: AgentIstantanea[];
-}
-
 export interface AgentCompileResponse {
   versioni?: CuraVersioni;
-  id: string;
-  creataIl: string | null;
   durataMs: number;
   righe: AgentRow[];
 }

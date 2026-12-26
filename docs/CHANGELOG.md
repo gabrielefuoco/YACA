@@ -4,6 +4,16 @@ Questo documento tiene traccia delle modifiche, dei miglioramenti algoritmici e 
 
 ## [Dicembre 2026]
 
+### Handoff v9-fix: rifiniture dopo v8 (26/12/2026)
+
+- **Frontend (§1)**: rimosso ogni riferimento a `/istantanee` (`CuraPanel` → «Cura & Home» / «Righe della home corrente», `useCura` senza `istantanee`/`restoreIstantanea`, `api.ts` senza `agentGetIstantanee`/`agentAttivaIstantanea`, tipi ripuliti, testi Dashboard aggiornati).
+- **`POST /api/profilo/cataloghi/valuta` (§2)**: id TMDB riconosciuti in tutte le forme (spazi, `tmdb:tv:`, numeri nudi, `tmdbId`/`rawTMDB.id`); titoli senza voto esclusi dal denominatore del voto; `quotaAnime` sugli item con informazione nota (`null` se nessuna; watchlist/preset anime tutti anime).
+- **Riconciliazione profili (§3)**: `scripts/riconcilia-cataloghi-profili.js` (dry-run default, `--apply`) applica `riconciliaCataloghiProfilo` (nuovo `dryRun`) a tutti i profili con lista esplicita dalla home corrente.
+- **Performance (§4)**: `/state` servito dalla cache anche con `?timings=1` (`timings.cache: hit|miss`); `/stremio/libreria` e `/diagnostica` memoizzano le voci arricchite 20 s (epoch scritture).
+- **`cura.svuota` (§5)**: stato canonico `operazioni: []` (niente sentinella in `GET /cure`).
+- **Poster Pictorium (§6)**: documentato come noto (URL con `api_key` nei payload di dettaglio finché non ci sarà un proxy lato YACA).
+- **Non fatto (§7)**: anteprima batch multi-catalogo (opzionale).
+
 ### Handoff v8: cataloghi coerenti, watchlist filtrata, preset, manifest e performance (26/12/2026)
 
 - **Cataloghi attivi coerenti (§1)**: `GET /api/profilo/cataloghi` espone `attivi` (id servibili, stessa lista di `attiva`/`ordina` e di `?soloAttivi=1`), `orfani: [{ id, motivo }]`, `fissi` (cataloghi Ricerca sempre nel manifest, `CATALOGHI_FISSI`); alla compilazione `riconciliaCataloghiProfilo` toglie i `yaca_r_*` non più esistenti, aggiunge le righe nuove accese (non quelle spente/nascoste, non quelle spente dall'utente), preserva ordine/watchlist/preset/creazioni.

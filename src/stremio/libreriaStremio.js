@@ -15,6 +15,7 @@
 const api = require('./accountApi');
 const { ErroreStremio } = api;
 const snapshotStore = require('./snapshotStremio');
+const { leggiEpochLetture } = require('../cache/epochLetture');
 const { accountDi } = require('../configurazione');
 const {
     normalizzaVoceLibreria,
@@ -186,9 +187,34 @@ function contaDiagnostica(voci) {
     return { totale: voci.length, attivi, tombstones, sospetti, orfani, perMotivo };
 }
 
-async function elencaLibreria({ userId, authKey, profileId = null, soloSospetti = false, limit = 100, offset = 0 }) {
+// Cache breve delle voci arricchite (handoff v9 §4): 240 item con 161 tombstones costavano
+// 0,9-2,6 s a ogni lettura. TTL 20 s e chiave con l'epoch delle scritture (le correzioni,
+// rimozioni e riparazioni passano dalle rotte agente non-GET che incrementano l'epoch).
+const VOCI_TTL_MS = 20 * 1000;
+const cacheVociLibreria = new Map();
+
+function chiaveCacheVoci(userId, profileId) {
+    return userId + '::' + (profileId || '') + '::' + leggiEpochLetture();
+}
+
+async function vociConCache({ userId, authKey, profileId = null }) {
+    const chiave = chiaveCacheVoci(userId, profileId);
+    const cached = cacheVociLibreria.get(chiave);
+    if (cached && Date.now() - cached.ts < VOCI_TTL_MS) return cached.valore;
     const items = await leggiGrezzi(authKey);
     const voci = await costruisciVoci(items, { userId, profileId });
+    if (cacheVociLibreria.size >= 100) cacheVociLibreria.clear();
+    cacheVociLibreria.set(chiave, { ts: Date.now(), valore: voci });
+    return voci;
+}
+
+/** Svuota la cache delle voci (test/scritture). */
+function svuotaCacheVociLibreria() {
+    cacheVociLibreria.clear();
+}
+
+async function elencaLibreria({ userId, authKey, profileId = null, soloSospetti = false, limit = 100, offset = 0 }) {
+    const voci = await vociConCache({ userId, authKey, profileId });
     const filtrate = soloSospetti === true
         ? voci.filter(v => v.removed !== true && (v.risoluzione?.ok === false || v.ignorato === true))
         : voci;
@@ -205,8 +231,7 @@ async function elencaLibreria({ userId, authKey, profileId = null, soloSospetti 
 }
 
 async function diagnosticaLibreria({ userId, authKey, profileId = null }) {
-    const items = await leggiGrezzi(authKey);
-    const voci = await costruisciVoci(items, { userId, profileId });
+    const voci = await vociConCache({ userId, authKey, profileId });
     return contaDiagnostica(voci);
 }
 
@@ -715,6 +740,7 @@ async function ripristinaSnapshotLibreria({ userId, authKey, snapshotId }) {
 
 module.exports = {
     COLLECTION,
+    svuotaCacheVociLibreria,
     isoValida,
     estraiMtime,
     elencaLibreria,

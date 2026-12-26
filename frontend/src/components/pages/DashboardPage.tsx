@@ -781,10 +781,8 @@ export function DashboardPage({
                     state={cura.state}
                     rows={cura.rows}
                     cure={cura.cure}
-                    istantanee={cura.istantanee}
                     onRefresh={() => void cura.refresh()}
                     onCompile={cura.compile}
-                    onRestoreIstantanea={cura.restoreIstantanea}
                   />
                 )}
               </div>
@@ -1115,7 +1113,7 @@ export function DashboardPage({
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
                   <span>
                     Cambiare il tipo da <strong>{TIPO_META[currentTipo].label}</strong> a{' '}
-                    <strong>{TIPO_META[editTipo].label}</strong> elimina le istantanee curate di questo profilo. Le istruzioni di cura restano.
+                    <strong>{TIPO_META[editTipo].label}</strong> svuota la home compilata di questo profilo. Le istruzioni di cura restano: ricompila per rigenerarla.
                   </span>
                 </div>
               )}
@@ -1154,7 +1152,7 @@ export function DashboardPage({
               Elimina profilo «{currentProfilo?.name}»
             </DialogTitle>
             <DialogDescription className="text-xs text-marrow-light">
-              Questa azione rimuove il profilo, la sua storia e le sue istantanee curate.
+              Questa azione rimuove il profilo, la sua storia e la sua home compilata.
               {isCurrentAttivo
                 ? ' Poiché è il profilo attivo, l’attivazione passerà automaticamente al primo profilo rimasto.'
                 : ''}

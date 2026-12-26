@@ -821,6 +821,9 @@ describe('Le macro della cura si risolvono in gruppi dichiarati (ticket 12)', ()
         });
         await compilaPer();
         await richiesta('PUT', '/api/agent/v1/cure', { operazioni: [{ op: 'cura.svuota' }] });
+        // Handoff v9 §5: lo stato canonico dopo `cura.svuota` è la lista vuota, non la sentinella.
+        const curaDopo = await richiesta('GET', '/api/agent/v1/cure');
+        expect(curaDopo.body.operazioni).toEqual([]);
         graphClient.scaffali.mockClear();
         const comp = await compilaPer();
         expect(comp.status).toBe(200);

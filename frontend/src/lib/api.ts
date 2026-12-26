@@ -185,13 +185,6 @@ export const api = {
     get(profileId ? `/api/agent/v1/rows?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/rows'),
   agentGetCure: (profileId?: string) =>
     get(profileId ? `/api/agent/v1/cure?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/cure'),
-  agentGetIstantanee: (profileId?: string) =>
-    get(profileId ? `/api/agent/v1/istantanee?profileId=${encodeURIComponent(profileId)}` : '/api/agent/v1/istantanee'),
   agentCompile: (profileId?: string) =>
     post('/api/agent/v1/compile', profileId ? { profileId } : {}),
-  agentAttivaIstantanea: (istantaneaId: string, profileId?: string) =>
-    post(
-      `/api/agent/v1/istantanee/${encodeURIComponent(istantaneaId)}/attiva`,
-      profileId ? { profileId } : {}
-    ),
 };

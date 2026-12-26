@@ -612,7 +612,7 @@ function rigaServibile(riga) {
  * dall'utente: non si riattiva. Se `profile.catalogs` è assente (seed di default) non si
  * tocca nulla: il default segue già le righe correnti.
  */
-async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, profiloId, righePrima = [], righeDopo = [] } = {}) {
+async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, profiloId, righePrima = [], righeDopo = [], dryRun = false } = {}) {
     if (!profiloId) return { cambiato: false };
     let uuid = addonUuid;
     if (!uuid && userId) {
@@ -683,6 +683,10 @@ async function riconciliaCataloghiProfilo({ userId = null, addonUuid = null, pro
         cambi
     };
 
+    if (dryRun === true) {
+        return { cambiato: true, aggiunti, rimossi, dryRun: true, configVersion: doc.config?.configVersion || null };
+    }
+
     if (!toccaManifest) {
         await AddonConfig.updateOne(
             { uuid, 'profiles.id': String(profiloId) },
@@ -742,11 +746,23 @@ async function leggiStoricoCataloghi({ userId, profileId = null, limit = 20 } = 
 }
 
 function chiaveDaMetaCatalogo(meta, tipoStremio) {
-    const idPulito = String(meta?.id || '').replace(/^tmdb:(movie|tv|series):(\d+)$/i, 'tmdb:$2');
-    const match = /^tmdb:(\d+)$/i.exec(idPulito);
-    if (!match) return null;
-    const medium = tipoStremio === 'series' ? 'tv' : 'movie';
-    return medium + ':' + match[1];
+    // Gli id della libreria Stremio arrivano in forme diverse: `tmdb:123`,
+    // `tmdb: 123 ` (con spazi), `tmdb:tv:123`, numeri nudi, `tt…`, `kitsu:…`.
+    const grezzo = String(meta?.id ?? '').trim();
+    const mediumDefault = tipoStremio === 'series' || meta?.type === 'series' || meta?.type === 'tv' ? 'tv' : 'movie';
+    let m = /^tmdb:\s*(movie|tv|series):\s*(\d+)$/i.exec(grezzo);
+    if (m) {
+        const medio = m[1].toLowerCase() === 'movie' ? 'movie' : 'tv';
+        return medio + ':' + m[2];
+    }
+    m = /^tmdb:\s*(\d+)$/i.exec(grezzo);
+    if (m) return mediumDefault + ':' + m[1];
+    if (/^\d+$/.test(grezzo)) return mediumDefault + ':' + grezzo;
+    const numerico = meta?.tmdbId ?? meta?.tmdb_id ?? meta?.rawTMDB?.id;
+    if (numerico !== undefined && numerico !== null && Number.isInteger(Number(numerico)) && Number(numerico) > 0) {
+        return mediumDefault + ':' + String(Number(numerico));
+    }
+    return null;
 }
 
 /**
@@ -780,25 +796,35 @@ async function valutaCataloghi({ userConfig, ids, profileId = null } = {}) {
             continue;
         }
         const tipoStremio = voceDi(trovato.definizione, trovato.fonte, contesto).stremioType || 'movie';
+        const catalogoAnime = id === 'yaca_watchlist_anime' || id.startsWith('preset_anime') || /anime/i.test(id) && trovato.fonte === 'watchlist';
         try {
             const esito = await catalogHandler({ id, type: tipoStremio, extra: { skip: 0 } }, fullUserConfig, hostUrl);
             const metas = Array.isArray(esito?.metas) ? esito.metas.slice(0, 20) : [];
             const chiavi = metas.map(m => chiaveDaMetaCatalogo(m, tipoStremio));
             const metaMappa = await leggiMetaSemiBatch(chiavi.filter(Boolean));
-            let somma = 0; let sotto7 = 0; let anime = 0; let conVoto = 0;
+            let somma = 0; let sotto7 = 0; let anime = 0; let conVoto = 0; let conAnimeInfo = 0;
             for (let i = 0; i < metas.length; i += 1) {
                 const m = metas[i];
                 const info = chiavi[i] ? metaMappa.get(chiavi[i]) : null;
-                const voto = Number(info?.voto ?? m.vote_average ?? m.voto ?? 0) || 0;
-                if (voto > 0) { conVoto += 1; somma += voto; if (voto < 7) sotto7 += 1; }
-                if (info?.anime === true || m.anime === true || m.is_anime === true) anime += 1;
+                // Il voto entra nel denominatore solo quando esiste (titolo senza voto ≠ voto 0).
+                const votoGrezzo = info?.voto ?? m.vote_average ?? m.voto ?? m.rating ?? null;
+                const voto = Number(votoGrezzo);
+                if (votoGrezzo !== null && votoGrezzo !== undefined && Number.isFinite(voto) && voto > 0) {
+                    conVoto += 1; somma += voto; if (voto < 7) sotto7 += 1;
+                }
+                const animeNoto = info !== null && info !== undefined
+                    ? Boolean(info.anime)
+                    : (m.anime === true || m.is_anime === true || catalogoAnime);
+                if (info !== null && info !== undefined) conAnimeInfo += 1;
+                else if (m.anime !== undefined || m.is_anime !== undefined || catalogoAnime) conAnimeInfo += 1;
+                if (animeNoto) anime += 1;
             }
             valutazioni.push({
                 id,
                 totale: metas.length,
                 votoMedio: conVoto > 0 ? Math.round((somma / conVoto) * 10) / 10 : null,
                 quotaSotto7: conVoto > 0 ? Math.round((sotto7 / conVoto) * 100) / 100 : null,
-                quotaAnime: metas.length > 0 ? Math.round((anime / metas.length) * 100) / 100 : 0,
+                quotaAnime: conAnimeInfo > 0 ? Math.round((anime / conAnimeInfo) * 100) / 100 : null,
                 esempi: metas.slice(0, 3).map(m => String(m.name || '').replace(/ · ITA$/, ''))
             });
         } catch (err) {

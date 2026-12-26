@@ -73,6 +73,7 @@ const library = require('../src/library');
 const AddonConfig = require('../src/models/AddonConfig');
 const libreria = require('../src/stremio/libreriaStremio');
 const snapshot = require('../src/stremio/snapshotStremio');
+const { bumpEpochLetture } = require('../src/cache/epochLetture');
 
 const AUTH = 'chiave-stremio-segreta-456';
 const UTENTE = 'utente-a';
@@ -138,6 +139,8 @@ function datastoreIniziale() {
 beforeEach(() => {
     jest.clearAllMocks();
     snapshot.__store.length = 0;
+    libreria.svuotaCacheVociLibreria();
+    bumpEpochLetture();
     ultimoPut = null;
     formaRisposta = { library: false };
     datastore = datastoreIniziale();
@@ -208,6 +211,7 @@ describe('§2 Libreria — lettura e diagnosi', () => {
 
         // un tombstone con id non risolto non è un sospetto da correggere
         datastore.push(item({ _id: 'tt0000002', name: 'Tombstone senza mappa', removed: true }));
+        libreria.svuotaCacheVociLibreria();
         const conTombstone = await libreria.diagnosticaLibreria({ userId: UTENTE, authKey: AUTH });
         expect(conTombstone).toMatchObject({ totale: 5, attivi: 3, tombstones: 2, sospetti: 2, orfani: 1 });
         const sospetti = await libreria.elencaLibreria({ userId: UTENTE, authKey: AUTH, soloSospetti: true });

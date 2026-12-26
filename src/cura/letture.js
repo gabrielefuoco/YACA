@@ -315,9 +315,11 @@ async function leggiStato({ userId, profileId, timings = false } = {}) {
     const inizio = Date.now();
     const { profilo } = await risolviProfiloDiAccount({ userId, profileId });
     const chiave = chiaveCacheLettura('state', userId, profilo.id);
-    if (!timings) {
-        const cached = cacheStato.get(chiave);
-        if (cached && Date.now() - cached.ts < LETTURE_TTL_MS) return cached.valore;
+    const cached = cacheStato.get(chiave);
+    if (cached && Date.now() - cached.ts < LETTURE_TTL_MS) {
+        // Anche con timings=1 la chiamata calda è servita dalla cache (handoff v9 §4):
+        // timings dichiara il cache-hit invece di ricalcolare tutto.
+        return timings ? { ...cached.valore, timings: { cache: 'hit', totaleMs: 0 } } : cached.valore;
     }
     const tProfilo = Date.now();
     const [curaDoc, doc] = await Promise.all([
@@ -409,6 +411,7 @@ async function leggiStato({ userId, profileId, timings = false } = {}) {
         segnaliDopo: viva ? await contaSegnaliDopo({ userId, profilo, istante: viva.compilataIl }) : 0,
         ...(timings ? {
             timings: {
+                cache: 'miss',
                 totaleMs: Date.now() - inizio,
                 profiloMs: tProfilo - inizio,
                 mongoMs: tMongo - tProfilo,
@@ -417,10 +420,9 @@ async function leggiStato({ userId, profileId, timings = false } = {}) {
             }
         } : {})
     };
-    if (!timings) {
-        if (cacheStato.size >= 200) cacheStato.clear();
-        cacheStato.set(chiave, { ts: Date.now(), valore: risposta });
-    }
+    const { timings: _scartati, ...daCache } = risposta;
+    if (cacheStato.size >= 200) cacheStato.clear();
+    cacheStato.set(chiave, { ts: Date.now(), valore: daCache });
     return risposta;
 }
 

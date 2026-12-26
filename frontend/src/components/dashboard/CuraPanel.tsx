@@ -2,7 +2,6 @@
 import { useState } from 'react';
 import {
   AgentCuraResponse,
-  AgentIstantaneeResponse,
   AgentRowsResponse,
   AgentStateResponse,
   CuraOperazione,
@@ -11,8 +10,6 @@ import { Button } from '@/components/ui/button';
 import {
   Sparkles,
   RefreshCw,
-  History,
-  RotateCcw,
   ChevronDown,
   ChevronUp,
   CheckCircle2,
@@ -30,10 +27,8 @@ interface CuraPanelProps {
   state: AgentStateResponse | null;
   rows: AgentRowsResponse | null;
   cure: AgentCuraResponse | null;
-  istantanee: AgentIstantaneeResponse | null;
   onRefresh: () => void;
   onCompile: () => Promise<any>;
-  onRestoreIstantanea: (id: string) => Promise<any>;
 }
 
 function formatDateIt(iso?: string | null): string {
@@ -74,10 +69,8 @@ export function CuraPanel({
   state,
   rows,
   cure,
-  istantanee,
   onRefresh,
   onCompile,
-  onRestoreIstantanea,
 }: CuraPanelProps) {
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
@@ -85,7 +78,6 @@ export function CuraPanel({
 
   const righeVive = rows?.righe || [];
   const listaOperazioni = cure?.operazioni || [];
-  const listaIstantanee = istantanee?.istantanee || [];
 
   return (
     <div className="space-y-5 min-w-0">
@@ -95,7 +87,7 @@ export function CuraPanel({
           <div className="flex flex-wrap items-center gap-2">
             <Wand2 className="h-4 w-4 text-primary shrink-0" />
             <h3 className="text-base sm:text-lg font-black text-marrow-deep tracking-tight">
-              Cura &amp; Istantanee
+              Cura &amp; Home
             </h3>
             {state && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary">
@@ -122,7 +114,7 @@ export function CuraPanel({
                 )}
               </>
             ) : (
-              'Nessuna istantanea ancora compilata per questo profilo.'
+              'Nessuna home compilata per questo profilo.'
             )}
           </p>
         </div>
@@ -166,11 +158,11 @@ export function CuraPanel({
         </div>
       )}
 
-      {/* Righe dell'istantanea viva */}
+      {/* Righe della home corrente */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-black uppercase tracking-wider text-marrow-deep">
-            Righe dell&apos;istantanea viva ({righeVive.length})
+            Righe della home corrente ({righeVive.length})
           </h4>
         </div>
 
@@ -183,7 +175,7 @@ export function CuraPanel({
         ) : righeVive.length === 0 ? (
           <div className="rounded-xl border border-dashed border-marrow-light/20 p-6 text-center bg-white/30">
             <p className="text-xs font-semibold text-marrow-light">
-              Nessuna istantanea viva per questo profilo. Premi «Compila cura» per generarne una.
+              Nessuna home compilata per questo profilo. Premi «Compila cura» per generarla.
             </p>
           </div>
         ) : (
@@ -286,70 +278,6 @@ export function CuraPanel({
         )}
       </div>
 
-      {/* Storico istantanee */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-1.5">
-          <History className="h-3.5 w-3.5 text-primary" />
-          <h4 className="text-xs font-black uppercase tracking-wider text-marrow-deep">
-            Storico istantanee ({listaIstantanee.length})
-          </h4>
-        </div>
-
-        {listaIstantanee.length === 0 ? (
-          <p className="text-xs text-marrow-light font-medium rounded-xl bg-white/30 border border-marrow-light/10 px-3.5 py-3">
-            Ancora nessuna compilazione registrata.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {listaIstantanee.map((ist) => (
-              <div
-                key={ist.id}
-                className="px-3.5 py-2.5 rounded-xl bg-white/55 border border-marrow-light/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold text-marrow-deep">
-                      {ist.id}
-                    </span>
-                    {ist.viva && (
-                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-800 border border-emerald-500/30">
-                        Viva
-                      </span>
-                    )}
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                        ist.esito === 'ok'
-                          ? 'bg-primary/10 text-primary'
-                          : 'bg-destructive/10 text-destructive'
-                      }`}
-                    >
-                      {ist.esito === 'ok' ? 'OK' : 'Errore'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-marrow-light font-medium">
-                    {formatDateIt(ist.creataIl)} · {Math.round(ist.durataMs)} ms · {ist.righe.length} righe
-                    {ist.errore?.message ? ` · ${ist.errore.message}` : ''}
-                  </p>
-                </div>
-
-                {!ist.viva && ist.esito === 'ok' && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void onRestoreIstantanea(ist.id)}
-                    className="rounded-xl border-marrow-light/20 bg-white/80 hover:bg-white text-marrow-deep font-bold gap-1.5 self-start sm:self-center shrink-0"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Ripristina
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }
