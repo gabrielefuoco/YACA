@@ -30,8 +30,12 @@ const errorMiddleware = (err, req, res, next) => {
         userId: req.user?.userId
     });
 
+    // Un 5xx è un guasto nostro, non una spiegazione per il chiamante: il `message` interno
+    // (percorsi, nomi di query, errori Mongo) resta nei log e non esce nella risposta.
+    const messaggioPubblico = statusCode >= 500 ? 'Errore interno del server.' : message;
+
     res.status(statusCode).json({
-        error: message,
+        error: messaggioPubblico,
         status: statusCode,
         path: req.url,
         timestamp: new Date().toISOString()

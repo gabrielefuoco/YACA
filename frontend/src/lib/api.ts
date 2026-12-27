@@ -92,16 +92,18 @@ async function del(url: string) {
 
 export const api = {
   // --- AUTENTICAZIONE ---
-  authLogin: (email: string, password: string) =>
-    post('/api/auth/login', { email, password }),
+  authLogin: (email: string, password: string, accessCode?: string) =>
+    post('/api/auth/login', {
+      email,
+      password,
+      ...(accessCode ? { accessCode } : {}),
+    }),
   authMe: () =>
     fetch('/api/auth/me', { credentials: 'include' }).then(async (r) => {
       if (!r.ok) return { authenticated: false };
       return r.json();
     }),
   authLogout: () => post('/api/auth/logout'),
-  stremioAuth: (email: string, password: string) =>
-    post('/api/auth/stremio', { email, password }),
   traktDeviceCode: () =>
     post('/api/auth/trakt/code'),
   traktDeviceToken: (device_code: string) =>

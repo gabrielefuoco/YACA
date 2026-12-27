@@ -88,6 +88,11 @@ describe('rotte legacy rimosse: 404', () => {
         const { status } = await richiesta('POST', '/trakt/device/token', { device_code: 'x' });
         expect(status).toBe(404);
     });
+
+    test('POST /api/auth/stremio risponde 404 (rimossa il 27/12/2026: era un doppione con authKey in chiaro)', async () => {
+        const { status } = await richiesta('POST', '/api/auth/stremio', { email: 'a@b.c', password: 'x' });
+        expect(status).toBe(404);
+    });
 });
 
 describe('/stream resta per i manifest in cache', () => {

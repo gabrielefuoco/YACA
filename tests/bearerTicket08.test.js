@@ -139,7 +139,7 @@ function richiesta(method, path, { body = null, cookie = null, bearer = null } =
 }
 
 function cookiePer(userId) {
-    return `yaca_session=${jwt.sign({ userId }, SEGRETO)}`;
+    return `yaca_session=${jwt.sign({ userId }, SEGRETO, { issuer: 'yaca', audience: 'yaca-panel' })}`;
 }
 
 beforeAll(async () => {

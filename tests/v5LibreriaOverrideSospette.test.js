@@ -226,7 +226,7 @@ const { svuotaCacheMetaSemi } = require('../src/cura/letture');
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 const TOKEN_A = 'token-v5-03-a';
-const COOKIE_A = `yaca_session=${jwt.sign({ userId: 'utente-a' }, JWT_SECRET)}`;
+const COOKIE_A = `yaca_session=${jwt.sign({ userId: 'utente-a' }, JWT_SECRET, { issuer: 'yaca', audience: 'yaca-panel' })}`;
 
 let server;
 let port;

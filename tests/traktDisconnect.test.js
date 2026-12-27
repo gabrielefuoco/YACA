@@ -21,7 +21,7 @@ const { traktDisconnectHandler, getJwtSecret } = require('../src/api/auth/index.
 const { syncTraktTokensToDb, refreshTraktTokens, traktClient } = require('../src/clients/trakt');
 const UserAccount = require('../src/models/UserAccount');
 
-const signSessionCookie = (userId) => jwt.sign({ userId }, getJwtSecret());
+const signSessionCookie = (userId) => jwt.sign({ userId }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' });
 
 describe('Trakt Disconnect & traktExpiresAt Persistence', () => {
     beforeEach(() => {

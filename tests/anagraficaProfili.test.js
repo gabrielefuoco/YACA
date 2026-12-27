@@ -144,8 +144,8 @@ beforeAll(async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
 
-    cookieA = `yaca_session=${jwt.sign({ userId: 'utente-A' }, getJwtSecret())}`;
-    cookieB = `yaca_session=${jwt.sign({ userId: 'utente-B' }, getJwtSecret())}`;
+    cookieA = `yaca_session=${jwt.sign({ userId: 'utente-A' }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' })}`;
+    cookieB = `yaca_session=${jwt.sign({ userId: 'utente-B' }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' })}`;
 });
 
 afterAll(async () => {

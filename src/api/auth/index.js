@@ -25,20 +25,22 @@ const {
 const AddonConfig = require('../../models/AddonConfig');
 const { nanoid } = require('nanoid');
 const { risolviProfiloAttivo } = require('../../profile');
-
-const JWT_EXPIRY = '7d';
-const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days in ms — must match JWT_EXPIRY
+const { COOKIE_MAX_AGE_MS, OPZIONI_FIRMA, OPZIONI_VERIFICA } = require('./token');
+const { verificaAccessoLogin, rispostaAccessoNegato } = require('../middleware/accesso');
 
 /**
  * Builds the Set-Cookie options for the session cookie.
+ *
+ * `sameSite: 'lax'` (non più `none`): il pannello e il cookie stanno sulla stessa origine
+ * (`HOST_URL`), quindi `none` esponeva il cookie a richieste cross-site senza guadagnare
+ * nulla in cambio. Con `lax` il browser non manda il cookie sui POST cross-site, il che
+ * chiude il CSRF residuo. `secure` resta: dietro Cloudflare si viaggia in HTTPS.
  */
 function buildCookieOptions(httpOnly) {
-    // Force secure=true and sameSite='none' to support cross-origin iframes
-    // and Stremio Web Dashboard requests.
     return {
         httpOnly,
         secure: true,
-        sameSite: 'none',
+        sameSite: 'lax',
         maxAge: COOKIE_MAX_AGE_MS,
         path: '/'
     };
@@ -67,7 +69,7 @@ function getJwtSecret() {
  * Signs a JWT token containing user identity.
  */
 function signToken(payload) {
-    return jwt.sign(payload, getJwtSecret(), { expiresIn: JWT_EXPIRY });
+    return jwt.sign(payload, getJwtSecret(), OPZIONI_FIRMA);
 }
 
 /**
@@ -78,10 +80,17 @@ function signToken(payload) {
  * Uses Two-Table Split: reads account from UserAccount, profiles from AddonConfig.
  */
 async function loginHandler(req, res) {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
     if (!email || !password) {
         return res.status(400).json({ success: false, error: 'Email e password obbligatorie.' });
+    }
+
+    // 0. ACCESSO (codice d'invito) PRIMA di Stremio: chi non ha il codice non deve poter
+    //    usare YACA come oracolo di credenziali, né distinguere un'email esistente.
+    const esitoAccesso = await verificaAccessoLogin(req);
+    if (!esitoAccesso.consentito) {
+        return rispostaAccessoNegato(res);
     }
 
     try {
@@ -92,7 +101,7 @@ async function loginHandler(req, res) {
         if (!data?.result?.authKey) {
             return res.json({
                 success: false,
-                error: data?.result?.error || 'Credenziali non valide.'
+                error: 'Credenziali non valide.'
             });
         }
 
@@ -182,7 +191,7 @@ async function meHandler(req, res) {
     }
 
     try {
-        const decoded = jwt.verify(token, getJwtSecret());
+        const decoded = jwt.verify(token, getJwtSecret(), OPZIONI_VERIFICA);
 
         // Read auth data from configurazione module
         const account = await accountDi(decoded.userId);
@@ -271,7 +280,7 @@ async function traktHealthHandler(req, res) {
     let userId = null;
     if (token) {
         try {
-            const decoded = jwt.verify(token, getJwtSecret());
+            const decoded = jwt.verify(token, getJwtSecret(), OPZIONI_VERIFICA);
             if (decoded?.userId) userId = decoded.userId;
         } catch (_err) {}
     }
@@ -287,42 +296,6 @@ async function traktHealthHandler(req, res) {
     } catch (err) {
         console.error('[Auth] Errore health check Trakt:', err.message);
         return res.status(500).json({ error: { code: 'non_disponibile', message: 'Errore interno controllo stato Trakt.' } });
-    }
-}
-
-/**
- * POST /api/auth/stremio
- * Autentica su Stremio con email e password, restituendo l'authKey.
- */
-async function stremioAuthHandler(req, res) {
-    const { email, password } = req.body || {};
-    if (!email || !password) {
-        return res.status(400).json({
-            error: {
-                code: 'richiesta_non_valida',
-                message: 'Email e password obbligatorie.'
-            }
-        });
-    }
-    try {
-        const stremioRes = await stremioClient.post('/api/login', { email, password }, { timeout: 10000 });
-        const data = stremioRes.data;
-        if (data && data.result && data.result.authKey) {
-            return res.json({ success: true, authKey: data.result.authKey, email: data.result.user?.email || email });
-        }
-        return res.status(401).json({
-            error: {
-                code: 'non_autenticato',
-                message: data?.result?.error || 'Credenziali non valide.'
-            }
-        });
-    } catch (_err) {
-        return res.status(503).json({
-            error: {
-                code: 'motore_giu',
-                message: 'Errore di connessione al servizio di autenticazione Stremio.'
-            }
-        });
     }
 }
 
@@ -437,7 +410,6 @@ module.exports = {
     logoutHandler,
     traktDisconnectHandler,
     traktHealthHandler,
-    stremioAuthHandler,
     traktCodeHandler,
     traktTokenHandler,
     getJwtSecret

@@ -137,7 +137,6 @@ const configurazioneRouter = require('../src/api/configurazione');
 const ricercaRouter = require('../src/api/ricerca');
 const stremioRoutes = require('../src/api/stremio');
 const {
-    stremioAuthHandler,
     traktDisconnectHandler,
     traktHealthHandler,
     traktCodeHandler,
@@ -192,7 +191,6 @@ beforeAll(async () => {
     app.use('/api/ricerca', ricercaRouter);
 
     // Auth rotte
-    app.post('/api/auth/stremio', stremioAuthHandler);
     app.delete('/api/auth/trakt', richiedeSessione, traktDisconnectHandler);
     app.get('/api/auth/trakt', richiedeSessione, traktHealthHandler);
     app.post('/api/auth/trakt/code', richiedeSessione, traktCodeHandler);
@@ -214,7 +212,7 @@ beforeAll(async () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
 
-    const token = jwt.sign({ userId: 'utente-test-123' }, getJwtSecret());
+    const token = jwt.sign({ userId: 'utente-test-123' }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' });
     validCookie = `yaca_session=${token}`;
 });
 
@@ -353,13 +351,9 @@ describe('GET /api/ricerca (una sola rotta con parametro tipo)', () => {
     });
 });
 
-describe('Auth routes: Stremio e Trakt device flow', () => {
-    test('POST /api/auth/stremio autentica credenziali Stremio', async () => {
-        const res = await request('POST', '/api/auth/stremio', { email: 'user@test.com', password: 'password123' }, null);
-        expect(res.status).toBe(200);
-        expect(res.body.success).toBe(true);
-        expect(res.body.authKey).toBe('stremio-key-mock');
-    });
+describe('Auth routes: Trakt device flow', () => {
+    // `POST /api/auth/stremio` è stata rimossa il 27/12/2026: era un doppione pubblico di
+    // `/api/auth/login` che restituiva l'authKey di Stremio in chiaro. Vedi `tests/authInvito.test.js`.
 
     test('POST /api/auth/trakt/code e token salvano il token nel server senza inviarlo al browser', async () => {
         process.env.TRAKT_CLIENT_ID = 'test-client-id';

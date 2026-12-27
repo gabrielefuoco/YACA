@@ -26,6 +26,9 @@ export function LoginPage({ onComplete }: LoginPageProps) {
   const [sessionUserId, setSessionUserId] = useState<string | undefined>(undefined);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  // Codice d'invito: serve solo al primo accesso (creazione dell'account). Per un account
+  // già esistente si può lasciare vuoto e si entra con le sole credenziali Stremio.
+  const [codiceInvito, setCodiceInvito] = useState('');
   const [stremioAuth, setStremioAuth] = useState<StremioAuth | null>(null);
   const [traktToken, setTraktToken] = useState<string | null>(null);
   const [traktRefreshToken, setTraktRefreshToken] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export function LoginPage({ onComplete }: LoginPageProps) {
     setError('');
     try {
       // Use the new JWT-based auth endpoint
-      const data = await api.authLogin(email, password);
+      const data = await api.authLogin(email, password, codiceInvito.trim() || undefined);
       if (data.success && data.userId) {
         const auth: StremioAuth = {
           authKey: '', // Auth key managed server-side via HttpOnly cookie
@@ -74,8 +77,10 @@ export function LoginPage({ onComplete }: LoginPageProps) {
       } else {
         setError(data.error ?? 'Credenziali non valide');
       }
-    } catch {
-      setError('Errore di connessione');
+    } catch (err) {
+      // 403 (codice d'invito mancante/sbagliato) porta il messaggio del server;
+      // altrimenti resta l'errore di connessione di sempre.
+      setError((err as { message?: string })?.message || 'Errore di connessione');
     }
     setLoading(false);
   };
@@ -178,6 +183,20 @@ export function LoginPage({ onComplete }: LoginPageProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                className="mt-1.5 bg-white border-2 border-marrow-light/20 focus:border-primary shadow-sm h-11 sm:h-12 px-3 sm:px-4 rounded-xl font-medium text-base sm:text-sm"
+                onKeyDown={(e) => e.key === 'Enter' && handleStremioLogin()}
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="codiceInvito" className="font-bold text-marrow-deep ml-1">Codice invito <span className="font-medium text-marrow-light/60">(solo primo accesso)</span></Label>
+              <Input
+                id="codiceInvito"
+                type="password"
+                value={codiceInvito}
+                onChange={(e) => setCodiceInvito(e.target.value)}
+                placeholder="Lascia vuoto se hai già un account"
+                autoComplete="off"
                 className="mt-1.5 bg-white border-2 border-marrow-light/20 focus:border-primary shadow-sm h-11 sm:h-12 px-3 sm:px-4 rounded-xl font-medium text-base sm:text-sm"
                 onKeyDown={(e) => e.key === 'Enter' && handleStremioLogin()}
               />

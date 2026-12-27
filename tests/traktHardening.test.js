@@ -444,7 +444,7 @@ describe('Trakt Hardening (Ticket 06 - Irrobustimento Trakt)', () => {
                 })
             });
 
-            const req = { cookies: { yaca_session: jwt.sign({ userId: 'user_endpoint' }, getJwtSecret()) } };
+            const req = { cookies: { yaca_session: jwt.sign({ userId: 'user_endpoint' }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' }) } };
             const res = {
                 status: jest.fn().mockReturnThis(),
                 json: jest.fn()

@@ -37,6 +37,9 @@ try {
 const LEGACY_APP_HOSTS = [
     'gabriele-fuoco-yaca.hf.space',
     'mate.taild24589.ts.net',
+    // Host del funnel Tailscale in uso fino alla migrazione su yaca.gabrielefuoco.dev:
+    // i poster salvati con questo host vanno riportati al dominio nuovo a ogni lettura.
+    'mate.hyena-alphard.ts.net',
     'http://localhost:7000',
     'https://localhost:7000'
 ];
@@ -86,10 +89,13 @@ function normalizeLegacyPosterHost(poster, currentHost) {
     const stripped = value.replace(/^https?:\/\//i, '');
 
     for (const legacy of LEGACY_APP_HOSTS) {
+        // Il confronto ignora lo schema; è sull'host esatto, non su un prefisso qualunque
+        // (così `mate.hyena-alphard.ts.net.evil.tld` non combacia).
         const legacyHost = String(legacy).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
         if (!legacyHost || !stripped.startsWith(legacyHost)) continue;
-        const path = stripped.slice(legacyHost.length);
-        return `${target}${path.startsWith('/') ? path : `/${path}`}`;
+        const dopoHost = stripped.slice(legacyHost.length);
+        if (dopoHost && !dopoHost.startsWith('/')) continue;
+        return `${target}${dopoHost}`;
     }
     return poster;
 }

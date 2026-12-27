@@ -40,7 +40,8 @@ function utenteDallaSessione(req) {
     try {
         const jwt = require('jsonwebtoken');
         const { getJwtSecret } = require('../auth/index');
-        const decoded = jwt.verify(token, getJwtSecret());
+        const { OPZIONI_VERIFICA } = require('../auth/token');
+        const decoded = jwt.verify(token, getJwtSecret(), OPZIONI_VERIFICA);
         return decoded && decoded.userId ? decoded.userId : null;
     } catch (e) {
         return null;

@@ -124,7 +124,7 @@ beforeAll(async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
 
-    const token = jwt.sign({ userId: 'utente-esplora' }, getJwtSecret());
+    const token = jwt.sign({ userId: 'utente-esplora' }, getJwtSecret(), { issuer: 'yaca', audience: 'yaca-panel' });
     validCookie = `yaca_session=${token}`;
 });
 
