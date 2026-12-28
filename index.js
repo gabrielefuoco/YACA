@@ -102,10 +102,7 @@ app.use(express.static(path.join(__dirname, 'public'), staticOptions));
 app.use(express.static(path.join(__dirname, 'frontend', 'out'), staticOptions));
 
 // 3. STREMIO ADDON ROUTES
-// CORS aperto SOLO sulle rotte addon: Stremio Web è un browser (web.stremio.com) e senza
-// Access-Control-Allow-Origin non riesce a leggere manifest.json/cataloghi. Il pannello
-// resta con l'allowlist stretta di sopra.
-app.use('/', cors({ origin: '*', methods: ['GET', 'HEAD', 'OPTIONS'] }), stremioRoutes);
+app.use('/', stremioRoutes);
 
 // VERSIONE DELL'EXPORT STATICO (marcatore di divergenza, 20/10/2026).
 // Il frontend non viaggia con l'immagine: e' una cartella montata. Se resta vecchia, l'app risponde,
