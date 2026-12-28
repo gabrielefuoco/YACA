@@ -77,7 +77,8 @@ const corsOptions = {
 };
 
 app.use('/api', cors(corsOptions));
-app.use(cors({ origin: '*', methods: ['GET', 'HEAD', 'OPTIONS'] }));
+const corsPubblico = cors({ origin: '*', methods: ['GET', 'HEAD', 'OPTIONS'] });
+app.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? next() : corsPubblico(req, res, next)));
 
 // Origine sulle richieste mutanti: con `sameSite:'lax'` il browser non manda il cookie sui
 // POST cross-site; in più, se la richiesta dichiara un `Origin` che non è il nostro, si
