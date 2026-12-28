@@ -142,10 +142,12 @@ export function SettingsPage({
         setInstallUrl(computedInstallUrl);
         setSuccess(true);
 
-        if (stremioAuthKey) {
+        // L'authKey Stremio vive solo sul server (HttpOnly): si chiede l'installazione
+        // con il manifestUrl, la chiave la usa il backend.
+        {
           const manifestUrl = `${window.location.protocol}//${host}${manifestPath}`;
           try {
-            await api.stremioAddonUpdate(stremioAuthKey, manifestUrl);
+            await api.stremioAddonUpdate(undefined, manifestUrl);
           } catch { }
         }
       } else {

@@ -321,7 +321,7 @@ export default function Home() {
   const changeCountRef = useRef<number>(0);
 
   useEffect(() => {
-    if (isInitializing || !configDecoded || !userId || !stremioAuth?.authKey) return;
+    if (isInitializing || !configDecoded || !userId || !stremioAuth) return;
 
     // Reset/Increment timer logic
     if (addonUpdateTimerRef.current) {
@@ -339,7 +339,7 @@ export default function Home() {
         : `/${userId}/manifest.json`;
       const manifestUrl = `${window.location.protocol}//${window.location.host}${manifestPath}`;
       
-      api.stremioAddonUpdate(stremioAuth.authKey, manifestUrl)
+      api.stremioAddonUpdate(undefined, manifestUrl)
         .then(() => {
           addonUpdateTimerRef.current = null;
           changeCountRef.current = 0;
@@ -377,13 +377,13 @@ export default function Home() {
           localStorage.setItem(LOCAL_STORAGE_KEYS.USER_ID, data.userId);
         }
         if (data.configVersion) setConfigVersion(String(data.configVersion));
-        if (data.userId && stremioAuth?.authKey) {
+        if (data.userId && stremioAuth) {
           const host = window.location.host;
           const manifestPath = data.configVersion
             ? `/${data.userId}/${data.configVersion}/manifest.json`
             : `/${data.userId}/manifest.json`;
           const manifestUrl = `${window.location.protocol}//${host}${manifestPath}`;
-          api.stremioAddonUpdate(stremioAuth.authKey, manifestUrl).catch((err) => {
+          api.stremioAddonUpdate(undefined, manifestUrl).catch((err) => {
             console.error('Auto-install addon during auto-config failed:', err);
           });
         }
@@ -488,15 +488,15 @@ export default function Home() {
         if (data.apiKeys?.traktExpiresAt) setTraktExpiresAt(data.apiKeys.traktExpiresAt);
         if (data.apiKeys?.tmdb) setGlobalTmdbKey(data.apiKeys.tmdb);
 
-        // Auto-install addon in Stremio
-        if (newStremioAuth?.authKey) {
+        // Auto-install addon in Stremio (l'authKey resta sul server: si manda solo il manifestUrl)
+        if (newStremioAuth) {
           const host = window.location.host;
           const manifestPath = data.configVersion
             ? `/${data.userId}/${data.configVersion}/manifest.json`
             : `/${data.userId}/manifest.json`;
           const manifestUrl = `${window.location.protocol}//${host}${manifestPath}`;
           try {
-            await api.stremioAddonUpdate(newStremioAuth.authKey, manifestUrl);
+            await api.stremioAddonUpdate(undefined, manifestUrl);
           } catch (e) {
             console.warn('Auto-install addon failed:', e);
           }

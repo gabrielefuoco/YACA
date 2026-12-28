@@ -177,8 +177,13 @@ module.exports = async (req, res) => {
         const manifestChanged = existingUser?.configVersion !== userDoc.config?.configVersion;
 
         // A new URL is required for Stremio to discard its cached manifest.
-        // Avoid a pointless collection update when the save changed no manifest input.
-        if (userDoc.apiKeys?.stremio && manifestChanged) {
+        // Avoid a pointless collection update when the save changed no manifest input —
+        // tranne quando il client chiede esplicitamente di (re)installare l'addon
+        // (campo `manifestUrl` nella richiesta: «Installa in Stremio»): la chiave Stremio
+        // vive solo sul server (HttpOnly), quindi l'aggiornamento usa quella salvata.
+        const installaRichiesta = typeof req.body?.manifestUrl === 'string' && req.body.manifestUrl.length > 0;
+        const aggiornaAddon = Boolean(userDoc.apiKeys?.stremio) && (manifestChanged || installaRichiesta);
+        if (aggiornaAddon) {
             updateStremioAddonCollection(userDoc.apiKeys.stremio, manifestUrl)
                 .catch((syncError) => {
                     console.error('Errore aggiornamento addon Stremio:', syncError.message);
@@ -194,7 +199,7 @@ module.exports = async (req, res) => {
             artConfig: userDoc.artConfig || null,
             warnings,
             heroCatalogs: getHeroUiGroups(),
-            message: userDoc.apiKeys?.stremio && manifestChanged
+            message: aggiornaAddon
                 ? "Configurazione salvata. Stremio aggiornato."
                 : "Configurazione salvata."
         });
