@@ -57,10 +57,11 @@ app.set('trust proxy', 1);
 const PORT = process.env.PORT || 7000;
 
 
-// CORS: solo l'origine del pannello. `origin: '*'` con `credentials: true` lasciava che
-// qualunque sito leggesse le risposte autenticate; qui si riflette solo HOST_URL (più gli
-// host legacy durante la migrazione di dominio). Le rotte Stremio non sono browser: non
-// hanno bisogno di CORS. Le richieste senza `Origin` (Stremio, curl, Plex) passano.
+// CORS: allowlist stretta solo su /api (pannello, cookie di sessione): `origin: '*'` con
+// `credentials: true` lasciava che qualunque sito leggesse le risposte autenticate.
+// Tutto il resto è pubblico per necessità (addon Stremio, poster, SPA) e vuole `*`:
+// Stremio Web è un browser (web.stremio.com) e senza Access-Control-Allow-Origin non
+// legge manifest.json né i cataloghi. Le richieste senza `Origin` passano sempre.
 const originiAmmesse = new Set(
     [process.env.HOST_URL, ...String(process.env.LEGACY_APP_HOSTS || '').split(',')]
         .map((o) => String(o || '').trim().replace(/\/$/, ''))
@@ -75,7 +76,8 @@ const corsOptions = {
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS']
 };
 
-app.use(cors(corsOptions));
+app.use('/api', cors(corsOptions));
+app.use(cors({ origin: '*', methods: ['GET', 'HEAD', 'OPTIONS'] }));
 
 // Origine sulle richieste mutanti: con `sameSite:'lax'` il browser non manda il cookie sui
 // POST cross-site; in più, se la richiesta dichiara un `Origin` che non è il nostro, si

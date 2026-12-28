@@ -1,11 +1,5 @@
 const express = require('express');
-const cors = require('cors');
 const router = express.Router();
-// L'addon Stremio è pubblico per necessità (Stremio non fa login) e Stremio Web è un
-// browser (web.stremio.com): senza Access-Control-Allow-Origin non legge manifest.json
-// né cataloghi. CORS aperto SOLO qui dentro: il pannello e /api/* tengono l'allowlist
-// stretta di index.js.
-router.use(cors({ origin: '*', methods: ['GET', 'HEAD', 'OPTIONS'] }));
 const {
     buildManifest,
     buildRootManifest,
