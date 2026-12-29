@@ -2,6 +2,20 @@
 
 ![YACA](frontend/public/fiamma_yaca.png)
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&amp;logo=python&amp;logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/Node.js-5FA04E?style=for-the-badge&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js" />
+  <img src="https://img.shields.io/badge/DuckDB-FFF000?style=for-the-badge&amp;logo=duckdb&amp;logoColor=black" alt="DuckDB" />
+  <img src="https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&amp;logo=redis&amp;logoColor=white" alt="Redis" /><br/>
+  <img src="https://img.shields.io/badge/Express-000000?style=flat-square&amp;logo=express&amp;logoColor=white" alt="Express" />
+  <img src="https://img.shields.io/badge/MongoDB-47A248?style=flat-square&amp;logo=mongodb&amp;logoColor=white" alt="MongoDB" />
+  <img src="https://img.shields.io/badge/Parquet-50ABDA?style=flat-square&amp;logo=apacheparquet&amp;logoColor=white" alt="Parquet" />
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker" />
+  <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Actions" />
+  <img src="https://img.shields.io/badge/Pytest-0A9EDC?style=flat-square&amp;logo=pytest&amp;logoColor=white" alt="Pytest" />
+  <img src="https://img.shields.io/badge/Jest-C21325?style=flat-square&amp;logo=jest&amp;logoColor=white" alt="Jest" />
+</p>
+
 Addon stateful per Stremio che risponde alle richieste di catalogo interrogando un dataset colonnare locale invece dell'endpoint di discovery di TMDB, e ordina i titoli con un servizio PageRank su cluster di film e serie correlati.
 
 ## Indice
@@ -186,3 +200,4 @@ pytest services   # servizi Python
 | `GRAPH_TAG` | No | Tag dell'immagine Docker `yaca-graph` (default `latest`). |
 | `TRAKT_CLIENT_ID` | No | Client id Trakt.tv per la sincronizzazione di libreria e cronologia. |
 | `TRAKT_CLIENT_SECRET` | No | Client secret Trakt.tv per il flusso OAuth. |
+
