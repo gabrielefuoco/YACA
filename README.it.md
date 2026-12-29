@@ -69,7 +69,7 @@ Più in profondo: [docs/ENGINE.md](docs/ENGINE.md).
 
 ```mermaid
 graph TD
-    C[Client Stremio] -->|HTTPS| F[Tailscale Funnel]
+    C[Client Stremio] -->|HTTPS| F[Cloudflare Tunnel]
     F --> A[app · Node.js + Express · 1536 MB]
     A --> D[(DuckDB in-memory<br/>Parquet ZSTD)]
     A --> R[(Cache L2 Redis · 300 MB)]
@@ -83,7 +83,7 @@ graph TD
     GHCR -.->|pull| W
 ```
 
-Sei container, ognuno con un tetto di memoria dichiarato. L'app è l'unico componente esposto a internet, tramite un Funnel di Tailscale; il servizio del grafo, Redis, MongoDB e i worker sono raggiungibili solo dentro la rete compose.
+Sei container, ognuno con un tetto di memoria dichiarato. L'app è l'unico componente esposto a internet, tramite un Cloudflare Tunnel (`yaca.gabrielefuoco.dev`); il servizio del grafo, Redis, MongoDB e i worker sono raggiungibili solo dentro la rete compose.
 
 | Componente | Responsabilità | Memoria |
 |---|---|---|

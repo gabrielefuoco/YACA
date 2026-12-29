@@ -10,9 +10,9 @@ Questo runbook operativo documenta l'installazione, la configurazione, l'esposiz
 
 - [ ] Chiavetta USB con **Debian 12 netinst** (o Ubuntu Server 24.04) — nessun ambiente grafico
 - [ ] I valori dei segreti dal PC di sviluppo (file `secrets.env` del repo): `MONGODB_URI`, `TMDB_API_KEY`, `JWT_SECRET`, `ADMIN_PASS`, eventuali `TRAKT_*`
-- [ ] Un account **Tailscale nuovo** (gratis) per la tailnet del server
+- [ ] **Un dominio su Cloudflare** (dal 27/12/2026: `gabrielefuoco.dev` + Cloudflare Tunnel). La vecchia via era un account **Tailscale** per il Funnel; oggi la tailnet serve solo per Beszel e l'SSH di ripiego
 - [ ] L'ultima GitHub Action **verde**, con le immagini presenti su GHCR (`ghcr.io/gabrielefuoco/yaca:latest`, `yaca-graph:latest`, `yaca-anime-source:latest`)
-- [ ] Nessun dominio richiesto: l'esposizione pubblica passa da Tailscale Funnel
+- [ ] Nessun Caddy/nginx: l'esposizione pubblica passa da Cloudflare Tunnel (`cloudflared`, config remota)
 
 > [!WARNING]
 > **I segreti del vecchio Hugging Face Space non esistono più.** Lo Space è morto e i suoi secrets sono andati con lui: `MONGODB_URI`, `TMDB_API_KEY`, `JWT_SECRET` e `ADMIN_PASS` vanno **rigenerati o recuperati** prima della fase C. Non tentare di recuperarli dal server: non ci sono.
@@ -348,7 +348,14 @@ Modulo worker autonomo in background (`yaca-anime-source`) che scansiona le seri
 
 ---
 
-## 4. Esposizione Pubblica con Tailscale Funnel
+## 4. Esposizione Pubblica con Tailscale Funnel — **storica**
+
+> **Aggiornamento 27/12/2026.** L'esposizione pubblica **non** passa più da Tailscale Funnel: è
+> **`https://yaca.gabrielefuoco.dev`** via **Cloudflare Tunnel** (`cloudflared` sul mate, config
+> remota in Cloudflare). `HOST_URL` = `https://yaca.gabrielefuoco.dev`; il vecchio host
+> `mate.hyena-alphard.ts.net` resta in `LEGACY_APP_HOSTS` solo per i poster già salvati. Le
+> sezioni che parlano di Funnel/`*.ts.net`/`tailscale serve` sono storiche. Deploy: build su
+> GitHub Actions → GHCR, poi sul mate `docker compose pull && docker compose up -d --no-build`.
 
 Tailscale Funnel consente di esporre la porta locale `7860` a chiunque su Internet (compresi client Stremio mobili e smart TV) su connessione HTTPS certificata da Let's Encrypt senza bisogno di acquistare un dominio o aprire porte sul router.
 
